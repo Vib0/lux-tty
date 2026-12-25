@@ -37,7 +37,7 @@ click 272 57 # the terminal, in the line under the server's tab
 write 'grep workers app.toml'
 press Return
 sleep 1.4
-say "Or open it by name, with nothing installed on the server"
+say "Or open it by name"
 write 'lux config/nginx.conf'
 press Return
 sleep 1.6
