@@ -302,18 +302,39 @@ f,f.example,C:\keys\id
 
 #[test]
 fn a_long_ssh_config_is_read_at_once_and_in_any_letters() {
+    const HOSTS: usize = 1000;
     let dir = tempfile::tempdir().unwrap();
     let mut text = b"# caf\xe9\n".to_vec();
-    for n in 0..5000 {
+    let mut patterns = Vec::new();
+    for n in 0..HOSTS {
         text.extend(format!("Host h{n}\n HostName h{n}.example\nHost h{n}*\n User u\n").bytes());
+        patterns.extend([format!("h{n}"), format!("h{n}*")]);
     }
     let path = dir.path().join("config");
     std::fs::write(&path, text).unwrap();
-    let begin = std::time::Instant::now();
-    let found = ssh_config_file(&path).unwrap();
-    assert_eq!(found.hosts.len(), 5000);
-    // Each host once went through all of them for each setting. This is generous for a slow computer without optimizing.
-    assert!(begin.elapsed().as_secs() < 30, "{:?}", begin.elapsed());
+    // The best of three, as other tests run at the same time.
+    let best = |work: &dyn Fn()| {
+        let once = |_| {
+            let begin = std::time::Instant::now();
+            work();
+            begin.elapsed()
+        };
+        (0..3).map(once).min().unwrap()
+    };
+    let read = best(&|| assert_eq!(ssh_config_file(&path).unwrap().hosts.len(), HOSTS));
+    // Each host once went through all of them for each setting. Going through them once is the least
+    // it takes, so that is the measure, and not seconds: some computers are slow.
+    let least = best(&|| {
+        for name in patterns.iter().step_by(2) {
+            let fits = |p: &&String| {
+                p.find(['*', '?'])
+                    .map_or(*p == name, |at| name.starts_with(&p[..at]))
+            };
+            assert!(patterns.iter().filter(fits).count() >= 2);
+        }
+    });
+    println!("{read:?}, and {least:?} at least");
+    assert!(read < least * 5 / 2, "{read:?}, and {least:?} at least");
 }
 
 // Made up after what other importers read: there was no real export to test with.
