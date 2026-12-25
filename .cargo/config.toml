@@ -1,0 +1,7 @@
+# Microsoft's linker does not read an object in the vendored libghostty-vt, which Zig made. Rust's
+# own linker, which comes with every toolchain, does.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+# Microsoft's C runtime goes into the program. Without it, Lux would not start on a PC that lacks the
+# Visual C++ Redistributable, and would take a file of that name from its own folder.
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Split view, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html" aria-current="page">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="split-view">Split view</h1>
+<ul>
+<li>Ctrl+Shift+D splits to the right, Ctrl+Shift+E downwards.</li>
+<li>Drag a tab, or a pane by its header, onto a terminal and let go at the side where it should be.</li>
+<li>Hold it over another tab to switch to that tab.</li>
+<li>The place it goes to is filled while you drag. At the outer edge it takes a whole side of the tab.</li>
+<li>A tab with several sessions shows their number.</li>
+<li>Drop a pane on the tabs to give it its own tab again. Drag tabs to reorder them.</li>
+<li>Escape cancels a drag.</li>
+</ul>
+<h2 id="several-hosts-side-by-side">Several hosts side by side</h2>
+<p>Select up to 16 hosts and choose "Connect side by side". "Tile all sessions" (Ctrl+Shift+P) does the same with open tabs.</p>
+<h2 id="broadcast-input">Broadcast input</h2>
+<p>With sessions side by side, press "Broadcast" at the top or Ctrl+Shift+M, and type into all of them at once. The receiving panes are framed, the others dimmed. The checkbox in a pane's header takes it out. Pasted text and saved commands go to the same sessions. The line at the top says how many get it, and how many of them are production.</p>
+<p>A password typed this way goes to all of them. One that is at a command line instead of a password prompt shows it, and may keep it in its history.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

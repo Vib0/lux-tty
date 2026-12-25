@@ -1,0 +1,39 @@
+/* The colours and fonts of ../index.html. */
+@font-face{font-family:Inter;font-weight:400;src:url(../art/inter-regular.woff2);font-display:swap}
+@font-face{font-family:Inter;font-weight:600;src:url(../art/inter-semibold.woff2);font-display:swap}
+@font-face{font-family:Mono;src:url(../art/mono.woff2);font-display:swap}
+:root{color-scheme:dark;--wall:#090b0a;--ink:#dfe5e2;--soft:#93a09a;--green:#7fd1bd;--edge:#29312e}
+:root.lit{color-scheme:light;--wall:#eef1ee;--ink:#1a211e;--soft:#56625c;--green:#0f6b58;--edge:#cfd6d2}
+*{box-sizing:border-box}
+body{margin:0 auto;width:min(1040px,100% - 40px);background:var(--wall);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif}
+a{color:inherit;text-decoration-color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{color:var(--green)}
+:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+header{display:flex;gap:22px;align-items:center;padding:24px 0;border-bottom:1px solid var(--edge)}
+header a{text-decoration:none;font-weight:600}
+header button{margin-left:auto;background:none;color:var(--soft);border:1px solid var(--edge);border-radius:7px;padding:4px 12px;font:inherit;font-size:15px;cursor:pointer}
+.cols{display:grid;grid-template-columns:200px minmax(0,1fr);gap:48px;padding:32px 0 80px}
+nav{font-size:15px}
+nav ul{list-style:none;margin:0;padding:0}
+nav p{color:var(--soft);margin:20px 0 4px}
+nav a{text-decoration:none}
+nav a[aria-current]{color:var(--green)}
+#found li{margin:8px 0}
+input{width:100%;background:none;color:var(--ink);border:1px solid var(--edge);border-radius:7px;padding:7px 10px;font:inherit}
+main{max-width:42em}
+h1{font-size:30px;font-weight:600;line-height:1.3;margin:0 0 20px}
+h2{font-size:20px;line-height:1.4;margin:36px 0 10px}
+h3{font-size:17px;margin:24px 0 6px}
+p,ul,ol,table,pre{margin:0 0 1em}
+main li{margin-bottom:4px}
+code,pre{font:15px/1.7 Mono,Consolas,monospace}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--edge);border-radius:8px;padding:10px 14px}
+table{border-collapse:collapse;width:100%;font-size:16px}
+th,td{text-align:left;vertical-align:top;padding:7px 14px 7px 0;border-bottom:1px solid var(--edge)}
+th:empty{border:0;padding:0}
+@media(max-width:760px){
+  .cols{grid-template-columns:minmax(0,1fr);gap:24px}
+  main{order:-1}
+  nav{border-top:1px solid var(--edge);padding-top:20px}
+  td,th{overflow-wrap:anywhere}
+}

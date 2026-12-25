@@ -1,0 +1,1326 @@
+//! The password safe: unlocking it, the accounts in it, and handing one to a connection.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, TextInput};
+use tokio::task::AbortHandle;
+use tty_core::{Host, HostId};
+use tty_safe::{AccountId, Error, Memory, Place, Safe};
+use tty_ssh::{Ask, Saved, Zeroizing};
+
+use crate::dialogs::{Act, Dialog, Question, buttons, cancel, labelled, paragraph, primary, quote};
+use crate::icons;
+use crate::identity::{Waiting, Want};
+use crate::layout::PaneId;
+use crate::look::{BODY, Look};
+use crate::offer::{Given, Offer, TAKEN, person, pressable};
+use crate::state::{Window, field};
+
+/// How long a copied password stays in the clipboard.
+const COPIED: Duration = Duration::from_secs(20);
+/// How often to see whether it is time to lock.
+const WATCH: Duration = Duration::from_secs(3);
+
+/// The safe as the window knows it.
+#[derive(Default)]
+pub struct Keeper {
+    memory: Option<Memory>,
+    /// Open is enough to connect. To see passwords, see [`SafeForm::proven`].
+    open: Option<Safe>,
+    /// A key is being made, which takes a moment.
+    busy: bool,
+    used: Option<Instant>,
+    watch: Option<AbortHandle>,
+    /// What panes sign in with, to be saved once it turns out to be right.
+    pub typed: Vec<Given>,
+}
+
+impl Keeper {
+    pub fn at(memory: Option<Memory>) -> Keeper {
+        Keeper {
+            memory,
+            ..Keeper::default()
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    #[cfg(any(test, feature = "demo"))]
+    pub fn open_for_test(&mut self, safe: Safe) {
+        self.open = Some(safe);
+    }
+
+    pub fn opened_safe(&self) -> Option<&Safe> {
+        self.open.as_ref()
+    }
+
+    /// Whether there can be one at all.
+    pub fn has_place(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    fn path(&self) -> Option<PathBuf> {
+        self.memory.as_ref().map(|m| m.safe().to_owned())
+    }
+
+    /// False when the key is still there.
+    fn forget(&self) -> bool {
+        self.memory.as_ref().is_none_or(Memory::forget)
+    }
+
+    /// Takes in what another window saved. If that was a new master password, the safe opens again
+    /// with the key kept since, or is locked here.
+    fn refresh(&mut self) {
+        if let Some(safe) = &mut self.open
+            && matches!(safe.refresh(), Err(Error::Sealed))
+        {
+            self.open = self.memory.as_ref().and_then(Memory::open);
+        }
+    }
+
+    pub fn exists(&self) -> bool {
+        self.path().is_some_and(|path| Safe::exists(&path))
+    }
+
+    pub fn touch(&mut self) {
+        self.used = Some(Instant::now());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Page {
+    Create,
+    Unlock,
+    List,
+    /// An account, or a new one.
+    Edit(Option<AccountId>),
+    Delete(AccountId),
+    Master,
+}
+
+/// Two fields for a new password that protects a file, and a suggestion for one.
+pub struct Twice {
+    first: TextEdit,
+    again: TextEdit,
+    suggested: Zeroizing<String>,
+    error: Option<String>,
+}
+
+impl Twice {
+    pub fn new() -> Twice {
+        Twice {
+            first: field("").secure(),
+            again: field("").secure(),
+            suggested: Zeroizing::default(),
+            error: None,
+        }
+    }
+
+    /// The password, if it is good and was typed twice the same. Otherwise the fields say why not.
+    pub fn read(&mut self) -> Option<Zeroizing<String>> {
+        let error = match tty_safe::weakness(&self.first.text) {
+            Some("") => "Enter a password or generate one",
+            Some(weakness) => weakness,
+            None if self.again.text.is_empty() => "Repeat the password",
+            None if self.first.text != self.again.text => "Passwords do not match",
+            None => {
+                self.error = None;
+                return Some(Zeroizing::new(self.first.text.clone()));
+            }
+        };
+        self.error = Some(error.into());
+        None
+    }
+
+    fn suggest(&mut self) {
+        match tty_safe::suggest() {
+            Ok(words) => {
+                self.first = field(&words).secure();
+                self.again = field("").secure();
+                self.suggested = words;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    /// `of` finds these fields in the window again. The first one gets the key `first`, if any.
+    pub fn view(
+        &self,
+        l: &'static Look,
+        label: &str,
+        first: Option<String>,
+        of: fn(&mut Window) -> Option<&mut Twice>,
+        submit: Act,
+    ) -> El {
+        let input = |edit: &TextEdit, label: &str, part: fn(&mut Twice) -> &mut TextEdit| {
+            TextInput::new(edit)
+                .label(label)
+                .on_edit_opt(move |s: &mut Window| of(s).map(part))
+                .on_submit(submit)
+                .secure()
+                .build(&l.kit)
+        };
+        let field = input(&self.first, label, |t| &mut t.first);
+        let field = match first {
+            Some(key) => field.key(key),
+            None => field,
+        };
+        let suggest = Button::new("Generate")
+            .variant(ButtonVariant::Neutral)
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                if let Some(twice) = of(s) {
+                    twice.suggest();
+                    tx.focus_when_shown(AGAIN, false);
+                }
+            })
+            .build(&l.kit);
+        let line = row()
+            .gap(8.0)
+            .items_center()
+            .child(col().grow(1.0).min_w(0.0).child(field.w_full()))
+            .child(suggest);
+        let mut fields = col().w_full().gap(14.0).child(labelled(l, label, line));
+        if !self.suggested.is_empty() {
+            fields = fields.child(quote(l, &self.suggested)).child(paragraph(
+                l,
+                "Write it down, store it safely, then enter it below.",
+            ));
+        }
+        let again = input(&self.again, "Once more", |t| &mut t.again).key(AGAIN);
+        fields
+            .child(labelled(l, "Once more", again))
+            .children(self.error.as_ref().map(|error| alert(l, error)))
+    }
+}
+
+/// The key of the field where a new password is typed once more.
+const AGAIN: &str = "safe-again";
+
+pub struct SafeForm {
+    page: Page,
+    /// The hosts an account is being chosen for.
+    hosts: Vec<Host>,
+    name: TextEdit,
+    user: TextEdit,
+    /// The password of the page.
+    password: TextEdit,
+    /// A new master password.
+    new: Twice,
+    old: TextEdit,
+    error: Option<String>,
+    then: Then,
+    /// The master password was typed in this dialog, so it may show, copy and change what is in the
+    /// safe. It ends with the dialog.
+    proven: bool,
+}
+
+/// What comes once the safe is open.
+#[derive(Default)]
+pub enum Then {
+    #[default]
+    List,
+    /// The question of a connection, which waits below.
+    Question,
+    Keep(Box<Offer>),
+}
+
+impl SafeForm {
+    pub fn keeps(&self) -> bool {
+        matches!(self.then, Then::Keep(_))
+    }
+
+    fn new(page: Page, hosts: Vec<Host>) -> SafeForm {
+        SafeForm {
+            page,
+            hosts,
+            name: field(""),
+            user: field(""),
+            password: field("").secure(),
+            new: Twice::new(),
+            old: field("").secure(),
+            error: None,
+            then: Then::List,
+            proven: false,
+        }
+    }
+}
+
+/// Setting up the first safe, for a picture.
+#[cfg(feature = "demo")]
+pub fn first_one() -> Dialog {
+    Dialog::Safe(Box::new(SafeForm::new(Page::Create, Vec::new())))
+}
+
+pub fn place(host: &Host) -> Place {
+    Place {
+        host: host.id.0,
+        address: host.address.clone(),
+        port: host.port(),
+    }
+}
+
+/// Takes what was typed. The field wipes what it held.
+fn take(edit: &mut TextEdit) -> Zeroizing<String> {
+    Zeroizing::new(std::mem::take(&mut edit.text))
+}
+
+impl Window {
+    fn form(&mut self) -> Option<&mut SafeForm> {
+        match &mut self.dialog {
+            Some(Dialog::Safe(form)) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// Shows the safe, or what it takes to get into it. With hosts, to choose their account.
+    pub fn show_safe(&mut self, hosts: Vec<Host>, tx: &mut Tx) {
+        self.enter_safe(Page::List, hosts, tx);
+    }
+
+    /// Asks for the master password, or for a new one, and goes on with `then`.
+    pub fn open_safe_to(&mut self, then: Then, tx: &mut Tx) {
+        self.enter_safe(Page::List, Vec::new(), tx);
+        if let Some(form) = self.form() {
+            form.then = then;
+        }
+    }
+
+    /// Shows what a host's dialog needs of the safe.
+    pub fn safe_for_form(&mut self, want: Want, user: &str, tx: &mut Tx) {
+        let page = match want {
+            Want::New => Page::Edit(None),
+            Want::Choose => Page::List,
+        };
+        self.enter_safe(page, Vec::new(), tx);
+        if let Some(form) = self.form() {
+            form.user = field(user);
+        }
+    }
+
+    fn enter_safe(&mut self, open: Page, hosts: Vec<Host>, tx: &mut Tx) {
+        if !self.safe.has_place() {
+            self.say("No folder for the password safe");
+            self.take_dialog_back(None, tx);
+            return;
+        }
+        self.safe.refresh();
+        let page = match (self.safe.is_open(), self.safe.exists()) {
+            (true, _) => open,
+            (false, true) => Page::Unlock,
+            (false, false) => Page::Create,
+        };
+        self.turn_to(page, hosts, tx);
+    }
+
+    fn turn_to(&mut self, page: Page, hosts: Vec<Host>, tx: &mut Tx) {
+        let proven = self.form().is_some_and(|f| f.proven);
+        // Choosing an identity shows names only. All else is for who knows the master password.
+        let chooses = !hosts.is_empty() || matches!(self.waiting, Some(Waiting::Host(..)));
+        let page = match page {
+            Page::List if chooses => page,
+            Page::List | Page::Edit(Some(_)) | Page::Delete(_) | Page::Master if !proven => {
+                Page::Unlock
+            }
+            _ => page,
+        };
+        let mut form = SafeForm::new(page, hosts);
+        form.proven = proven;
+        if let Page::Edit(None) = page {
+            form.user = field(form.hosts.first().map_or("", |h| &h.user));
+        }
+        if let (Page::Edit(Some(id)), Some(safe)) = (page, &self.safe.open)
+            && let Some(account) = safe.account(id)
+        {
+            form.name = field(&account.name);
+            form.user = field(&account.user);
+        }
+        self.safe.touch();
+        self.show(Dialog::Safe(Box::new(form)), tx);
+    }
+
+    fn take_hosts(&mut self) -> Vec<Host> {
+        self.form()
+            .map_or(Vec::new(), |f| std::mem::take(&mut f.hosts))
+    }
+
+    /// Back to the list, for the same hosts, or to the dialog that needed the safe.
+    fn show_list(&mut self, tx: &mut Tx) {
+        if self.waiting.is_some() {
+            return self.close_dialog(tx);
+        }
+        let hosts = self.take_hosts();
+        self.turn_to(Page::List, hosts, tx);
+    }
+
+    fn complain(&mut self, error: impl Into<String>) {
+        let error = error.into();
+        match self.form() {
+            Some(form) => form.error = Some(error),
+            None => self.say(error),
+        }
+    }
+
+    // Opening and locking
+
+    /// Makes the key away from the window, which would stand still for a second otherwise.
+    fn work_on_key(
+        &mut self,
+        work: impl FnOnce() -> Result<Safe, Error> + Send + 'static,
+        then: impl FnOnce(&mut Window, Result<Safe, Error>, &mut Tx) + Send + 'static,
+    ) {
+        if std::mem::replace(&mut self.safe.busy, true) {
+            return;
+        }
+        let work = async { tokio::task::spawn_blocking(work).await };
+        self.link.run(work, move |s, result, tx| {
+            s.safe.busy = false;
+            let died = |_| Err(Error::System("The safe could not be opened".into()));
+            then(s, result.unwrap_or_else(died), tx);
+        });
+    }
+
+    fn create_safe(&mut self, tx: &mut Tx) {
+        let Some(path) = self.safe.path() else {
+            return;
+        };
+        let Some(master) = self.form().and_then(|f| f.new.read()) else {
+            return;
+        };
+        tx.instant();
+        self.work_on_key(
+            move || Safe::create(&path, &master),
+            |s, result, tx| match result {
+                Ok(safe) => s.opened(safe, tx),
+                Err(e) => s.complain(e.to_string()),
+            },
+        );
+    }
+
+    /// Puts the safe aside, for someone who can't open it any more, and starts another.
+    pub fn replace_safe(&mut self, tx: &mut Tx) {
+        let Some(path) = self.safe.path().filter(|_| !self.safe.busy) else {
+            return;
+        };
+        let aside = |number| match number {
+            1 => path.with_added_extension("old"),
+            _ => path.with_added_extension(format!("old{number}")),
+        };
+        let free = (1..).map(aside).find(|p| !p.exists());
+        let free = free.expect("numbers don't run out");
+        match std::fs::rename(&path, &free) {
+            Ok(()) => {
+                self.safe.open = None;
+                self.safe.forget();
+                self.turn_to(Page::Create, Vec::new(), tx);
+            }
+            Err(e) => self.say(format!("Could not move the old safe. {e}")),
+        }
+    }
+
+    fn unlock_safe(&mut self, tx: &mut Tx) {
+        if self.safe.busy {
+            return;
+        }
+        if let Some(form) = self.form() {
+            if form.password.text.is_empty() {
+                form.error = Some("Type your master password".into());
+                return;
+            }
+            let master = take(&mut form.password);
+            form.password = field("").secure();
+            form.error = None;
+            self.unlock_with(master, tx);
+        }
+    }
+
+    pub fn unlock_with(&mut self, master: Zeroizing<String>, tx: &mut Tx) {
+        let Some(path) = self.safe.path() else {
+            return;
+        };
+        tx.instant();
+        self.work_on_key(
+            move || Safe::open(&path, &master),
+            |s, result, tx| match result {
+                Ok(safe) => s.opened(safe, tx),
+                Err(e) => {
+                    let question = s.questions.front_mut().filter(|q| q.is_account());
+                    match question.filter(|_| s.dialog.is_none()) {
+                        Some(question) => question.error = e.to_string(),
+                        None => s.complain(e.to_string()),
+                    }
+                    // The keyboard goes back to the field, to try again.
+                    s.focus_dialog(tx);
+                }
+            },
+        );
+    }
+
+    /// Opens the safe with the key that is kept on this computer, for connecting.
+    pub fn open_remembered(&mut self) {
+        if self.settings.ask_master {
+            self.forget_safe_key();
+        } else if self.safe.open.is_none() {
+            self.safe.open = self.safe.memory.as_ref().and_then(Memory::open);
+        }
+    }
+
+    /// Keeps the key of the open safe, unless the master password is wanted at every start.
+    fn remember_key(&mut self) {
+        if let (Some(memory), Some(safe)) = (&self.safe.memory, &self.safe.open)
+            && !self.settings.ask_master
+        {
+            memory.keep(safe);
+        }
+    }
+
+    /// After the setting changed. What is kept goes at once. Keeping it again takes the master
+    /// password.
+    pub fn settle_memory(&mut self) {
+        if !self.settings.ask_master {
+            return;
+        }
+        self.forget_safe_key();
+        if self.safe.is_open() {
+            self.safe.touch();
+            self.watch_safe();
+        }
+    }
+
+    /// The master password was typed, or a new one was set.
+    fn opened(&mut self, safe: Safe, tx: &mut Tx) {
+        let was_open = self.safe.open.replace(safe).is_some();
+        self.remember_key();
+        if let Some(form) = self.form() {
+            form.proven = true;
+        }
+        if let Some(Waiting::Setup(form)) = &mut self.waiting {
+            form.proven = true;
+        }
+        self.safe.touch();
+        self.watch_safe();
+        // Connections that waited for it.
+        for question in std::mem::take(&mut self.questions) {
+            if question.is_account() {
+                self.hand_over(question.ask);
+            } else {
+                self.questions.push_back(question);
+            }
+        }
+        if !was_open {
+            self.check_hosts();
+        }
+        match self.form().map(|f| std::mem::take(&mut f.then)) {
+            Some(Then::Keep(offer)) => return self.keep_offer(*offer, tx),
+            Some(Then::Question) => return self.close_dialog(tx),
+            _ => {}
+        }
+        let user = match &self.waiting {
+            Some(Waiting::Host(form, Want::New)) => Some(form.user.text.clone()),
+            _ => None,
+        };
+        if let (Some(_), Some(user)) = (self.form(), user) {
+            self.safe_for_form(Want::New, &user, tx);
+        } else if self.form().is_some() {
+            self.show_list(tx);
+        } else if self.dialog.is_none() {
+            match self.questions.is_empty() {
+                true => self.refocus(tx),
+                false => self.focus_dialog(tx),
+            }
+        }
+    }
+
+    /// Locks it until the master password is typed again, also for connecting.
+    pub fn lock_safe(&mut self, tx: &mut Tx) {
+        let forgotten = self.forget_safe_key();
+        self.drop_offers(tx);
+        self.safe.typed.clear();
+        if let Some(watch) = self.safe.watch.take() {
+            watch.abort();
+        }
+        if self.safe.open.take().is_none() {
+            return;
+        }
+        tx.clear_secret_clipboard();
+        if self.form().is_some() {
+            self.close_dialog(tx);
+        }
+        if let Some(Dialog::Setup(_)) = self.dialog {
+            self.look_at_setup();
+        }
+        if forgotten {
+            self.say("The password safe is locked");
+        }
+    }
+
+    /// Says so when the key is still there, as the safe then opens by itself at the next start.
+    fn forget_safe_key(&mut self) -> bool {
+        let gone = self.safe.forget();
+        if !gone {
+            self.say("The stored key could not be removed. The password safe may open without a question");
+        }
+        gone
+    }
+
+    /// The user is away. The safe stays open for connecting, but nothing more.
+    fn rest_safe(&mut self, tx: &mut Tx) {
+        self.drop_offers(tx);
+        self.safe.typed.clear();
+        if let Some(watch) = self.safe.watch.take() {
+            watch.abort();
+        }
+        tx.clear_secret_clipboard();
+        if self.form().is_some_and(|form| form.proven) {
+            self.close_dialog(tx);
+        }
+        // After that, as it may have brought this one back.
+        if let Some(Dialog::Setup(form)) = &mut self.dialog {
+            form.proven = false;
+        }
+    }
+
+    /// Locks it once it was not used for a while, or the computer is locked. If it doesn't ask for
+    /// the master password at every start, only what shows passwords ends.
+    pub fn watch_safe(&mut self) {
+        let app = self.link.app.clone();
+        let watch = self.link.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(WATCH).await;
+                let away = tty_safe::session_locked();
+                app.update_if(move |s, tx| {
+                    let most = Duration::from_secs(60 * u64::from(s.settings.lock_after.max(1)));
+                    let idle = s.safe.used.is_none_or(|used| used.elapsed() >= most);
+                    match s.settings.ask_master {
+                        _ if !(away || idle) => {}
+                        true => s.lock_safe(tx),
+                        false => s.rest_safe(tx),
+                    }
+                    away || idle
+                });
+            }
+        });
+        if let Some(old) = self.safe.watch.replace(watch.abort_handle()) {
+            old.abort();
+        }
+    }
+
+    fn set_master(&mut self, tx: &mut Tx) {
+        let Some(new) = self.form().and_then(|f| f.new.read()) else {
+            return;
+        };
+        let Some(old) = self.form().map(|f| take(&mut f.old)) else {
+            return;
+        };
+        if self.safe.busy {
+            return;
+        }
+        let Some(mut safe) = self.safe.open.take() else {
+            return;
+        };
+        if let Some(form) = self.form() {
+            form.old = field("").secure();
+        }
+        tx.instant();
+        // The safe comes back whatever happens, so it is not lost by a wrong password.
+        let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let failure = result.clone();
+        self.work_on_key(
+            move || {
+                if let Err(e) = safe.set_master(&old, &new) {
+                    *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+                }
+                Ok(safe)
+            },
+            move |s, safe, tx| {
+                let safe = match safe {
+                    Ok(safe) => safe,
+                    Err(e) => return s.complain(e.to_string()),
+                };
+                s.safe.open = Some(safe);
+                // The watch ends if it was time to lock while the safe was away.
+                s.safe.touch();
+                s.watch_safe();
+                match failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    Some(Error::Sealed) => s.complain("Wrong current master password"),
+                    Some(e) => s.complain(e.to_string()),
+                    None => {
+                        s.remember_key();
+                        s.show_list(tx);
+                        s.say("Master password changed");
+                    }
+                }
+            },
+        );
+    }
+
+    // Accounts
+
+    /// Adds the accounts of a file. See [`Safe::unpack`].
+    pub fn unpack(
+        &mut self,
+        parcel: &tty_safe::Parcel,
+        replace: bool,
+        at: impl Fn(&Place) -> Option<Place>,
+    ) -> Result<Vec<Place>, Error> {
+        self.safe.touch();
+        match &mut self.safe.open {
+            Some(safe) => safe.unpack(parcel, replace, at),
+            None => Err(Error::System("The password safe is locked".into())),
+        }
+    }
+
+    /// Runs a change to the open safe, and says so when it fails.
+    pub fn change_safe<T>(&mut self, f: impl FnOnce(&mut Safe) -> Result<T, Error>) -> Option<T> {
+        self.safe.touch();
+        let result = f(self.safe.open.as_mut()?);
+        result.map_err(|e| self.complain(e.to_string())).ok()
+    }
+
+    fn save_account(&mut self, tx: &mut Tx) {
+        let Some(form) = self.form() else { return };
+        let Page::Edit(id) = form.page else { return };
+        let user = form.user.text.trim().to_owned();
+        let name = match form.name.text.trim() {
+            "" => user.clone(),
+            name => name.to_owned(),
+        };
+        if name.is_empty() {
+            form.error = Some("Name or user name required".into());
+            return;
+        }
+        if self.is_taken(&name, id) {
+            return self.complain(TAKEN);
+        }
+        let Some(form) = self.form() else { return };
+        if id.is_none() && form.password.text.is_empty() {
+            form.error = Some("Password required".into());
+            return;
+        }
+        let password = Zeroizing::new(form.password.text.clone());
+        let hosts = form.hosts.clone();
+        let done = match id {
+            Some(id) => {
+                let password = (!password.is_empty()).then_some(password.as_str());
+                self.change_safe(|safe| safe.edit(id, &name, &user, password).map(|()| id))
+            }
+            None => self.change_safe(|safe| safe.add(&name, &user, &password)),
+        };
+        let Some(done) = done else { return };
+        if !password.is_empty() {
+            self.trust_password(done);
+        }
+        if id.is_none() && self.take_dialog_back(Some(done), tx) {
+            return;
+        }
+        match hosts.is_empty() {
+            true => self.show_list(tx),
+            false => self.assign(&hosts, Some(done), tx),
+        }
+    }
+
+    fn delete_account(&mut self, tx: &mut Tx) {
+        if let Some(Page::Delete(id)) = self.form().map(|f| f.page)
+            && self.change_safe(|safe| safe.remove(id)).is_some()
+        {
+            self.show_list(tx);
+        }
+    }
+
+    fn copy_password(&mut self, id: AccountId, tx: &mut Tx) {
+        if !self.form().is_some_and(|form| form.proven) {
+            return;
+        }
+        self.safe.touch();
+        let Some(password) = self.safe.open.as_ref().map(|safe| safe.password(id)) else {
+            return;
+        };
+        match password {
+            Ok(password) => {
+                tx.copy_secret(password.as_str(), COPIED);
+                let read = match self.shares_clipboard() {
+                    true => ". Shared RDP clipboards can read it",
+                    false => "",
+                };
+                self.say(format!("Copied, for {} seconds{read}", COPIED.as_secs()));
+            }
+            Err(e) => self.complain(e.to_string()),
+        }
+    }
+
+    /// Sets which account signs in at these places. False when that did not work.
+    pub fn assign_places(&mut self, at: &[Place], id: Option<AccountId>) -> bool {
+        self.change_safe(|safe| safe.assign(at, id)).is_some()
+    }
+
+    /// Sets which account signs in to these hosts, and goes on with what waited for it.
+    fn assign(&mut self, hosts: &[Host], id: Option<AccountId>, tx: &mut Tx) {
+        let at: Vec<Place> = hosts.iter().map(place).collect();
+        if !self.assign_places(&at, id) {
+            return;
+        }
+        let ids: Vec<HostId> = hosts.iter().map(|h| h.id).collect();
+        self.mark(&ids, id.is_some());
+        self.close_dialog(tx);
+        if id.is_none() {
+            return;
+        }
+        let waits = |q: &Question| match &q.ask {
+            Ask::Secrets {
+                account: Some(whose),
+                ..
+            } => at.contains(&place(&whose.host)),
+            _ => false,
+        };
+        let panes: Vec<PaneId> = self
+            .questions
+            .iter()
+            .filter(|q| waits(q))
+            .map(|q| q.pane)
+            .collect();
+        self.questions.retain(|q| !panes.contains(&q.pane));
+        for pane in panes {
+            self.start(pane, tx);
+        }
+    }
+
+    /// Notes in the host list that the safe knows a host, so it is unlocked first.
+    pub fn mark(&mut self, ids: &[HostId], on: bool) {
+        let hosts = ids.iter().filter_map(|id| self.library.host(*id));
+        let other: Vec<Host> = hosts.filter(|h| h.safe != on).cloned().collect();
+        if other.is_empty() {
+            return;
+        }
+        for mut host in other {
+            host.safe = on;
+            host.never_save &= !on;
+            self.library.put(host);
+        }
+        self.save_library();
+    }
+
+    // Signing in
+
+    /// A connection asks for its account. True when that needs the user.
+    pub fn wants_account(&self, ask: &Ask) -> bool {
+        match ask {
+            Ask::Account { host, .. } => host.safe && !self.safe.is_open() && self.safe.exists(),
+            _ => true,
+        }
+    }
+
+    /// Answers a connection with its account, or that there is none.
+    pub fn hand_over(&mut self, ask: Ask) {
+        self.give_account(ask);
+    }
+
+    /// The same, and says whose password that was.
+    pub fn give_account(&mut self, ask: Ask) -> Option<AccountId> {
+        let Ask::Account { host, answer } = ask else {
+            return None;
+        };
+        self.safe.refresh();
+        let mut given = None;
+        let mut saved = None;
+        if self.may_have_account(host.id)
+            && let Some(safe) = &self.safe.open
+            && let Some(account) = safe.account_at(&place(&host))
+        {
+            match safe.password(account.id) {
+                Ok(password) => {
+                    let user = account.user.clone();
+                    saved = Some(Saved {
+                        user,
+                        password,
+                        typed: false,
+                        sent: Default::default(),
+                    });
+                    given = Some(account.id);
+                }
+                Err(e) => self.say(e.to_string()),
+            }
+            self.safe.touch();
+        }
+        let _ = answer.send(saved);
+        given
+    }
+
+    /// The account that a host would get now.
+    pub fn account_of(&self, host: &Host) -> Option<AccountId> {
+        let safe = self.safe.open.as_ref()?;
+        let account = safe.account_at(&place(host))?;
+        self.may_have_account(host.id).then_some(account.id)
+    }
+
+    /// The password the open safe has for `user` on a host, which is what sudo there wants too.
+    pub fn saved_password(&mut self, host: &Host, user: &str) -> Option<Zeroizing<String>> {
+        let safe = self.safe.open.as_ref()?;
+        let account = safe.account_at(&place(host)).filter(|a| a.user == user)?;
+        let password = safe.password(account.id).ok()?;
+        self.safe.touch();
+        Some(password)
+    }
+}
+
+// Views
+
+pub fn alert(l: &Look, words: &str) -> El {
+    text(words).font(BODY).color(l.prod).wrap().role("alert")
+}
+
+pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) {
+    let input = |edit: &TextEdit,
+                 label: &str,
+                 hint: &str,
+                 of: fn(&mut SafeForm) -> &mut TextEdit,
+                 submit: Act| {
+        let input = TextInput::new(edit)
+            .label(label)
+            .placeholder(hint)
+            .on_edit_opt(move |s: &mut Window| s.form().map(of))
+            .on_submit(submit);
+        let input = match edit.is_secure() {
+            true => input.secure(),
+            false => input,
+        };
+        input.build(&l.kit)
+    };
+    let mut body = col().w_full().gap(14.0);
+    let close: Act = Window::close_dialog;
+    let back: Act = Window::show_list;
+    let hosts = form.hosts.as_slice();
+    let (title, footer) = match form.page {
+        Page::Create => {
+            body = body
+                .child(paragraph(
+                    l,
+                    "One encrypted file on this computer. The master password is not stored and can't \
+                     be reset.",
+                ))
+                .child(form.new.view(
+                    l,
+                    "Master password",
+                    Some(s.first()),
+                    new_master,
+                    Window::create_safe,
+                ));
+            body = body.children(once(s, l));
+            let make = if s.safe.busy {
+                "Creating…"
+            } else {
+                "Create safe"
+            };
+            let footer = vec![
+                cancel(l, close),
+                primary(l, make, false, Window::create_safe),
+            ];
+            ("New password safe".to_owned(), footer)
+        }
+        Page::Unlock => {
+            let field = input(
+                &form.password,
+                "Master password",
+                "",
+                |f| &mut f.password,
+                Window::unlock_safe,
+            );
+            body = body.child(labelled(l, "Master password", field.key(s.first())));
+            body = body.children(once(s, l));
+            let open = if s.safe.busy {
+                "Unlocking…"
+            } else {
+                "Unlock"
+            };
+            // What waits for the safe is about the one that is there.
+            let alone = s.waiting.is_none() && matches!(form.then, Then::List);
+            let forgotten = (alone && !s.safe.busy).then(|| {
+                Button::new("Forgotten?")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut Window, tx: &mut Tx| s.show(Dialog::new_safe(), tx))
+                    .build(&l.kit)
+            });
+            let mut footer: Vec<El> = forgotten.into_iter().collect();
+            footer.extend([
+                el().grow(1.0),
+                cancel(l, close),
+                primary(l, open, false, Window::unlock_safe),
+            ]);
+            ("Unlock the password safe".to_owned(), footer)
+        }
+        Page::List => {
+            body = body.child(list(s, l, hosts));
+            let mut footer = Vec::new();
+            let quiet = |label: &str, act: Act| {
+                Button::new(label)
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(act)
+                    .build(&l.kit)
+            };
+            if hosts.is_empty() {
+                footer.push(quiet("Lock", Window::lock_safe));
+                footer.push(quiet("Master password…", |s, tx| {
+                    s.turn_to(Page::Master, Vec::new(), tx);
+                }));
+                footer.push(el().grow(1.0));
+            }
+            let new: Act = |s, tx| {
+                let hosts = s.take_hosts();
+                s.turn_to(Page::Edit(None), hosts, tx);
+            };
+            footer.push(primary(l, "New identity…", false, new).key(s.first()));
+            let title = match hosts {
+                [] => "Password safe".into(),
+                [host] => format!("Identity for {}", host.title()),
+                hosts => format!("Identity for {} hosts", hosts.len()),
+            };
+            (title, footer)
+        }
+        Page::Edit(id) => {
+            let save: Act = Window::save_account;
+            let name = input(&form.name, "Name", "Work admin", |f| &mut f.name, save);
+            let user = input(&form.user, "User name", "", |f| &mut f.user, save);
+            let hint = if id.is_some() { "Unchanged" } else { "" };
+            let password = input(&form.password, "Password", hint, |f| &mut f.password, save);
+            body = body
+                .child(labelled(l, "Name", name.key(s.first())))
+                .child(labelled(l, "User name", user))
+                .child(labelled(l, "Password", password));
+            let account = id.and_then(|id| s.safe.open.as_ref()?.account(id));
+            if let Some(account) = account.filter(|a| !a.places.is_empty()) {
+                let places: Vec<String> = account.places.iter().map(|p| called(s, p)).collect();
+                let words = format!("Signs in to {}.", places.join(", "));
+                body = body.child(paragraph(l, &words));
+            }
+            let mut footer = Vec::new();
+            if id.is_some() {
+                let delete: Act = |s, tx| {
+                    if let Some(Page::Edit(Some(id))) = s.form().map(|f| f.page) {
+                        let hosts = s.take_hosts();
+                        s.turn_to(Page::Delete(id), hosts, tx);
+                    }
+                };
+                let button = Button::new("Delete…").variant(ButtonVariant::Ghost);
+                footer.push(button.on_press(delete).build(&l.kit));
+                footer.push(el().grow(1.0));
+            }
+            footer.push(cancel(l, back));
+            footer.push(primary(l, "Save", false, save));
+            let title = if id.is_some() {
+                "Identity"
+            } else {
+                "New identity"
+            };
+            (title.to_owned(), footer)
+        }
+        Page::Delete(id) => {
+            let account = s.safe.open.as_ref().and_then(|safe| safe.account(id));
+            let name = account.map_or("the identity", |a| a.name.as_str());
+            body = body.child(paragraph(
+                l,
+                "Deletes the stored password. Hosts using it will prompt again.",
+            ));
+            let no = cancel(l, back).key(s.first());
+            let yes = primary(l, "Delete", true, Window::delete_account);
+            (format!("Delete {name}?"), vec![no, yes])
+        }
+        Page::Master => {
+            let old = input(
+                &form.old,
+                "Current master password",
+                "",
+                |f| &mut f.old,
+                Window::set_master,
+            );
+            body = body
+                .child(labelled(l, "Current master password", old.key(s.first())))
+                .child(form.new.view(
+                    l,
+                    "New master password",
+                    None,
+                    new_master,
+                    Window::set_master,
+                ))
+                .child(paragraph(
+                    l,
+                    "Older copies of the safe still open with the old password.",
+                ));
+            let change = if s.safe.busy { "Changing…" } else { "Change" };
+            let footer = vec![
+                cancel(l, back),
+                primary(l, change, false, Window::set_master),
+            ];
+            ("Change the master password".to_owned(), footer)
+        }
+    };
+    if let Some(error) = &form.error {
+        body = body.child(alert(l, error));
+    }
+    s.frame(&title, 440.0, Window::close_dialog)
+        .child(body)
+        .footer(buttons(footer))
+        .build(&l.kit, layer);
+}
+
+/// Said where the master password is typed to open the safe, if its key is kept then.
+fn once(s: &Window, l: &'static Look) -> Option<El> {
+    let kept = Memory::is_here() && !s.settings.ask_master && !s.safe.is_open();
+    kept.then(|| {
+        paragraph(
+            l,
+            "Asked once on this computer, then only to view passwords. Settings can require it at \
+             every start.",
+        )
+    })
+}
+
+fn new_master(s: &mut Window) -> Option<&mut Twice> {
+    s.form().map(|form| &mut form.new)
+}
+
+/// What to call a place: the host's name, or its address when it changed or is not in the list.
+pub fn called(s: &Window, at: &Place) -> String {
+    let host = s.library.host(HostId(at.host));
+    match host.filter(|h| place(h) == *at) {
+        Some(host) => host.title().to_owned(),
+        None => at.address.clone(),
+    }
+}
+
+fn list(s: &Window, l: &'static Look, hosts: &[Host]) -> El {
+    let Some(safe) = &s.safe.open else {
+        return el();
+    };
+    // The account of all of them, if they have the same.
+    let mut all = hosts
+        .iter()
+        .map(|h| safe.account_at(&place(h)).map(|a| a.id));
+    let used = all.next().filter(|first| all.all(|other| other == *first));
+    let mut rows = Vec::new();
+    if !hosts.is_empty() {
+        let ask = pressable(l, "no-account".into(), used == Some(None))
+            .child(text("Ask each time").font(BODY).color(l.muted))
+            .on_press(|s: &mut Window, tx: &mut Tx| {
+                let hosts = s.form().map_or(Vec::new(), |f| f.hosts.clone());
+                s.assign(&hosts, None, tx);
+            });
+        rows.push(ask);
+    }
+    rows.extend(safe.accounts().iter().map(|account| {
+        let id = account.id;
+        let about = match (account.places.len(), &account.user) {
+            (_, user) if !hosts.is_empty() => user.clone(),
+            (0, user) => user.clone(),
+            (1, user) => format!("{user}, 1 host"),
+            (n, user) => format!("{user}, {n} hosts"),
+        };
+        let line = person(l, account, about, used == Some(Some(id)));
+        if !hosts.is_empty() {
+            return line.on_press(move |s: &mut Window, tx: &mut Tx| {
+                let hosts = s.form().map_or(Vec::new(), |f| f.hosts.clone());
+                s.assign(&hosts, Some(id), tx);
+            });
+        }
+        let copy = crate::view::icon_button(
+            l,
+            format!("copy-{}", id.number()),
+            &icons::COPY,
+            "Copy the password",
+        );
+        line.child(copy.on_press(move |s: &mut Window, tx: &mut Tx| s.copy_password(id, tx)))
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                s.turn_to(Page::Edit(Some(id)), Vec::new(), tx)
+            })
+    }));
+    if safe.accounts().is_empty() {
+        let words = "No identities.";
+        rows.push(col().py(6.0).child(paragraph(l, words)));
+    }
+    col()
+        .key("accounts")
+        .w_full()
+        .max_h(340.0)
+        .gap(1.0)
+        .children(rows)
+        .scroll(rune::ScrollSpec::default())
+}
+
+/// The question of a connection whose account is in the locked safe.
+pub fn ask_unlock(
+    s: &Window,
+    l: &'static Look,
+    question: &Question,
+    host: &Host,
+    layer: &mut Vec<El>,
+) {
+    let no: Act = |s, tx| s.answer(false, tx);
+    let yes: Act = |s, tx| {
+        let Some(question) = s.questions.front_mut() else {
+            return;
+        };
+        if !question.fields[0].text.is_empty() && !s.safe.busy {
+            let master = take(&mut question.fields[0]);
+            question.fields[0] = field("").secure();
+            question.error.clear();
+            s.unlock_with(master, tx);
+        }
+    };
+    let without: Act = |s, tx| {
+        if let Some(question) = s.questions.pop_front() {
+            s.hand_over(question.ask);
+        }
+        s.next_question(tx);
+    };
+    let input = TextInput::new(&question.fields[0])
+        .label("Master password")
+        .secure()
+        .on_edit_opt(|s: &mut Window| s.questions.front_mut()?.fields.first_mut())
+        .on_submit(yes)
+        .build(&l.kit)
+        .key(s.first());
+    let words = format!("The identity for {} is in the password safe.", host.title());
+    let mut body = col()
+        .w_full()
+        .gap(14.0)
+        .child(paragraph(l, &words))
+        .child(labelled(l, "Master password", input))
+        .children(once(s, l));
+    if !question.error.is_empty() {
+        body = body.child(alert(l, &question.error));
+    }
+    let skip = Button::new("Continue without it")
+        .variant(ButtonVariant::Ghost)
+        .on_press(without)
+        .build(&l.kit);
+    let open = if s.safe.busy {
+        "Unlocking…"
+    } else {
+        "Unlock"
+    };
+    s.frame("Unlock the password safe", 420.0, no)
+        .child(body)
+        .footer(buttons(vec![
+            skip,
+            el().grow(1.0),
+            cancel(l, no),
+            primary(l, open, false, yes),
+        ]))
+        .build(&l.kit, layer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::offer::tests::{Desk, MASTER};
+
+    fn page(desk: &Desk) -> Option<Page> {
+        match &desk.run.state.dialog {
+            Some(Dialog::Safe(form)) => Some(form.page),
+            _ => None,
+        }
+    }
+
+    /// The master password was typed, and is right.
+    fn type_master(desk: &mut Desk) {
+        desk.act(|s, tx| {
+            let path = s.safe.path().unwrap();
+            s.opened(Safe::open(&path, MASTER).unwrap(), tx);
+        });
+    }
+
+    fn view(s: &mut Window, tx: &mut Tx) {
+        s.show_safe(Vec::new(), tx);
+    }
+
+    #[test]
+    fn an_open_safe_still_asks_before_it_shows_anything() {
+        let mut desk = Desk::new(true);
+        desk.act(|s, _| {
+            s.change_safe(|safe| safe.add("a", "userx", "secret"));
+        });
+        desk.act(view);
+        assert_eq!(page(&desk), Some(Page::Unlock));
+        // No way around it.
+        desk.act(|s, tx| {
+            let id = s.safe.open.as_ref().unwrap().accounts()[0].id;
+            for page in [Page::List, Page::Edit(Some(id)), Page::Master] {
+                s.turn_to(page, Vec::new(), tx);
+                assert_eq!(s.form().unwrap().page, Page::Unlock);
+            }
+        });
+        type_master(&mut desk);
+        assert_eq!(page(&desk), Some(Page::List));
+        // It lasts as long as the dialog.
+        desk.act(|s, tx| s.turn_to(Page::Master, Vec::new(), tx));
+        desk.act(Window::show_list);
+        assert_eq!(page(&desk), Some(Page::List));
+        desk.act(Window::close_dialog);
+        desk.act(view);
+        assert_eq!(page(&desk), Some(Page::Unlock));
+        desk.act(Window::lock_safe);
+    }
+
+    #[test]
+    fn choosing_an_identity_does_not_ask() {
+        let mut desk = Desk::new(true);
+        let host = desk.host("one");
+        desk.act(move |s, tx| s.show_safe(vec![host], tx));
+        assert_eq!(page(&desk), Some(Page::List));
+        desk.act(|s, tx| s.turn_to(Page::List, Vec::new(), tx));
+        assert_eq!(page(&desk), Some(Page::Unlock));
+    }
+
+    #[test]
+    fn away_ends_the_view_and_locks_only_if_it_asks_at_every_start() {
+        let mut desk = Desk::new(true);
+        desk.act(view);
+        type_master(&mut desk);
+        desk.act(Window::rest_safe);
+        assert!(page(&desk).is_none() && desk.run.state.safe.is_open());
+        desk.act(Window::lock_safe);
+        assert!(!desk.run.state.safe.is_open());
+    }
+
+    #[test]
+    fn the_key_is_kept_until_the_safe_is_locked_or_the_setting_says_so() {
+        let mut desk = Desk::new(true);
+        let starts_open = |desk: &mut Desk| {
+            desk.act(|s, _| {
+                s.safe.open = None;
+                s.open_remembered();
+            });
+            desk.run.state.safe.is_open()
+        };
+        assert!(!starts_open(&mut desk));
+        type_master(&mut desk);
+        let kept = starts_open(&mut desk);
+        // A Mac without an unlocked keychain has nowhere to keep it.
+        assert!(kept || !cfg!(windows));
+        if !kept {
+            eprintln!("this system kept no key");
+        }
+        desk.act(Window::lock_safe);
+        assert!(!starts_open(&mut desk));
+
+        type_master(&mut desk);
+        desk.act(|s, _| {
+            s.settings.ask_master = true;
+            s.settle_memory();
+        });
+        assert!(desk.run.state.safe.is_open(), "in use until it locks");
+        assert!(!starts_open(&mut desk));
+        type_master(&mut desk);
+        assert!(!starts_open(&mut desk));
+    }
+
+    #[test]
+    fn a_new_safe_takes_the_place_of_an_open_one() {
+        let mut desk = Desk::new(true);
+        desk.act(Window::replace_safe);
+        assert_eq!(page(&desk), Some(Page::Create));
+        assert!(!desk.run.state.safe.is_open() && !desk.run.state.safe.exists());
+    }
+}

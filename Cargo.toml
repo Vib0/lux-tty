@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/app", "crates/core", "crates/ghostty", "crates/rdp", "crates/release", "crates/safe", "crates/session", "crates/ssh", "crates/update", "crates/vnc", "crates/x11"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Enough for a readable backtrace. Full debug details make every build slower and very large.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

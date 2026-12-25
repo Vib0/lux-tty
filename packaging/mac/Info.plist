@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Lux</string>
+  <key>CFBundleDisplayName</key><string>Lux</string>
+  <key>CFBundleIdentifier</key><string>io.github.vib0.lux</string>
+  <key>CFBundleExecutable</key><string>Lux</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>VERSION</string>
+  <key>CFBundleVersion</key><string>VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticTermination</key><false/>
+  <key>NSSupportsSuddenTermination</key><false/>
+  <!-- What macOS says when it asks. Programs in a terminal ask in Lux's name. -->
+  <key>NSLocalNetworkUsageDescription</key><string>Lux connects to the servers in your own network.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>For files you copy to and from servers, logs of sessions, and programs you run in a terminal.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>For files you copy to and from servers, and programs you run in a terminal.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>For files you copy to and from servers, and programs you run in a terminal.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>For files you copy to and from servers, and programs you run in a terminal.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>For files you copy to and from servers, and programs you run in a terminal.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program in a terminal wants to control another one.</string>
+</dict>
+</plist>

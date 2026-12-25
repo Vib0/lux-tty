@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Graphical programs (X11), Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html" aria-current="page">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="graphical-programs-x11">Graphical programs (X11)</h1>
+<p>Windows only. Turn on "X11 forwarding" in an SSH host's dialog, connect, and start a program such as <code>virt-manager</code>. It opens as a window on your PC. Nothing is installed on the PC; the server needs <code>xauth</code> and <code>X11Forwarding yes</code> in its <code>sshd_config</code>.</p>
+<p>Each connection has its own X server, so one server can't watch another's windows. The clipboard is not shared with Windows. Every window title begins with the host's name. OpenGL and video are not supported.</p>
+<p>A server with X11 can still draw a window that looks like anything, such as a password prompt, and take what you are typing. Turn it on only for servers you trust.</p>
+<p>The X server comes inside <code>Lux.exe</code> and is unpacked to <code>%LOCALAPPDATA%\Lux\cache\x11</code>.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

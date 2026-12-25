@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Files and editor, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html" aria-current="page">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="files-and-editor">Files and editor</h1>
+<h2 id="files">Files</h2>
+<p>Once a new connection has them, the files of that host or container show by themselves in place of the host list. "Hosts" and "Files" above the list switch between them (Ctrl+Shift+O). "Hosts" brings the list back until you connect again. To stop the files showing by themselves, turn it off in Settings. "Connect again" shows the folder that was open before. If they don't load, "Try again" asks once more.</p>
+<ul>
+<li>Drop files on the list, or on a folder in it, to upload them. Or right click, "Upload…".</li>
+<li>Right click a file for "Download…", "Copy path", "Rename…", "Permissions…" and "Delete…".</li>
+<li>Sort by name, date or size.</li>
+<li>Filter the folder by name with the magnifier beside its path, or Ctrl+F in the list. Only what is in sight can be selected, copied or deleted, and the list says how many are hidden. Escape shows all again.</li>
+<li>The list follows when you <code>cd</code> in the terminal. It can't follow inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code> or <code>su</code>, open the files with sudo first.</li>
+<li>The shield opens the files as root, through <code>sudo</code>.</li>
+</ul>
+<p>A file that is replaced keeps its owner and permissions. While it is being replaced, the old content is beside it as <code>name.bak</code> and comes back if the upload fails.</p>
+<p>A new file larger than 256 KB is called <code>name.part</code> until it is whole. If the connection breaks before that, Lux names what stayed on the server and removes it when that terminal connects again. It only does so if the file still is the start of what you uploaded.</p>
+<h2 id="lux-on-the-server"><code>lux</code> on the server</h2>
+<p>Type <code>lux name</code> in a terminal and the file opens in Lux's editor. <code>lux</code> alone shows the current folder.</p>
+<h2 id="editor">Editor</h2>
+<p>Double click a text file of up to 2 MB. Open files stay with their server, in a slim line under the tabs, beside its terminal. The server's tab shows that it has files, with a dot when something is not saved. Rest the pointer on another server's tab to see its files and go straight to one. They outlast a lost connection, and closing the server asks before anything unsaved is lost. After <code>exit</code>, the connection stays signed in, with its forwarded ports, while files from it are open.</p>
+<p>The editor has the usual keys, or <a href="shortcuts.html">Vim's or nano's</a>, and find and replace. If the file changed on the server since you opened it, Lux notices.</p>
+<h3 id="earlier-versions">Earlier versions</h3>
+<p>The clock above the text lists what your saves replaced. You can put a version back or save it on your PC. "Earlier file versions…" (Ctrl+Shift+P) lists all files.</p>
+<p>They are in memory only: 20 for each file, 32 MB in total, and gone when Lux closes.</p>
+<p>To leave the old file on the server as <code>name.bak</code>, turn on "Keep .bak on save" in Settings. Off by default.</p>
+<h2 id="containers-without-sftp">Containers without SFTP</h2>
+<p>In containers Lux uses <code>stat</code>, <code>cat</code>, <code>mv</code> and similar through <code>pct</code>, <code>podman</code> or <code>docker</code>. A container without a shell can't show its files. See <a href="containers.html">Containers</a>.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

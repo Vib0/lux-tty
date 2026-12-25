@@ -1,0 +1,16 @@
+[package]
+name = "tty-vnc"
+description = "Shows a desktop over VNC, through a stream that is already safe. No UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+# Pinned: it reads what servers send, so a new version is worth a look at what changed.
+vnc-rs = "=0.6.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

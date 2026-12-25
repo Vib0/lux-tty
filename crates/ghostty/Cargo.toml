@@ -1,0 +1,9 @@
+[package]
+name = "tty-ghostty"
+description = "Safe wrapper around libghostty-vt 1.x, the terminal engine of Ghostty"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+links = "ghostty-vt"

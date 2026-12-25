@@ -1,0 +1,4 @@
+name,address,port,user,folder,jump,tag
+gate,gate.example.com,,me,,,
+db-1,10.0.0.5,,admin,Databases,gate,prod
+db-test,10.0.0.6,2222,admin,Databases,gate,test

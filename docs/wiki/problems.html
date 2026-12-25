@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Troubleshooting, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html" aria-current="page">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="troubleshooting">Troubleshooting</h1>
+<p><strong>"Windows protected your PC" at the first start.</strong> The files are not code signed. <a href="install.html">Check the download</a>, then choose "More info" and "Run anyway".</p>
+<p><strong>"Host key mismatch."</strong> The server was reinstalled, the address now belongs to another machine, or someone is in between. Find out which before you replace the key.</p>
+<p><strong>The server refuses my keys.</strong> At most five are offered. Choose the right key file in the host's dialog.</p>
+<p><strong>An old switch or appliance does not connect.</strong> Turn on "Allow outdated encryption" under "More…" for that host.</p>
+<p><strong>I forgot the master password.</strong> It can't be recovered. "Forgotten?" starts an empty safe.</p>
+<p><strong>The file list does not follow <code>cd</code>.</strong> Check "Files follow terminal folder" in Settings. It can't follow inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code>, open the files with sudo.</p>
+<p><strong>No containers under my host.</strong> Your user needs the right to run <code>pvesh</code>, <code>podman ps</code> or <code>docker ps</code>. Lux does not use sudo for this.</p>
+<p><strong>An X11 program does not open.</strong> The server needs <code>xauth</code> and <code>X11Forwarding yes</code>, and the host's switch must be on. Connect again after changing it.</p>
+<p><strong>A host shows a ring but works.</strong> Either the last connection to it failed, which goes away with the next one that works, or "Reachability check" is on in Settings. That check only tries the port directly, and a firewall can answer it differently.</p>
+<p><strong>The list of hosts is empty after I edited <code>hosts.toml</code>.</strong> The file can't be read. Lux names the line if it can, and saves nothing over the file until it is mended.</p>
+<p><strong>Settings are wrong after a crash or a hand edit.</strong> A settings file that can't be read is put aside with <code>.bad</code> at its end.</p>
+<p>Anything else: open an <a href="https://github.com/Vib0/lux-tty/issues">issue</a>. Leave out real host names and passwords.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

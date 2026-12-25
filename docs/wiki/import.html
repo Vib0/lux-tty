@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Importing hosts, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html" aria-current="page">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="importing-hosts">Importing hosts</h1>
+<p>Press Ctrl+Shift+P and choose "Import file…". Lux works out from the content which program the file is from. It asks before adding anything, and says what it left out. <strong>Passwords are never read.</strong></p>
+<table>
+<thead>
+<tr class="header">
+<th>From</th>
+<th>What to give Lux</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>MobaXterm</td>
+<td>In MobaXterm, right click the sessions folder and choose "Export sessions from this folder". Or give it <code>MobaXterm.ini</code>. SSH, Remote Desktop and VNC sessions are taken</td>
+</tr>
+<tr class="even">
+<td>PuTTY, KiTTY</td>
+<td>On Windows, "Import from PuTTY" reads this PC's sessions. Or a <code>.reg</code> export</td>
+</tr>
+<tr class="odd">
+<td>WinSCP</td>
+<td><code>WinSCP.ini</code>, or a <code>.reg</code> export</td>
+</tr>
+<tr class="even">
+<td>SecureCRT</td>
+<td>Its XML export</td>
+</tr>
+<tr class="odd">
+<td>mRemoteNG</td>
+<td>Its connections XML</td>
+</tr>
+<tr class="even">
+<td>Remote Desktop Connection Manager</td>
+<td>Its <code>.rdg</code> file</td>
+</tr>
+<tr class="odd">
+<td>Devolutions Remote Desktop Manager</td>
+<td>An <code>.rdm</code> or CSV export, not JSON</td>
+</tr>
+<tr class="even">
+<td>Remote Desktop</td>
+<td>A single <code>.rdp</code> file</td>
+</tr>
+<tr class="odd">
+<td>Ansible</td>
+<td>An inventory in INI form (not YAML)</td>
+</tr>
+<tr class="even">
+<td>OpenSSH</td>
+<td>"Import SSH config" reads <code>~/.ssh/config</code> and the files it includes</td>
+</tr>
+<tr class="odd">
+<td>Anything else</td>
+<td>A CSV table, or a list with one <code>user@host:port</code> on each line</td>
+</tr>
+</tbody>
+</table>
+<p>In a CSV table, the first line names the columns. Lux knows the usual names, such as name, address, port, user, folder, tag, jump, key and protocol. It passes over any other column, password columns included.</p>
+<h2 id="what-is-not-taken-over">What is not taken over</h2>
+<ul>
+<li>Passwords, encrypted or not. Add them to the <a href="passwords.html">password safe</a> afterwards. A whole folder of hosts can be given one Identity at once.</li>
+<li>Entries of other kinds, such as Telnet or serial sessions.</li>
+<li>Key files on network drives.</li>
+<li>From SSH config: <code>Match</code> blocks, settings Lux has no equivalent for, and forwarded ports that would listen to other computers.</li>
+<li>From <code>.rdp</code> files: the Remote Desktop gateway and RemoteApp.</li>
+</ul>
+<p>An import never switches on outdated encryption.</p>
+<h2 id="exporting">Exporting</h2>
+<p>"Export hosts as a table…" writes a CSV file that Excel opens and Lux reads again. For everything else as well, see <a href="moving.html">Moving to another computer</a>.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

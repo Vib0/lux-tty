@@ -1,0 +1,367 @@
+//! The menus that open at the pointer or under a button.
+
+use rune::{El, PointerPress, Tx, el};
+use rune_kit::{MenuEntry, MenuItem, context_menu};
+use tty_core::{GuestKind, Host, HostId, Protocol};
+
+use crate::actions::Action;
+use crate::dialogs::Dialog;
+use crate::guests::GuestId;
+use crate::icons;
+use crate::layout::PaneId;
+use crate::state::Window;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Host(HostId),
+    Guest(GuestId),
+    Folder(String),
+    /// Everything selected in the list of hosts.
+    Picks,
+    /// A shell of this computer, by name.
+    Shell(String),
+    /// All of those in the list.
+    Shells,
+    /// The empty space under the hosts.
+    Hosts,
+    /// What a new tab can be.
+    New,
+    Terminal(PaneId),
+    Desktop(PaneId),
+    Files(PaneId),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Open {
+    pub about: About,
+    pub at: PointerPress,
+    /// Whether the tags show beside it.
+    pub tags: bool,
+}
+
+impl Window {
+    pub fn open_menu(&mut self, about: About, at: PointerPress) {
+        self.menu = Some(Open {
+            about,
+            at,
+            tags: false,
+        });
+    }
+}
+
+/// Opens a menu under the button `key`.
+pub fn menu_under(tx: &mut Tx, key: impl Into<String>, about: About) {
+    tx.read_layout(key, move |s: &mut Window, place, _| {
+        let [x, y, _, h] = place.unwrap_or_default();
+        s.open_menu(about, PointerPress { x, y: y + h + 4.0 });
+    });
+}
+
+fn item(action: Action) -> MenuItem {
+    let item =
+        MenuItem::new(action.name()).on_select_tx(move |s: &mut Window, tx| s.act(action, tx));
+    match action.shortcut() {
+        "" => item,
+        shortcut => item.shortcut(shortcut),
+    }
+}
+
+/// The tags for the selected hosts, which a right click made of the one under it.
+fn tags(s: &Window, hosts: &[HostId]) -> MenuItem {
+    let have = |name: &str| {
+        let mut hosts = hosts.iter().filter_map(|id| s.library.host(*id));
+        hosts.all(|h| h.tag == name)
+    };
+    let none = then("None", |s, _| s.mark_picks("")).radio(have(""));
+    let mut entries = vec![MenuEntry::item(none.key("no-tag"))];
+    for (at, tag) in s.library.tags().iter().enumerate() {
+        let name = tag.name.clone();
+        let item = then(&tag.name, move |s, _| s.mark_picks(&name))
+            .key(format!("tag-{at}"))
+            .lead(crate::sidebar::mark(s.look(), tag))
+            .radio(have(&tag.name));
+        entries.push(MenuEntry::item(item));
+    }
+    entries.push(MenuEntry::Separator);
+    entries.push(MenuEntry::item(
+        then("Edit tags…", Window::show_tags).icon(&icons::PENCIL),
+    ));
+    let open = s.menu.as_ref().is_some_and(|m| m.tags);
+    MenuItem::new("Tag")
+        .icon(&icons::TAG)
+        .submenu(entries, open)
+        .on_submenu(|s: &mut Window, open| {
+            if let Some(menu) = &mut s.menu {
+                menu.tags = open;
+            }
+        })
+}
+
+/// Lists hosts at the top, or in their folders again when all of them are there.
+fn pin(s: &Window, hosts: &[HostId]) -> MenuItem {
+    let mut listed = hosts.iter().filter_map(|id| s.library.host(*id));
+    let on = !listed.all(|h| h.pinned);
+    let hosts = hosts.to_vec();
+    let name = if on { "Pin to top" } else { "Unpin" };
+    let pin = move |s: &mut Window, _: &mut Tx| s.change_hosts(|l| l.pin(&hosts, on));
+    then(name, pin).icon(&icons::PIN)
+}
+
+/// Chooses one identity for everything selected, folders and all.
+fn pick_identity(s: &mut Window, tx: &mut Tx) {
+    let hosts = s.picked_hosts();
+    s.show_safe(hosts, tx);
+}
+
+fn beside() -> MenuItem {
+    then("Connect side by side", Window::open_picks_beside).icon(&icons::GRID)
+}
+
+/// An item that closes the menu and then does something.
+fn then(name: &str, f: impl Fn(&mut Window, &mut Tx) + 'static) -> MenuItem {
+    MenuItem::new(name).on_select_tx(move |s: &mut Window, tx| {
+        s.menu = None;
+        f(s, tx);
+    })
+}
+
+fn keep(host: Host) -> MenuItem {
+    let keep = move |s: &mut Window, tx: &mut Tx| s.show(Dialog::for_host(host.clone()), tx);
+    then("Save to hosts…", keep).icon(&icons::ADD)
+}
+
+pub fn view(s: &Window, layer: &mut Vec<El>) {
+    let Some(open) = &s.menu else { return };
+    let mut menu = context_menu("menu", el(), Some(open.at)).min_width(200.0);
+    match &open.about {
+        About::Host(id) => {
+            let id = *id;
+            let Some(host) = s.library.host(id) else {
+                return;
+            };
+            menu = menu.item(then("Connect", move |s, tx| s.open_host(id, tx)).icon(&icons::PLAY));
+            if let Some(pane) = s.open_at(id) {
+                let show = move |s: &mut Window, tx: &mut Tx| s.focus_pane(pane, tx);
+                menu = menu.item(then("Go to tab", show).icon(&icons::TERMINAL));
+            }
+            if host.protocol == Protocol::Ssh {
+                let target = host.target();
+                menu = menu.item(
+                    then("Copy address", move |_, tx| tx.copy(target.clone())).icon(&icons::COPY),
+                );
+                menu = menu.item(
+                    then("Detect containers and VMs", move |s, tx| s.ask_look(id, tx))
+                        .icon(&icons::REFRESH),
+                );
+                let by_itself = then("Detect at every start", move |s, _| s.toggle_look(id));
+                menu = menu.item(by_itself.icon(&icons::MONITOR).checked(host.look_at_start));
+            }
+            let account = host.clone();
+            let identity = move |s: &mut Window, tx: &mut Tx| {
+                s.show_safe(vec![account.clone()], tx);
+            };
+            menu = menu
+                .item(then("Identity…", identity).icon(&icons::KEY))
+                .item(then("Edit…", move |s, tx| s.edit_host(id, tx)).icon(&icons::PENCIL))
+                .item(then("Duplicate…", move |s, tx| s.duplicate_host(id, tx)).icon(&icons::FILES))
+                .item(pin(s, &[id]))
+                .item(tags(s, &[id]))
+                .item(then("Move to…", Window::ask_move).icon(&icons::FOLDER))
+                .separator()
+                .item(
+                    then("Delete…", |s, tx| s.ask_delete_picks(tx))
+                        .icon(&icons::TRASH)
+                        .danger(true),
+                );
+        }
+        About::Guest(id) => {
+            let Some(guest) = s.guest(id) else {
+                return;
+            };
+            // A VM's terminal asks for a name and password first, so nothing is typed there.
+            let (name, types) = (guest.name.clone(), guest.kind != GuestKind::Vm);
+            let start = id.clone();
+            let (host, id) = (id.host, id.clone());
+            menu = menu
+                .item(
+                    then("Open terminal", move |s, tx| s.open_guest(&id, tx))
+                        .icon(&icons::TERMINAL),
+                )
+                .item(then("Copy name", move |_, tx| tx.copy(name.clone())).icon(&icons::COPY));
+            if types {
+                let ask = move |s: &mut Window, tx: &mut Tx| s.ask_container_start(&start, tx);
+                menu = menu.item(then("Startup command…", ask).icon(&icons::KEYBOARD));
+            }
+            menu = menu
+                .separator()
+                .item(then("Refresh", move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+        }
+        About::Folder(path) => {
+            let of = || path.clone();
+            let (a, b, c) = (of(), of(), of());
+            if s.picked_to_connect().len() > 1 {
+                menu = menu.item(beside()).separator();
+            }
+            menu = menu
+                .item(
+                    then("New host…", move |s, tx| {
+                        s.show(Dialog::new_host(a.clone()), tx)
+                    })
+                    .icon(&icons::ADD),
+                )
+                .item(
+                    then("New folder…", move |s, tx| {
+                        s.show(Dialog::new_folder(b.clone()), tx)
+                    })
+                    .icon(&icons::FOLDER_PLUS),
+                )
+                .separator();
+            if !s.picked_hosts().is_empty() {
+                menu = menu.item(then("Identity…", pick_identity).icon(&icons::KEY));
+            }
+            menu = menu
+                .item(
+                    then("Rename…", move |s, tx| {
+                        s.show(Dialog::rename_folder(&c), tx)
+                    })
+                    .icon(&icons::PENCIL),
+                )
+                .item(then("Move to…", Window::ask_move).icon(&icons::FOLDER))
+                .item(
+                    then("Delete…", |s, tx| s.ask_delete_picks(tx))
+                        .icon(&icons::TRASH)
+                        .danger(true),
+                );
+        }
+        About::Picks => {
+            let hosts = s.picked_to_open().len();
+            if hosts > 0 {
+                let name = format!("Connect to {hosts}");
+                menu = menu.item(then(&name, Window::open_picks).icon(&icons::PLAY));
+            }
+            if s.picked_to_connect().len() > 1 {
+                menu = menu.item(beside());
+            }
+            if !s.picked_hosts().is_empty() {
+                menu = menu.item(then("Identity…", pick_identity).icon(&icons::KEY));
+            }
+            let hosts = s.sidebar.picks.batch().hosts;
+            if !hosts.is_empty() {
+                menu = menu.item(pin(s, &hosts)).item(tags(s, &hosts));
+            }
+            menu = menu
+                .item(then("Move to…", Window::ask_move).icon(&icons::FOLDER))
+                .separator()
+                .item(
+                    then("Delete…", Window::ask_delete_picks)
+                        .icon(&icons::TRASH)
+                        .danger(true),
+                );
+        }
+        About::Shell(name) => {
+            let Some(shell) = s.shells.iter().find(|shell| shell.name == *name) else {
+                return;
+            };
+            let (opened, hidden) = (shell.clone(), name.clone());
+            let open = move |s: &mut Window, tx: &mut Tx| s.open_shell(Some(opened.clone()), tx);
+            menu = menu.item(then("Open", open).icon(&icons::PLAY));
+            if tty_session::can_be_admin(shell) {
+                let name = name.clone();
+                let open = move |s: &mut Window, _: &mut Tx| s.open_admin(&name);
+                menu = menu.item(then("Open as administrator", open).icon(&icons::SHIELD));
+            }
+            let hide = move |s: &mut Window, _: &mut Tx| s.hide_shell(&hidden);
+            menu = menu
+                .separator()
+                .item(then("Remove", hide).icon(&icons::TRASH).danger(true));
+        }
+        About::Shells => {
+            let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);
+            menu = menu.item(then("Local shells…", choose).icon(&icons::TERMINAL));
+        }
+        About::Hosts => {
+            let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);
+            menu = menu
+                .item(item(Action::NewHost).icon(&icons::ADD))
+                .item(then("Local shells…", choose).icon(&icons::TERMINAL))
+                .item(item(Action::NewFolder).icon(&icons::FOLDER_PLUS))
+                .separator()
+                .item(item(Action::Import).icon(&icons::IMPORT));
+            if cfg!(windows) {
+                menu = menu.item(item(Action::ImportPutty).icon(&icons::IMPORT));
+            }
+            menu = menu
+                .item(item(Action::ImportSshConfig).icon(&icons::IMPORT))
+                .item(item(Action::Export).icon(&icons::SAVE))
+                .item(item(Action::ExportSetup).icon(&icons::SAVE));
+        }
+        About::New => {
+            for item in crate::shells::to_open(s) {
+                menu = menu.item(item);
+            }
+            menu = menu
+                .separator()
+                .item(item(Action::Gather).icon(&icons::GRID))
+                .item(item(Action::Palette).icon(&icons::SEARCH));
+        }
+        About::Terminal(id) => {
+            let host = s.panes.get(id).and_then(|p| p.host());
+            menu = menu
+                .item(item(Action::Copy).icon(&icons::COPY))
+                .item(item(Action::Paste).icon(&icons::CLIPBOARD_PASTE))
+                .item(item(Action::SelectAll).icon(&icons::TEXT_SELECT))
+                .item(item(Action::Find).icon(&icons::SEARCH))
+                .item(item(Action::Commands).icon(&icons::KEYBOARD));
+            let log = match s.panes.get(id).is_some_and(|p| p.log.is_some()) {
+                true => "Stop logging",
+                false => "Start logging",
+            };
+            let id = *id;
+            menu = menu
+                .item(then(log, move |s, _| s.toggle_log(id)).icon(&icons::SAVE))
+                .separator()
+                .item(item(Action::SplitRight).icon(&icons::SPLIT_RIGHT))
+                .item(item(Action::SplitDown).icon(&icons::SPLIT_DOWN));
+            if s.can_type_together() {
+                let on = s.tab().is_some_and(|t| t.together.is_some());
+                menu = menu.item(item(Action::Together).icon(&icons::KEYBOARD).checked(on));
+            }
+            if let Some(host) = host {
+                if s.panes.get(&id).is_some_and(|p| p.gets_files()) {
+                    menu = menu.item(item(Action::Files).icon(&icons::FOLDER));
+                }
+                if s.panes.get(&id).is_some_and(|p| p.connection.is_some()) {
+                    menu = menu.item(item(Action::Ports).icon(&icons::PORTS));
+                }
+                if s.library.host(host.id).is_none() {
+                    menu = menu.item(keep(host.clone()));
+                }
+            }
+            menu = menu
+                .separator()
+                .item(item(Action::ClosePane).icon(&icons::CLOSE));
+        }
+        About::Desktop(id) => {
+            menu = match s.panes.get(id).is_some_and(|p| p.remote.is_some()) {
+                true => menu.item(
+                    then("Full screen", |s, _| {
+                        s.tell_remote(tty_rdp::Order::FullScreen)
+                    })
+                    .icon(&icons::MONITOR),
+                ),
+                false => menu
+                    .item(item(Action::Copy).icon(&icons::COPY))
+                    .item(item(Action::Paste).icon(&icons::CLIPBOARD_PASTE))
+                    .separator(),
+            };
+            menu = menu.item(item(Action::SendDelete).icon(&icons::KEYBOARD));
+            let host = s.panes.get(id).and_then(|p| p.host());
+            if let Some(host) = host.filter(|h| s.library.host(h.id).is_none()) {
+                menu = menu.separator().item(keep(host.clone()));
+            }
+        }
+        About::Files(id) => menu = crate::files::menu(s, *id, menu, then),
+    }
+    menu.on_close(|s: &mut Window| s.menu = None)
+        .build_overlay(&s.look().kit, layer);
+}

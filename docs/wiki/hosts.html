@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Hosts and tags, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html" aria-current="page">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="hosts-and-tags">Hosts and tags</h1>
+<h2 id="the-list">The list</h2>
+<p>Hosts are in folders in the sidebar. The search above the list finds them. Select several with Ctrl or Shift, then drag them to a folder, or right click to connect, move, tag or delete them. Ctrl+Z in the list takes the last move or delete back.</p>
+<p>Right click a host for Connect, "Edit…", "Duplicate…", "Move to…", "Identity…", "Tag" and "Copy address".</p>
+<p>"Identity…" on a folder sets the identity for the hosts that are in it now. A host you add later needs it set again.</p>
+<h2 id="reachability">Reachability</h2>
+<p>Rest on a host to see its address, tag and system. A red ring marks one that Lux could not reach when you last connected, or whose connection was lost.</p>
+<p>Lux doesn't ask hosts by itself. If you turn on "Reachability check" in Settings, a dot marks a host that answers and a red ring one that does not, for the folders that are open. Lux opens a connection to the port, sends nothing and closes it. In a network that watches for port scans, leave it off.</p>
+<h2 id="tags-and-production">Tags and production</h2>
+<p>A host has one tag or none. <code>prod</code>, <code>test</code> and <code>home</code> exist from the start, and you can add your own with a name and a colour. Each tag can count as production.</p>
+<p>On a production host, terminals and open files get a red frame. In the list and the tabs, production has no colour of its own. Closing a terminal there that still runs something asks first ("Confirm closing on production hosts" in Settings). On any host, Lux asks before several lines are pasted where they would run at once.</p>
+<h2 id="the-host-list-is-a-text-file">The host list is a text file</h2>
+<p>It is <code>%APPDATA%\Lux\config\hosts.toml</code>, and on Linux <code>~/.config/lux/hosts.toml</code>. It holds names and addresses, never passwords. You can edit it, or let a script write it from an inventory:</p>
+<ul>
+<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/README.md">How Lux treats the file</a></li>
+<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md">Every field</a></li>
+<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md">Building it from Ansible, CSV or a script</a></li>
+</ul>
+<p>When you change a host in Lux, the whole file is written again, and your comments in it are lost.</p>
+<h2 id="local-shells">Local shells</h2>
+<p>The group "Local" lists this computer's shells and each WSL distribution, with its logo. Right click one to remove it, and add it again with New host, "Local". The + button asks what to open. Ctrl+Shift+T (Cmd+T on a Mac) opens the usual shell at once. PowerShell and Command Prompt also open as administrator, through the Windows prompt, in a window of their own.</p>
+<h2 id="pinned-hosts">Pinned hosts</h2>
+<p>"Pin to top" in a host's menu keeps it above everything else. It stays in its folder. It works for several selected hosts too.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

@@ -1,0 +1,967 @@
+//! One pane: its header, and the terminal in it with its keyboard and mouse.
+
+use std::time::Duration;
+
+use rune::{
+    Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, Tx, WheelEvent, col, el, grid, icon,
+    row, text,
+};
+use rune_kit::{Button, ButtonVariant};
+use tty_core::HostId;
+use tty_ghostty::{CursorShape, MouseButton, MouseEvent, MouseKind, Point, Screen, Scroll, Select};
+use tty_session::Session;
+
+use crate::actions::Action;
+use crate::arrange;
+use crate::dialogs::Dialog;
+use crate::icons;
+use crate::keys::{MAC, main};
+use crate::layout::PaneId;
+use crate::links::{self, Target};
+use crate::look::{BODY, Look, PANE_HEADER, RADIUS, SMALL, STRONG, TERM_PAD, TINY};
+use crate::menus::{About, menu_under};
+use crate::state::{Pane, Run, Window};
+use crate::term;
+use crate::view::icon_button;
+
+/// Lines one notch of the wheel moves.
+const WHEEL_LINES: f32 = 3.0;
+
+/// What the pointer is doing in a terminal or a desktop.
+#[derive(Default)]
+pub struct Pointer {
+    /// The space of either, in points.
+    pub area: Option<[f32; 2]>,
+    /// Where a selection began: the column, and the row counted from the start of the scrollback.
+    from: Option<(u16, u32)>,
+    /// How many lines to scroll at a time while a selection is dragged past the edge.
+    pull: isize,
+    /// The program gets this press, not the selection.
+    sent: bool,
+    /// Less than a line of scrolling, kept for later.
+    wheel: f32,
+    last: Option<Point>,
+    /// The web address under the pointer, while Ctrl is held.
+    link: Option<Target>,
+    /// The address that was pressed, and opens when it is let go. Empty if the click opens nothing.
+    pressed: Option<String>,
+}
+
+pub fn term_key(id: PaneId) -> String {
+    format!("term-{}", id.0)
+}
+
+/// The button in the header of a desktop.
+pub fn keys_button(id: PaneId) -> String {
+    format!("keyboard-{}", id.0)
+}
+
+pub fn view(s: &Window, l: &'static Look, id: PaneId) -> El {
+    let Some(pane) = s.panes.get(&id) else {
+        return el();
+    };
+    let focused = s.focused() == Some(id);
+    let alone = s.tab().is_some_and(|t| t.layout.panes().len() == 1);
+    let typed = s
+        .tab()
+        .is_some_and(|t| t.takes_typing(id) && t.takes_typing(t.focus));
+    let prod = s.settings.frame_prod && s.is_prod(pane);
+    let edge = if prod {
+        l.prod
+            .alpha(if focused || alone || typed { 1.0 } else { 0.6 })
+    } else if typed {
+        l.accent.alpha(if focused { 1.0 } else { 0.7 })
+    } else if focused && !alone {
+        l.text.alpha(0.2)
+    } else {
+        l.line
+    };
+    let (head, body) = match &pane.editor {
+        Some(editor) => (
+            crate::editor::header(s, l, id, editor),
+            crate::editor::view(s, l, id, editor),
+        ),
+        None => (
+            header(s, l, id, pane, focused || alone || typed),
+            match (&pane.desktop, &pane.remote) {
+                (Some(desktop), _) => over(l, id, pane, crate::desktop::view(id, pane, desktop)),
+                (None, Some(remote)) => over(
+                    l,
+                    id,
+                    pane,
+                    crate::rdp::view(id, pane, remote, s.carry.is_some()),
+                ),
+                (None, None) => over(l, id, pane, terminal(s, l, id, pane, focused, typed)),
+            },
+        ),
+    };
+    let inner = row().w_full().grow(1.0).min_h(0.0).child(body);
+    let card = col()
+        .key(format!("pane-{}", id.0))
+        .w_full()
+        .h_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .radius(RADIUS)
+        .fill(l.pane)
+        .clip_rounded(RADIUS)
+        .child(arrange::by_pane(head, l, id))
+        .child(inner);
+    // While others are typed into, this one is not.
+    let left_out = !typed && s.tab().is_some_and(|t| t.takes_typing(t.focus));
+    let dimmed = left_out.then(|| {
+        el().key("left-out")
+            .pin(Some(0.0), Some(PANE_HEADER), Some(0.0), Some(0.0))
+            .fill(l.bg.alpha(0.55))
+            .inert()
+    });
+    // The border goes over the content, so nothing in the pane covers it.
+    let outside = outside_corners(s);
+    let card = card.children(dimmed);
+    row().w_full().h_full().children(outside).child(card).child(
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(RADIUS)
+            .border(if prod || typed { 2.0 } else { 1.0 }, edge)
+            .inert(),
+    )
+}
+
+/// What the rounded corners of a pane leave free, as see-through as the bars around it.
+pub fn outside_corners(s: &Window) -> Vec<El> {
+    let fill = s.look_of_lists().edge;
+    let corner = |symbol, left, top, right, bottom| {
+        el().pin(left, top, right, bottom)
+            .size(RADIUS, RADIUS)
+            .inert()
+            .child(icon(symbol, RADIUS).color(fill))
+    };
+    let at = Some(0.0);
+    vec![
+        corner(&icons::CORNERS[0], at, at, None, None),
+        corner(&icons::CORNERS[1], None, at, at, None),
+        corner(&icons::CORNERS[2], None, None, at, at),
+        corner(&icons::CORNERS[3], at, None, None, at),
+    ]
+}
+
+/// A pane narrower than this shows its buttons only under the pointer.
+const ROOMY: f32 = 360.0;
+
+fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -> El {
+    let button = |key: &str, symbol, action: Action| {
+        let help = match action.shortcut() {
+            "" => action.name().to_owned(),
+            keys => format!("{} ({keys})", action.name()),
+        };
+        icon_button(l, format!("{key}-{}", id.0), symbol, &help)
+            .size(26.0, 26.0)
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                s.focus_pane(id, tx);
+                s.act(action, tx);
+            })
+    };
+    let narrow = pane.pointer.area.is_some_and(|[w, _]| w < ROOMY);
+    let tag = s.tag_of(pane).map(|tag| {
+        let ink = l.of_tag(&tag);
+        row()
+            .h(18.0)
+            .px(6.0)
+            .items_center()
+            .radius(5.0)
+            .fill(ink.alpha(0.16))
+            // The frame says production, too, but only the name says which host it is.
+            .max_w(if narrow { 64.0 } else { 160.0 })
+            .child(text(tag.label()).font(TINY).color(ink).truncate())
+    });
+    let about = pane.about();
+    let files = pane
+        .gets_files()
+        .then(|| button("files", &icons::FOLDER, Action::Files));
+    let keyboard = (pane.is_desktop() && pane.is_live()).then(|| {
+        let key = keys_button(id);
+        icon_button(l, key.clone(), &icons::KEYBOARD, "Keys and clipboard")
+            .size(26.0, 26.0)
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                s.focus_pane(id, tx);
+                menu_under(tx, key.clone(), About::Desktop(id));
+            })
+    });
+    let typed = s
+        .tab()
+        .is_some_and(|t| t.takes_typing(id) && t.takes_typing(t.focus));
+    let fill = match typed {
+        true if s.is_prod(pane) => l.prod.alpha(0.18),
+        true => l.accent.alpha(0.18),
+        false => l.pane.alpha(0.0),
+    };
+    let header = row()
+        .key("header")
+        .fill(fill)
+        .w_full()
+        .h(PANE_HEADER)
+        .pl(12.0)
+        .pr(5.0)
+        .gap(8.0)
+        .items_center()
+        .children(crate::together::tick(s, l, id))
+        .children(tag)
+        .child(
+            // Names of hosts often differ only in the number at their end.
+            text(pane.name())
+                .key(format!("pane-name-{}", id.0))
+                .help(pane.name())
+                .font(STRONG)
+                .color(if bright { l.text } else { l.muted })
+                .truncate_middle()
+                .min_w(0.0),
+        )
+        .child(
+            text(about)
+                .font(SMALL)
+                .color(l.muted)
+                .truncate()
+                // Only what the name leaves.
+                .flex_basis(0.0)
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children(pane.log.as_ref().map(|path| {
+            text("log")
+                .font(TINY)
+                .color(l.accent)
+                .help(format!("Written to {}", path.display()))
+        }));
+    let buttons = files
+        .into_iter()
+        .chain(crate::rdp::buttons(l, id, pane).into_iter().flatten())
+        .chain(keyboard)
+        .chain([
+            button("right", &icons::SPLIT_RIGHT, Action::SplitRight),
+            button("down", &icons::SPLIT_DOWN, Action::SplitDown),
+            button("close", &icons::CLOSE, Action::ClosePane),
+        ]);
+    let header = match narrow {
+        // The name needs the room. They come over it while the pointer is there.
+        true => header.hover_group().child(
+            row()
+                .key(format!("pane-buttons-{}", id.0))
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .pl(6.0)
+                .pr(5.0)
+                .items_center()
+                .fill(l.kit.c.layer_02)
+                .group_opacity(0.0, 1.0)
+                .children(buttons),
+        ),
+        false => header.children(buttons),
+    };
+    header.on_press(move |s: &mut Window, tx: &mut Tx| s.press_header(id, tx))
+}
+
+fn terminal(
+    s: &Window,
+    l: &'static Look,
+    id: PaneId,
+    pane: &Pane,
+    focused: bool,
+    typed: bool,
+) -> El {
+    let cell = s.cell();
+    let mut base = el()
+        .key(term_key(id))
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .clip_rounded(0.0)
+        .focusable(true)
+        .no_focus_ring()
+        .cursor(match pane.pointer.link {
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Text,
+        })
+        .on_layout_tx(move |s: &mut Window, [_, _, w, h], tx| s.fit(id, w, h, tx))
+        .on_focus_change(move |s: &mut Window, on, _| s.term_focus(id, on))
+        .on_key(move |s: &mut Window, event, tx| s.term_key(id, event, tx))
+        .on_wheel(move |s: &mut Window, event, _| s.term_wheel(id, event))
+        .on_drag(move |s: &mut Window, drag, tx| s.term_drag(id, drag, tx))
+        .on_pointer_move_local(move |s: &mut Window, at, tx| {
+            let link = main(tx.mods()).then(|| s.link_at(id, at.x, at.y)).flatten();
+            s.point_at(id, link, tx);
+        })
+        .on_hover_change(move |s: &mut Window, on, tx| {
+            if !on {
+                s.point_at(id, None, tx);
+            }
+        })
+        .on_button(move |s: &mut Window, button, tx| {
+            let middle = button == PointerButton::Middle;
+            if middle {
+                s.focus_pane(id, tx);
+                s.paste(id, tx);
+            }
+            middle
+        })
+        .on_secondary_press(move |s: &mut Window, at, tx| {
+            s.focus_pane(id, tx);
+            if s.settings.right_click_pastes && !tx.mods().shift {
+                s.copy_or_paste(id, tx);
+            } else {
+                s.open_menu(About::Terminal(id), at);
+            }
+        });
+    if let Some(screen) = &pane.screen {
+        let shown = grid(screen.cols, cell.w, cell.h, pane.rows.shown.clone())
+            .absolute(TERM_PAD, TERM_PAD)
+            .color(term::color(screen.fg));
+        let shown = match screen.cursor {
+            Some(at) => shown.grid_caret(at.col, at.row),
+            None => shown,
+        };
+        base = base
+            .child(shown)
+            .children(caret(l, screen, pane, cell, focused, typed));
+        base = base.children(scroll_bar(l, id, screen));
+        if let Some(link) = &pane.pointer.link {
+            base = base
+                .children(underline(l, link, cell))
+                .child(address(l, link));
+        }
+        base = base.children(crate::find::bar(l, id, pane));
+    }
+    base
+}
+
+/// Says over what a pane shows how its program is doing, when it is not running.
+fn over(l: &'static Look, id: PaneId, pane: &Pane, base: El) -> El {
+    match &pane.run {
+        Run::Live | Run::Waiting => base,
+        Run::Connecting => base.child(
+            row()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .gap(10.0)
+                .child(rune_kit::Spinner::new().build(&l.kit))
+                .child(
+                    text(format!("Connecting to {}", pane.name()))
+                        .font(BODY)
+                        .color(l.muted),
+                ),
+        ),
+        Run::Ended(reason) => base.child(
+            row()
+                .key("ended")
+                .pin(Some(8.0), None, Some(8.0), Some(8.0))
+                .h(40.0)
+                .pl(12.0)
+                .pr(6.0)
+                .gap(8.0)
+                .items_center()
+                .radius(8.0)
+                .cursor(Cursor::Default)
+                .fill(l.kit.c.layer_02)
+                .child(
+                    text(reason.as_str())
+                        .font(BODY)
+                        .color(l.text)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(again(
+                    l,
+                    id,
+                    if pane.host().is_some() {
+                        "Reconnect"
+                    } else {
+                        "Restart"
+                    },
+                )),
+        ),
+        Run::Failed { title, detail } => base.child(
+            col()
+                .key("failed")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .cursor(Cursor::Default)
+                .child(
+                    col()
+                        .max_w(460.0)
+                        .px(24.0)
+                        .gap(8.0)
+                        .items_start()
+                        .child(icon(&icons::CIRCLE_ALERT, 20.0).color(l.prod))
+                        .child(
+                            text(title.as_str())
+                                .font(rune::TextStyle::new(15.0, 600.0))
+                                .color(l.text)
+                                .wrap(),
+                        )
+                        .child(
+                            text(detail.as_str())
+                                .font(BODY)
+                                .color(l.muted)
+                                .wrap()
+                                .selectable(true),
+                        )
+                        .child(
+                            row()
+                                .pt(8.0)
+                                .gap(8.0)
+                                .child(again(l, id, "Retry"))
+                                .children(pane.host().filter(|h| h.id != HostId(0)).map(|host| {
+                                    let host = host.id;
+                                    Button::new("Edit host…")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                                            s.edit_host(host, tx);
+                                        })
+                                        .build(&l.kit)
+                                }))
+                                .children(pane.stranger.as_ref().map(|stranger| {
+                                    let host = stranger.host.clone();
+                                    Button::new("Replace the old key…")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                                            s.show(Dialog::forget_key(id, &host), tx);
+                                        })
+                                        .build(&l.kit)
+                                })),
+                        ),
+                ),
+        ),
+    }
+}
+
+fn again(l: &Look, id: PaneId, label: &str) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |s: &mut Window, tx: &mut Tx| s.start(id, tx))
+        .build(&l.kit)
+}
+
+/// The cursor, and what an input method is composing at it.
+fn caret(
+    l: &Look,
+    screen: &Screen,
+    pane: &Pane,
+    cell: term::Cell,
+    focused: bool,
+    typed: bool,
+) -> Vec<El> {
+    let Some(at) = screen.cursor else {
+        return Vec::new();
+    };
+    let x = TERM_PAD + f32::from(at.col) * cell.w;
+    let y = TERM_PAD + f32::from(at.row) * cell.h;
+    let ink = term::color(screen.cursor_color);
+    let block = el().absolute(x, y).inert();
+    let mut caret = if !(focused || typed) || !pane.is_live() {
+        block.size(cell.w, cell.h).border(1.0, ink.alpha(0.5))
+    } else {
+        match at.shape {
+            CursorShape::Bar => block.size(2.0, cell.h).fill(ink),
+            CursorShape::Underline => el()
+                .absolute(x, y + cell.h - 2.0)
+                .inert()
+                .size(cell.w, 2.0)
+                .fill(ink),
+            _ => block.size(cell.w, cell.h).fill(ink).child(
+                text(term::text_at(screen, at.col, at.row))
+                    .font(cell.style)
+                    .color(term::color(screen.bg))
+                    .absolute(0.0, 0.0),
+            ),
+        }
+    };
+    if focused {
+        caret = caret
+            .key("caret")
+            .ime_cursor()
+            .ime_purpose(rune::ImePurpose::Terminal);
+    }
+    let mut out = vec![caret];
+    if !pane.composing.is_empty() {
+        out.push(
+            text(pane.composing.as_str())
+                .font(cell.style)
+                .color(l.text)
+                .absolute(x, y)
+                .fill(l.kit.c.layer_02)
+                .border_sides([0.0, 0.0, 1.0, 0.0], l.accent),
+        );
+    }
+    out
+}
+
+fn underline(l: &Look, link: &Target, cell: term::Cell) -> impl Iterator<Item = El> {
+    let ink = l.accent;
+    link.at.clone().into_iter().map(move |(row, start, end)| {
+        let x = TERM_PAD + f32::from(start) * cell.w;
+        let y = TERM_PAD + f32::from(row + 1) * cell.h - 1.0;
+        el().absolute(x, y)
+            .size(f32::from(end - start) * cell.w, 1.0)
+            .fill(ink)
+            .inert()
+    })
+}
+
+/// Where a link really goes, as browsers show it.
+fn address(l: &Look, link: &Target) -> El {
+    let label = col()
+        .max_w(560.0)
+        .min_w(0.0)
+        .shrink()
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(l.kit.c.layer_02)
+        .border(1.0, l.line)
+        // In full: what is cut off could be the part that matters.
+        .child(
+            text(link.url.as_str())
+                .font(SMALL)
+                .color(l.text)
+                .wrap_anywhere(),
+        );
+    // Between both sides, so that it wraps in a narrow pane too.
+    row()
+        .pin(Some(6.0), None, Some(6.0), Some(6.0))
+        .inert()
+        .child(label)
+}
+
+/// How far back in the scrollback the screen is.
+fn scroll_bar(l: &Look, id: PaneId, screen: &Screen) -> Option<El> {
+    let bar = screen.scrollbar;
+    if bar.total <= bar.len || screen.alternate {
+        return None;
+    }
+    let part = |rows: u64| rows as f32 / bar.total as f32;
+    let ink = if bar.at_bottom() {
+        l.text.alpha(0.0)
+    } else {
+        l.text.alpha(0.22)
+    };
+    let (total, len) = (bar.total as f32, bar.len as f32);
+    Some(
+        el().key("scroll")
+            .pin(None, Some(4.0), Some(2.0), Some(4.0))
+            .w(8.0)
+            .hover_group()
+            .cursor(Cursor::Default)
+            .on_drag(move |s: &mut Window, drag: &mut Drag, _| {
+                let at = (drag.y / drag.h * total - len / 2.0).clamp(0.0, total - len);
+                if let Some(session) = s.session(id) {
+                    session.scroll(Scroll::Row(at as usize));
+                }
+            })
+            .child(
+                el().w_full()
+                    .radius(4.0)
+                    .fill(ink)
+                    .group_fill(l.text.alpha(0.35))
+                    .pin_frac(Some(0.0), Some(part(bar.offset)), Some(0.0), None)
+                    .h_frac(part(bar.len))
+                    .min_h(20.0),
+            ),
+    )
+}
+
+/// `x` and `y` in the terminal's space, in points.
+fn mouse_event(
+    kind: MouseKind,
+    button: MouseButton,
+    [x, y]: [f32; 2],
+    mods: rune::Mods,
+    scale: f32,
+) -> MouseEvent {
+    let place = |v: f32| (v - TERM_PAD).max(0.0) * scale;
+    MouseEvent {
+        kind,
+        button: Some(button),
+        x: place(x),
+        y: place(y),
+        mods: term::mods(mods),
+    }
+}
+
+impl Window {
+    fn session(&self, id: PaneId) -> Option<&Session> {
+        self.panes.get(&id)?.session.as_ref()
+    }
+
+    pub fn term_focus(&mut self, id: PaneId, on: bool) {
+        if on
+            && let Some(tab) = self.tabs.get_mut(self.active)
+            && tab.layout.panes().contains(&id)
+        {
+            tab.focus = id;
+            self.watch_usage();
+        }
+        match on {
+            true => self.typing = Some(id),
+            false if self.typing == Some(id) => self.typing = None,
+            false => {}
+        }
+        if let Some(session) = self.session(id) {
+            session.focus(on);
+        }
+    }
+
+    pub fn term_key(&mut self, id: PaneId, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(pane) = self.panes.get(&id) else {
+            return false;
+        };
+        if !pane.is_live() {
+            let again =
+                event.key == Key::Enter && !matches!(pane.run, Run::Connecting | Run::Waiting);
+            if again {
+                self.start(id, tx);
+            }
+            return again;
+        }
+        if pane.is_desktop() {
+            return self.desktop_key(id, event, tx.key_base());
+        }
+        let Some(session) = &pane.session else {
+            return false;
+        };
+        let Some(event) = &crate::keys::for_program(event) else {
+            return false;
+        };
+        let mods = event.mods;
+        let shift = mods.shift && !mods.ctrl && !mods.alt;
+        let plain = !MAC && self.settings.plain_copy && mods.ctrl && !mods.shift && !mods.alt;
+        let page = pane.size.map_or(1, |s| s.rows.saturating_sub(1).max(1)) as isize;
+        // Shift with these keys is the terminal's own, as elsewhere.
+        match event.key {
+            Key::Insert if shift => self.paste(id, tx),
+            Key::Insert if mods.ctrl && !mods.shift && !mods.alt => session.copy(),
+            Key::PageUp if shift => session.scroll(Scroll::Lines(-page)),
+            Key::PageDown if shift => session.scroll(Scroll::Lines(page)),
+            Key::Home if shift => session.scroll(Scroll::Top),
+            Key::End if shift => session.scroll(Scroll::Bottom),
+            Key::Command('c') if plain => {
+                // With several sessions it is the key, which stops them all.
+                let press = term::key_press(event, tx.key_base());
+                if let (Some(press), [_]) = (press, &self.typed_into(id)[..]) {
+                    session.copy_or_key(press);
+                    return true;
+                }
+                return self.type_key(id, event, tx);
+            }
+            Key::Command('v') if plain => self.paste(id, tx),
+            _ => return self.type_key(id, event, tx),
+        }
+        true
+    }
+
+    /// Sends a key to the program in a pane, and to those typed into with it.
+    fn type_key(&mut self, id: PaneId, event: &KeyEvent, tx: &mut Tx) -> bool {
+        match term::key_press(event, tx.key_base()) {
+            Some(press) => {
+                if self.before_key(id, &press) {
+                    return true;
+                }
+                // Each turns the key into what its own program asked for.
+                for id in self.typed_into(id) {
+                    if let Some(session) = self.session(id) {
+                        session.key(press.clone());
+                    }
+                }
+            }
+            None => return false,
+        }
+        true
+    }
+
+    /// What a right click does, if it is not for the menu.
+    fn copy_or_paste(&mut self, id: PaneId, tx: &mut Tx) {
+        let sure = !self.settings.confirm_multiline_paste;
+        tx.read_clipboard(move |s: &mut Window, content, _| {
+            let panes = s.typed_into(id);
+            if panes.len() > 1 {
+                return s.paste_into(&panes, content.text(), false);
+            }
+            if let Some(session) = s.session(id) {
+                session.copy_or_paste(content.text().to_owned(), sure);
+            }
+        });
+    }
+
+    /// Text from an input method, or what it is composing.
+    pub fn ime(&mut self, ime: &rune::Ime) -> bool {
+        // Not for a terminal behind a dialog, or beside the list that has the keyboard.
+        let busy = self.dialog.is_some() || !self.questions.is_empty() || self.palette.is_some();
+        let Some(id) = self.typing.filter(|_| !busy) else {
+            return false;
+        };
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return false;
+        };
+        match ime {
+            rune::Ime::Preedit(text, ..) => pane.composing.clone_from(text),
+            rune::Ime::Commit(text) => {
+                pane.composing.clear();
+                for id in self.typed_into(id) {
+                    self.type_into_desktop(id, text);
+                    if let Some(session) = self.session(id) {
+                        session.text(text.clone());
+                    }
+                }
+            }
+            _ => pane.composing.clear(),
+        }
+        true
+    }
+
+    fn point(&self, id: PaneId, x: f32, y: f32) -> Option<Point> {
+        let screen = self.panes.get(&id)?.screen.as_ref()?;
+        let cell = self.cell();
+        let place = |v: f32, one: f32, count: usize| {
+            ((v - TERM_PAD) / one)
+                .floor()
+                .clamp(0.0, count.saturating_sub(1) as f32) as u16
+        };
+        Some(Point {
+            col: place(x, cell.w, screen.cols.into()),
+            row: place(y, cell.h, screen.rows.len()),
+        })
+    }
+
+    fn link_at(&self, id: PaneId, x: f32, y: f32) -> Option<Target> {
+        let point = self.point(id, x, y)?;
+        links::under(self.panes.get(&id)?.screen.as_ref()?, point)
+    }
+
+    /// Shows the link at a cell as under the pointer.
+    #[cfg(feature = "demo")]
+    pub fn picture_link(&mut self, id: PaneId, at: Point) {
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.pointer.link = pane.screen.as_ref().and_then(|s| links::under(s, at));
+        }
+    }
+
+    /// Shows which link is under the pointer.
+    fn point_at(&mut self, id: PaneId, link: Option<Target>, tx: &mut Tx) {
+        match self.panes.get_mut(&id) {
+            Some(pane) if pane.pointer.link != link => pane.pointer.link = link,
+            _ => tx.live_only(),
+        }
+    }
+
+    /// Ctrl and a click on a link. True when the click was for it.
+    fn link_drag(&mut self, id: PaneId, drag: &Drag, tx: &mut Tx) -> bool {
+        let under = match drag.phase {
+            Phase::Down if main(tx.mods()) => self.link_at(id, drag.x, drag.y),
+            Phase::Up => self.link_at(id, drag.x, drag.y),
+            _ => None,
+        };
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return false;
+        };
+        match drag.phase {
+            Phase::Down => {
+                // The screen may have changed since the address was shown. Then the click only
+                // shows the new one.
+                let shown = pane.pointer.link.as_ref().map(|link| &link.url);
+                let known = under.as_ref().map(|link| &link.url) == shown;
+                let pressed = |link: &Target| {
+                    if known {
+                        link.url.clone()
+                    } else {
+                        String::new()
+                    }
+                };
+                pane.pointer.pressed = under.as_ref().map(pressed);
+                if !known {
+                    pane.pointer.link = under;
+                }
+                pane.pointer.pressed.is_some()
+            }
+            Phase::Move => pane.pointer.pressed.is_some(),
+            Phase::Up => {
+                let Some(url) = pane.pointer.pressed.take() else {
+                    return false;
+                };
+                match under.filter(|link| link.url == url) {
+                    Some(link) if link.hidden => self.show(Dialog::hidden_link(&link.url), tx),
+                    Some(link) => self.visit(&link.url, tx),
+                    None => {}
+                }
+                true
+            }
+        }
+    }
+
+    /// Opens a web address in the browser.
+    pub fn visit(&mut self, url: &str, tx: &mut Tx) {
+        let opened = tx.open_url_then(url, |s: &mut Window, opened, _| {
+            if let Err(e) = opened {
+                s.say(format!("The link did not open: {e}"));
+            }
+        });
+        if let Err(e) = opened {
+            self.say(format!("The link did not open: {e}"));
+        }
+    }
+
+    fn term_wheel(&mut self, id: PaneId, event: WheelEvent) -> bool {
+        let (cell, scale) = (self.cell(), self.scale);
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return false;
+        };
+        let Some(screen) = &pane.screen else {
+            return false;
+        };
+        let (mouse, alternate) = (screen.mouse, screen.alternate);
+        // A notch counts in lines; a trackpad moves with the fingers. Rune gives how far the
+        // content moves, so down is back in time.
+        let lines = if event.precise {
+            -event.dy / cell.h
+        } else if event.dy == 0.0 {
+            0.0
+        } else {
+            -event.dy.signum() * WHEEL_LINES
+        };
+        pane.pointer.wheel += lines;
+        let whole = pane.pointer.wheel.trunc();
+        pane.pointer.wheel -= whole;
+        let Some(session) = &pane.session else {
+            return false;
+        };
+        let up = whole < 0.0;
+        let count = whole.abs() as usize;
+        if mouse && !event.mods.shift {
+            let button = if up {
+                MouseButton::WheelUp
+            } else {
+                MouseButton::WheelDown
+            };
+            let one = mouse_event(
+                MouseKind::Press,
+                button,
+                [event.x, event.y],
+                event.mods,
+                scale,
+            );
+            // Programs move several lines per wheel event themselves.
+            for _ in 0..count.div_ceil(WHEEL_LINES as usize) {
+                session.mouse(one);
+            }
+        } else if alternate {
+            let key = if up {
+                tty_ghostty::Key::Up
+            } else {
+                tty_ghostty::Key::Down
+            };
+            for _ in 0..count {
+                let press = tty_ghostty::KeyPress {
+                    key,
+                    mods: Default::default(),
+                    text: None,
+                };
+                session.key(press);
+            }
+        } else if count > 0 {
+            session.scroll(Scroll::Lines(whole as isize));
+        }
+        true
+    }
+
+    fn term_drag(&mut self, id: PaneId, drag: &mut Drag, tx: &mut Tx) {
+        let Some(at) = self.point(id, drag.x, drag.y) else {
+            return;
+        };
+        let mods = tx.mods();
+        let copy = self.settings.copy_on_select;
+        let cell = self.cell().h;
+        let kind = match drag.phase {
+            Phase::Down => MouseKind::Press,
+            Phase::Move => MouseKind::Move,
+            Phase::Up => MouseKind::Release,
+        };
+        let event = mouse_event(kind, MouseButton::Left, [drag.x, drag.y], mods, self.scale);
+        if drag.phase == Phase::Down {
+            self.focus_pane(id, tx);
+        }
+        if self.link_drag(id, drag, tx) {
+            return;
+        }
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        let Some(session) = &pane.session else { return };
+        let first = pane.screen.as_ref().map_or(0, |s| s.scrollbar.offset);
+        let first = u32::try_from(first).unwrap_or(0);
+        let pointer = &mut pane.pointer;
+        if drag.phase == Phase::Down {
+            pointer.sent = pane.screen.as_ref().is_some_and(|s| s.mouse) && !mods.shift;
+        }
+        if pointer.sent {
+            if drag.phase != Phase::Move || pointer.last != Some(at) {
+                session.mouse(event);
+            }
+            pointer.last = Some(at);
+            return;
+        }
+        match drag.phase {
+            Phase::Down => {
+                pointer.from = None;
+                match drag.clicks {
+                    2 => session.select(Select::Word(at)),
+                    3.. => session.select(Select::Line(at)),
+                    _ => {
+                        pointer.from = Some((at.col, first + u32::from(at.row)));
+                        session.select(Select::Clear);
+                    }
+                }
+            }
+            Phase::Move => {
+                let here = (at.col, first + u32::from(at.row));
+                if let Some((col, row)) = pointer.from
+                    && (pointer.last != Some(at) && (here != (col, row) || pointer.last.is_some()))
+                {
+                    session.select(Select::From { col, row, to: at });
+                    pointer.last = Some(at);
+                }
+                // Faster the farther it is out.
+                let past = if drag.y < 0.0 {
+                    (drag.y / cell).floor()
+                } else {
+                    ((drag.y - drag.h) / cell).ceil().max(0.0)
+                };
+                let was = std::mem::replace(&mut pointer.pull, past.clamp(-8.0, 8.0) as isize);
+                if was == 0 && pointer.pull != 0 && pointer.from.is_some() {
+                    self.pull_on(id);
+                }
+            }
+            Phase::Up => {
+                if copy && (drag.clicks > 1 || pointer.last.is_some()) {
+                    session.copy();
+                }
+                pointer.last = None;
+                pointer.pull = 0;
+            }
+        }
+    }
+
+    /// Scrolls on while a selection is held past the edge, and selects what comes into view.
+    fn pull_on(&mut self, id: PaneId) {
+        let pause = async { tokio::time::sleep(Duration::from_millis(40)).await };
+        self.link.run(pause, move |s, (), _| {
+            let Some(pane) = s.panes.get(&id) else { return };
+            let pointer = &pane.pointer;
+            let (Some((col, row)), Some(to), Some(session)) =
+                (pointer.from, pointer.last, &pane.session)
+            else {
+                return;
+            };
+            if pointer.pull != 0 {
+                session.scroll(Scroll::Lines(pointer.pull));
+                session.select(Select::From { col, row, to });
+                s.pull_on(id);
+            }
+        });
+    }
+}

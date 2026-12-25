@@ -1,0 +1,27 @@
+[package]
+name = "tty-update"
+description = "Signed updates from GitHub releases. No UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+data-encoding = "2"
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+toml = "1"
+# Certificates are checked by Windows, as in a browser, so a company's own ones work too.
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Registry"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,74 @@
+# Tests on Windows. The tests that need a Unix SSH server run in release.yml, and before each push.
+name: Check
+
+on:
+  push:
+    branches: [main, "check/**"]
+    paths-ignore: ["**.md", "docs/**", LICENSE, "scripts/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", LICENSE, "scripts/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest commit of a branch is worth its minutes. On main a run goes on to its end, because it
+# keeps the built dependencies for all branches.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  # Known holes in what Lux is built from, and licences that have not been looked at.
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.22.3
+      - run: command -v cargo-deny || cargo install cargo-deny@0.22.3 --locked
+      - run: cargo deny --locked check
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: windows-
+      - run: cargo test --workspace --locked --no-run
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build -p tty-app --locked
+      - run: scripts/check-program.ps1 target/debug/tty-app.exe
+      # Before the tests, so that a failing one doesn't cost the whole build again.
+      - if: steps.cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: cargo test --workspace --locked

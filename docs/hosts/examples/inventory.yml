@@ -1,0 +1,25 @@
+all:
+  children:
+    web:
+      vars:
+        ansible_user: deploy
+        lux_tag: prod
+        lux_jump: gate
+      hosts:
+        web-1:
+          ansible_host: 192.0.2.11
+        web-2:
+          ansible_host: 192.0.2.12
+          ansible_port: 2222
+    windows:
+      vars:
+        ansible_connection: winrm
+        ansible_password: not-for-lux
+      hosts:
+        office:
+          ansible_host: 192.0.2.30
+    entry:
+      hosts:
+        gate:
+          ansible_host: gate.example.com
+          ansible_user: me

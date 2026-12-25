@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>First connection, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html" aria-current="page">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="first-connection">First connection</h1>
+<h2 id="without-saving-anything">Without saving anything</h2>
+<p>Type <code>me@server</code> or <code>me@server:2222</code> into the search above the host list and press Enter.</p>
+<h2 id="a-saved-host">A saved host</h2>
+<p>Press Ctrl+Shift+N, or right click the host list and choose "New host…". Only the address is required. Kind is SSH, Remote Desktop or VNC. Double click the host to connect.</p>
+<h2 id="the-servers-key">The server's key</h2>
+<p>A server Lux has not seen shows its key before anything is sent. Compare it with the server's if you can. Known keys are kept in <code>~/.ssh/known_hosts</code>, which OpenSSH uses too.</p>
+<p>If a known server's key has changed, Lux does not connect and sends no user name or password. The page that says so lets you replace the key. Do that only if you know why it changed. The old list is kept as <code>known_hosts.old</code>.</p>
+<h2 id="signing-in">Signing in</h2>
+<p>Lux tries, in this order:</p>
+<ol type="1">
+<li>Keys from the SSH agent (Windows' own or Pageant).</li>
+<li>The host's key file, or else <code>id_ed25519</code>, <code>id_ecdsa</code> and <code>id_rsa</code> in <code>~/.ssh</code>. A certificate beside a key (<code>-cert.pub</code>) is used too. PuTTY's <code>.ppk</code> files work as they are.</li>
+<li>Whatever the server asks for: a password, or its own questions such as a one-time code.</li>
+</ol>
+<p>At most five keys are offered, because servers hang up after about six failures. If you have more, choose the right key file for the host.</p>
+<p>When a server asks for a password, choose one of the identities in your <a href="passwords.html">password safe</a>, or type a user name and password. Once you are signed in with what you typed, Lux offers to save it as an identity, and sets up the safe with you the first time. Nothing is saved unless you say so. "Never for this server" stops the offer for that host.</p>
+<h2 id="going-through-another-host">Going through another host</h2>
+<p>Fill in "Jump host" with the name of another host in your list, or <code>user@gateway</code>.</p>
+<h2 id="outdated-encryption">Outdated encryption</h2>
+<p>A server that only offers outdated encryption (SHA-1 signatures, CBC ciphers) is refused. "Allow outdated encryption", under "More…" in the host's dialog, lets it in for that host. Someone between you and the server could break that encryption.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

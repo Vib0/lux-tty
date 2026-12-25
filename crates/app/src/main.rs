@@ -1,0 +1,152 @@
+//! The app: terminals, files and remote desktops in one window.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![forbid(unsafe_code)]
+
+mod actions;
+mod arrange;
+mod attached;
+mod boxes;
+mod checks;
+#[cfg(feature = "demo")]
+mod demo;
+mod desktop;
+mod dialogs;
+mod editor;
+mod files;
+mod find;
+mod fonts;
+mod guests;
+mod icons;
+mod identity;
+mod keys;
+mod layout;
+mod links;
+mod logos;
+mod look;
+#[cfg(target_os = "macos")]
+mod mac;
+mod mark;
+mod menus;
+mod nano;
+mod offer;
+mod palette;
+mod pane;
+mod peek;
+mod picks;
+mod place;
+mod ports;
+mod rdp;
+mod replace;
+mod safe;
+mod sessions;
+mod setup;
+mod shells;
+mod sidebar;
+mod state;
+mod tags;
+mod term;
+mod themes;
+mod together;
+mod update;
+mod usage;
+mod versions;
+mod view;
+mod vim;
+
+use rune::{App, AppSpec, CloseResponse, Titlebar};
+use tty_core::{NAME, Paths, Settings};
+
+use crate::actions::Action;
+use crate::state::{Link, Window};
+
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/Inter-Regular.ttf"),
+    include_bytes!("../assets/Inter-Medium.ttf"),
+    include_bytes!("../assets/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/JetBrainsMono-Bold.ttf"),
+    include_bytes!("../assets/JetBrainsMono-Italic.ttf"),
+    include_bytes!("../assets/JetBrainsMono-BoldItalic.ttf"),
+    include_bytes!("../assets/SymbolsNerdFont-Regular.ttf"),
+];
+
+fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
+    // The first frame already needs the chosen font. The rest of the settings are read later, and
+    // a file that can't be read is reported then.
+    let settings = paths.as_ref().map(|p| tty_core::load(&p.settings));
+    let settings: Settings = settings.and_then(Result::ok).unwrap_or_default();
+    let mono = fonts::terminal(&settings.font).leak();
+    let spec = AppSpec {
+        min_size: Some((560.0, 360.0)),
+        fonts: FONTS,
+        families: (fonts::INTERFACE, mono),
+        #[cfg(feature = "demo")]
+        scenes: demo::SCENES,
+        ..AppSpec::without_init(NAME, (1180.0, 760.0), view::view)
+    };
+    let app = App::new(spec);
+    let link = Link {
+        app: app.handle(),
+        runtime,
+    };
+    // Read before the window opens, so it opens in the right colours.
+    let mut window = Window::new(link, paths);
+    window.watch_updates();
+    window.open_remembered();
+    window.check_hosts();
+    let appearance = window.settings.appearance;
+    let (transparent, backdrop) = themes::frame(&window.settings);
+    let app = app.init(move || window);
+    #[cfg(target_os = "macos")]
+    let app = mac::menus(app);
+    app.titlebar(Titlebar::new(look::BAR).own_frame(true))
+        .color_scheme(themes::scheme(appearance))
+        .transparent(transparent)
+        .window_backdrop(backdrop)
+        .on_ime(|s, ime, _| s.ime(ime))
+        .on_key_capture(|s, event, tx| {
+            s.safe.touch();
+            let busy = s.dialog.is_some() || !s.questions.is_empty();
+            match Action::from_key(event) {
+                Some(Action::Bigger | Action::Smaller | Action::NormalSize | Action::Settings)
+                    if !busy && s.is_for_desktop(event) =>
+                {
+                    false
+                }
+                Some(action) if !busy && keys::MAC && !s.takes_on_mac(action) => false,
+                Some(action) if !busy => {
+                    s.act(action, tx);
+                    true
+                }
+                _ => false,
+            }
+        })
+        .on_close_request(|s, tx| match s.may_close(tx) {
+            true => CloseResponse::Close,
+            false => CloseResponse::Defer,
+        })
+}
+
+fn main() {
+    // Before anything secret is in it.
+    tty_safe::shield_process();
+    // Lux starts itself again for each remote desktop in a tab. That one does nothing else, and
+    // leaves everything of Lux alone.
+    #[cfg(windows)]
+    if std::env::args_os().skip(1).eq([tty_rdp::ARGUMENT]) {
+        return tty_rdp::run();
+    }
+    // An update on a Mac asks the new version before it takes the place of this one.
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        return println!("{}", env!("CARGO_PKG_VERSION"));
+    }
+    tty_safe::take_all_back();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("the system can start threads");
+    app(runtime.handle().clone(), Paths::user()).run();
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400">
+  <!-- Where the icons are is in make.py. Finder writes their names in black or white, so they stand on a tone that takes both. -->
+  <defs>
+    <radialGradient id="light" cx="50%" cy="42%" r="62%">
+      <stop offset="0" stop-color="#7fd1bd" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#7fd1bd" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="#191919"/>
+  <rect width="640" height="400" fill="url(#light)"/>
+  <g fill="#8b999b">
+    <rect x="131" y="247" width="78" height="22" rx="11"/>
+    <rect x="421" y="247" width="118" height="22" rx="11"/>
+  </g>
+  <path d="M275 175H361M340 154L361 175L340 196" fill="none" stroke="#7fd1bd" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="338" text-anchor="middle" font-family="Inter" font-size="13" fill="#b9bfc1">First start: System Settings, Privacy &amp; Security, “Open Anyway”</text>
+</svg>

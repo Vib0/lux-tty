@@ -1,0 +1,16 @@
+[package]
+name = "tty-release"
+description = "Prepares a new version, and signs it if GitHub can't. Not part of the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tty-safe = { path = "../safe" }
+tty-update = { path = "../update" }
+data-encoding = "2"
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+getrandom = "0.4"
+rpassword = "7"

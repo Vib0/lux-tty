@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Terminals, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html" aria-current="page">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="terminals">Terminals</h1>
+<p>The terminal is Ghostty's engine. Tabs are along the top.</p>
+<ul>
+<li>Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, the shell in <code>$SHELL</code>.</li>
+<li>Fonts: any installed font, Nerd Font icons included. Settings, "Terminal font".</li>
+<li>Text size: Ctrl and plus or minus, or Ctrl and the mouse wheel. Ctrl+0 resets it.</li>
+<li>Find: Ctrl+Shift+F searches all that scrolled by, up to the scrollback limit (24 MB for each terminal). Enter goes to older places, Shift+Enter to newer ones.</li>
+<li>Links: hold Ctrl over a web address to see where it really goes, then click.</li>
+<li>Saved commands: Ctrl+Shift+S. Lux types the command; you press Enter yourself.</li>
+<li>Clipboard: a program on the server can put text on your clipboard, and Lux says so. It can't read it.</li>
+</ul>
+<h2 id="off-by-default">Off by default</h2>
+<p>In Settings: copy what you select, right click copies or pastes, Ctrl+C copies and Ctrl+V pastes, reconnect automatically, open the last tabs at start, write a log of every session.</p>
+<p>A log holds everything the terminal showed, as plain text, secrets included. Lux never deletes logs.</p>
+<h2 id="monitoring">Monitoring</h2>
+<p>It shows the server's processor, memory, disks and network. A nearly full disk turns yellow, then red. Click the disks to see all of them. Lux runs one small script on the server for this, which reads files in <code>/proc</code> and runs <code>df</code>. "Monitoring" in Settings turns it off.</p>
+<h2 id="ports">Ports</h2>
+<p>Right click a terminal on a host and choose "Forward ports…". A port on your PC then leads to a place the server can reach. <code>socks</code> opens a SOCKS proxy instead. The ports of a saved host are kept and opened with each connection. They close with the last terminal of the connection, unless files from it are still open. They listen on your PC only, but every program and user on the PC can use them.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

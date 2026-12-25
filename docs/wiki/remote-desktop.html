@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Remote Desktop, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html" aria-current="page">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="remote-desktop">Remote Desktop</h1>
+<p>A host of the kind "Remote Desktop" opens in a tab. The desktop is shown by Windows' own Remote Desktop control, in a separate process for each tab. It can also open in <a href="#in-a-window-of-its-own">a window of its own</a>.</p>
+<p>If the host has an Identity, Lux signs in with it. Otherwise it asks for the user and the password. After a wrong password you can try again, three times in all.</p>
+<ul>
+<li>Ctrl+Alt+Left, or a click on the pane's header, brings the keyboard back to Lux.</li>
+<li>The keyboard button in the header has Ctrl+Alt+Del.</li>
+<li>The button with four arrows is full screen. The bar at the top of the screen leads out again.</li>
+</ul>
+<p>Certificate warnings come from Windows. Don't continue past one you don't expect.</p>
+<h2 id="size">Size</h2>
+<p>The desktop follows the size of the pane. Some servers, such as a Windows older than 8.1, can't change it while connected. Lux then connects again once the window rests, and your programs there normally stay open. The buttons in the pane's header:</p>
+<ul>
+<li><strong>Fit the desktop to the window now</strong> is for when the size looks wrong. If it still does, press it again: Lux then starts a new connection, which may ask for the password.</li>
+<li><strong>Dynamic resolution</strong> is on for a new host: the desktop follows the window.</li>
+<li><strong>Switched off</strong>, Lux only enlarges the picture: it keeps the desktop's size and never connects again for it. Choose it for a server that opens a new session at every size (xrdp can be set up so), or that asks for a code at every sign-in. Lux remembers it for the host.</li>
+</ul>
+<h2 id="what-is-shared">What is shared</h2>
+<p>Drives, printers, ports, smart cards, the microphone and your location are never shared.</p>
+<p>The clipboard is shared while the desktop is open. Whoever controls that computer can read what you copy, passwords included, and what one desktop copies can reach the other open ones. To stop that for a host, press the clipboard button in the pane's header, which connects again, or switch off "Clipboard sharing" in the host's dialog.</p>
+<h2 id="in-a-window-of-its-own">In a window of its own</h2>
+<p>Turn on "Open in separate window" in the host's dialog to use Windows' own Remote Desktop (<code>mstsc</code>) in place of a tab. If the host has an Identity, Lux then lends the password to Windows' credential store and removes it when Remote Desktop closes, or after 30 seconds. Without one, Windows asks. A password you saved in Windows yourself for that computer is used instead, and never replaced. That program has its own setting for the clipboard.</p>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

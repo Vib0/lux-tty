@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lux
+GenericName=SSH client
+Comment=Terminals, files and remote desktops in one window
+Exec=lux-tty
+Icon=lux-tty
+Categories=System;TerminalEmulator;Network;RemoteAccess;
+Keywords=ssh;sftp;vnc;terminal;
+Terminal=false

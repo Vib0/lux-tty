@@ -1,0 +1,1248 @@
+//! The hosts on the left, in their folders.
+
+use std::rc::Rc;
+
+use rune::{
+    Color, Cursor, DragPayload, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Span,
+    TextEdit, Tx, col, el, icon, row, text, text_input,
+};
+use rune_kit::ScrollBar as _;
+use tty_core::{Guest, GuestKind, Host, HostId, Library, Protocol, Tag, TreeRow};
+use tty_session::Shell;
+
+use crate::actions::Action;
+use crate::dialogs::Dialog;
+use crate::guests::{self, GuestId};
+use crate::icons;
+use crate::logos;
+use crate::look::{BAR, BODY, FOLDER, Look, MEDIUM, SMALL};
+use crate::menus::{About, menu_under};
+use crate::peek::Card;
+use crate::picks::{Batch, Picks, Selected};
+use crate::shells;
+use crate::state::{Pane, Run, Source, Window, field};
+use crate::view::glider;
+
+const UNDO: &str = crate::keys::shown("Ctrl+Z", "⌘Z");
+const FIELD: &str = "host-filter";
+pub const LIST: &str = "hosts";
+const ROW: f32 = 30.0;
+const PILL: f32 = 22.0;
+/// How much further to the right a line begins than its folder.
+const STEP: f32 = 14.0;
+const MARK: f32 = 11.0;
+const DOT: f32 = 6.0;
+/// On a Mac the window's own buttons are in the first line too.
+const NARROWEST: f32 = if crate::keys::MAC { 248.0 } else { 210.0 };
+/// More tabs than this at once are a mistake.
+const MOST_AT_ONCE: usize = 16;
+
+pub struct Sidebar {
+    pub filter: TextEdit,
+    pub picks: Picks,
+    /// The folder that hosts are being dragged over, empty for the top level.
+    over: Option<String>,
+    /// The list before and after the last move or delete.
+    undo: Option<Box<[Library; 2]>>,
+    pub card: Card,
+    /// The width when a drag of its edge began.
+    from: f32,
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Sidebar {
+            filter: field(""),
+            picks: Picks::default(),
+            over: None,
+            undo: None,
+            card: Card::default(),
+            from: 0.0,
+        }
+    }
+}
+
+impl Sidebar {
+    /// Whether hosts are being dragged over a folder.
+    pub fn is_dragged_over(&self) -> bool {
+        self.over.is_some()
+    }
+
+    /// Where something new goes: into the selected folder, or else to the top level.
+    pub fn folder(&self) -> String {
+        match self.picks.cursor() {
+            Some(Selected::Folder(path)) => path.clone(),
+            _ => String::new(),
+        }
+    }
+}
+
+impl Window {
+    pub fn filter_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        match event.key {
+            Key::Enter => {
+                let query = self.sidebar.filter.text.trim().to_owned();
+                let first = self.library.search(&query).first().map(|h| h.id);
+                if query.is_empty() {
+                    return true;
+                }
+                if let Some(id) = first {
+                    self.open_host(id, tx);
+                } else if let Some((host, guest)) = self.guests_with(&query).first() {
+                    let id = GuestId::new(host.id, guest);
+                    self.open_guest(&id, tx);
+                } else if let Some(shell) = shells::matching(self, &query).first() {
+                    // Before an address, as nearly every single word could be one.
+                    self.open_shell(Some((*shell).clone()), tx);
+                } else if let Some(host) = Host::parse_target(&query) {
+                    self.open(host, tx);
+                } else {
+                    self.say(format!("No host matches {query}"));
+                    return true;
+                }
+                self.sidebar.filter = field("");
+                true
+            }
+            Key::Escape => {
+                self.sidebar.filter = field("");
+                self.refocus(tx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn tree_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let rows = rows(self);
+        let cursor = self.sidebar.picks.cursor();
+        let at = rows.iter().position(|row| Some(&row.selects()) == cursor);
+        let several = self.sidebar.picks.count() > 1;
+        let step = match event.key {
+            Key::Up => at.map_or(0, |at| at.saturating_sub(1)),
+            Key::Down => at.map_or(0, |at| (at + 1).min(rows.len().saturating_sub(1))),
+            Key::Home => 0,
+            Key::End => rows.len().saturating_sub(1),
+            Key::Backspace if crate::keys::MAC && event.mods.cmd => {
+                self.ask_delete_picks(tx);
+                return true;
+            }
+            Key::Delete if matches!(cursor, Some(Selected::Shell(_))) => {
+                if let Some(Selected::Shell(name)) = cursor.cloned() {
+                    self.hide_shell(&name);
+                }
+                return true;
+            }
+            Key::Delete => {
+                self.ask_delete_picks(tx);
+                return true;
+            }
+            Key::Command('a') => {
+                self.sidebar.picks.every(&order(&rows));
+                return true;
+            }
+            Key::Command('z') => {
+                self.undo_hosts();
+                return true;
+            }
+            // It would press the list itself, which clears the selection.
+            Key::Command(' ') => return true,
+            Key::Text(ref text) if text == " " => return true,
+            Key::Function(2) => {
+                match cursor.cloned() {
+                    Some(Selected::Host(id)) => self.edit_host(id, tx),
+                    Some(Selected::Folder(path)) => self.show(Dialog::rename_folder(&path), tx),
+                    _ => {}
+                }
+                return true;
+            }
+            Key::Enter if several => {
+                self.open_picks(tx);
+                return true;
+            }
+            Key::Enter | Key::Left | Key::Right => {
+                match (at.map(|at| &rows[at]), &event.key) {
+                    (Some(Row::Tree(TreeRow::Host { id, .. })), Key::Enter) => {
+                        self.open_host(*id, tx);
+                    }
+                    (Some(Row::Tree(TreeRow::Host { id, .. })), key) => {
+                        let closed = self.found(*id).is_some_and(|f| f.closed);
+                        if closed == (*key == Key::Right) {
+                            self.toggle_guests(*id);
+                        }
+                    }
+                    (Some(Row::Shell(shell)), Key::Enter) => {
+                        self.open_shell(Some(shell.clone()), tx);
+                    }
+                    (Some(Row::Shell(_)), Key::Left) => self.sidebar.picks.only(Selected::Shells),
+                    (Some(Row::Shells { open, .. }), key)
+                        if *key == Key::Enter || (*key == Key::Right) != *open =>
+                    {
+                        self.fold_shells();
+                    }
+                    (Some(Row::Guest { id, .. }), Key::Enter) => self.open_guest(id, tx),
+                    (Some(Row::Guest { id, .. }), Key::Left) => {
+                        self.sidebar.picks.only(Selected::Host(id.host));
+                    }
+                    (Some(Row::Tree(TreeRow::Folder { path, open, .. })), key)
+                        if *key == Key::Enter || (*key == Key::Right) != *open =>
+                    {
+                        self.library.toggle_folder(path);
+                        self.save_library();
+                    }
+                    _ => {}
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        if let Some(row) = rows.get(step) {
+            let mods = rune::Mods {
+                shift: event.mods.shift,
+                ..rune::Mods::NONE
+            };
+            self.sidebar.picks.press(row.selects(), mods, &order(&rows));
+            tx.scroll_into_view(row.key());
+        }
+        true
+    }
+
+    /// Selects as a press on a line does. True when that was all the press was for.
+    pub fn press_line(&mut self, one: Selected, tx: &mut Tx) -> bool {
+        let mods = tx.mods();
+        let order = order(&rows(self));
+        self.sidebar.picks.press(one, mods, &order);
+        tx.focus(LIST, false);
+        mods.shift || crate::keys::main(mods)
+    }
+
+    /// Selects a host and brings its line into view, with its folders unfolded.
+    pub fn show_in_list(&mut self, id: HostId, tx: &mut Tx) {
+        let folder = self
+            .library
+            .host(id)
+            .map_or(String::new(), |h| h.folder.clone());
+        let mut unfolded = false;
+        loop {
+            let closed = rows(self).into_iter().find_map(|row| match row {
+                Row::Tree(TreeRow::Folder {
+                    path, open: false, ..
+                }) if folder == path || folder.starts_with(&format!("{path}/")) => Some(path),
+                _ => None,
+            });
+            let Some(path) = closed else { break };
+            self.library.toggle_folder(&path);
+            unfolded = true;
+        }
+        if unfolded {
+            self.save_library();
+        }
+        let one = Selected::Host(id);
+        if let Some(row) = rows(self).iter().find(|row| row.selects() == one) {
+            tx.scroll_into_view(row.key());
+        }
+        self.sidebar.picks.only(one);
+    }
+
+    /// Opens the menu of a line, or of everything selected if it is part of that.
+    pub fn line_menu(&mut self, one: Selected, about: About, at: PointerPress) {
+        if self.sidebar.picks.count() > 1 && self.sidebar.picks.has(&one) {
+            return self.open_menu(About::Picks, at);
+        }
+        self.sidebar.picks.only(one);
+        self.open_menu(about, at);
+    }
+
+    /// The selected hosts that open in a tab.
+    pub fn picked_to_open(&self) -> Vec<HostId> {
+        let hosts = self.sidebar.picks.batch().hosts;
+        let ssh = |id: &HostId| {
+            let host = self.library.host(*id);
+            host.is_some_and(|h| h.protocol == Protocol::Ssh)
+        };
+        hosts.into_iter().filter(ssh).collect()
+    }
+
+    pub fn open_picks(&mut self, tx: &mut Tx) {
+        let hosts = self.picked_to_open();
+        if hosts.len() > MOST_AT_ONCE {
+            self.say(format!("Maximum {MOST_AT_ONCE} hosts at once"));
+            return;
+        }
+        for id in hosts {
+            self.open_host(id, tx);
+        }
+    }
+
+    /// Changes the list in a way that can be taken back.
+    pub fn change_hosts<T>(&mut self, change: impl FnOnce(&mut Library) -> T) -> T {
+        let before = self.library.clone();
+        let result = change(&mut self.library);
+        self.sidebar.undo = Some(Box::new([before, self.library.clone()]));
+        self.save_library();
+        result
+    }
+
+    /// Gives the selected hosts a tag, or none if it has no name.
+    pub fn mark_picks(&mut self, tag: &str) {
+        let hosts = self.sidebar.picks.batch().hosts;
+        self.change_hosts(|l| l.mark(&hosts, tag));
+    }
+
+    fn undo_hosts(&mut self) {
+        let Some(undo) = self.sidebar.undo.take() else {
+            return self.say("Nothing to undo");
+        };
+        let [before, after] = *undo;
+        if self.library.put_back(&before, &after) {
+            self.sidebar.picks.clear();
+            self.save_library();
+            self.say("Undone");
+        } else {
+            self.say("Cannot undo: the list has changed");
+        }
+    }
+
+    pub fn move_batch(&mut self, batch: &Batch, to: &str, tx: &mut Tx) {
+        tx.focus(LIST, false);
+        let moved = self
+            .library
+            .clone()
+            .move_all(&batch.hosts, &batch.folders, to);
+        if moved == 0 {
+            return;
+        }
+        self.change_hosts(|l| l.move_all(&batch.hosts, &batch.folders, to));
+        // Folders have other names now.
+        self.sidebar.picks.clear();
+        let what = match (moved, batch.len()) {
+            (_, all) if all == moved => batch.describe(),
+            (1, _) => "1 item".into(),
+            (n, _) => format!("{n} items"),
+        };
+        let place = match to {
+            "" => "the top level",
+            path => path.rsplit('/').next().unwrap_or(path),
+        };
+        self.say(format!(
+            "Moved {what} to {place}. {UNDO} in the list takes it back"
+        ));
+    }
+
+    pub fn ask_delete_picks(&mut self, tx: &mut Tx) {
+        let batch = self.sidebar.picks.batch();
+        if batch.len() > 0 {
+            let name = match (batch.hosts.as_slice(), batch.folders.as_slice()) {
+                ([id], []) => self.library.host(*id).map(|h| h.title().to_owned()),
+                ([], [path]) => path.rsplit('/').next().map(|n| format!("the folder {n}")),
+                _ => None,
+            };
+            let name = name.unwrap_or_else(|| batch.describe());
+            let behind = self.library.behind(&batch.hosts);
+            let dialog = Dialog::delete_hosts(&name, batch, &behind);
+            self.show(dialog, tx);
+        }
+    }
+
+    pub fn delete_batch(&mut self, batch: &Batch, tx: &mut Tx) {
+        tx.focus(LIST, false);
+        self.change_hosts(|l| l.remove_all(&batch.hosts, &batch.folders));
+        // What ran on them is forgotten at the next start, so that they can come back whole.
+        self.sidebar.picks.clear();
+        self.say(format!(
+            "Deleted {}. {UNDO} in the list takes it back",
+            batch.describe()
+        ));
+    }
+}
+
+/// Makes `line` stand for the folder `to`: what is dropped on it goes there.
+fn takes_drops(line: El, to: &str) -> El {
+    let (hovered, dropped) = (to.to_owned(), to.to_owned());
+    line.on_payload_hover(move |s: &mut Window, hover, _| {
+        if hover.left() {
+            if s.sidebar.over.as_ref() == Some(&hovered) {
+                s.sidebar.over = None;
+            }
+        } else if s.sidebar.over.as_ref() != Some(&hovered) {
+            s.sidebar.over = Some(hovered.clone());
+        }
+    })
+    .on_payload_drop_as(move |s: &mut Window, batch: &Batch, _, tx| {
+        s.sidebar.over = None;
+        s.move_batch(batch, &dropped, tx);
+    })
+}
+
+/// Lets `line` be dragged, with everything else that is selected.
+fn can_be_dragged(line: El, l: &'static Look, one: Selected) -> El {
+    let (taken, shown, begun) = (one.clone(), one.clone(), one);
+    line.draggable(move |s: &Window| {
+        let batch = s.sidebar.picks.batch_with(&taken);
+        (batch.len() > 0).then(|| DragPayload::new(batch))
+    })
+    .drag_preview(move |s: &Window| {
+        let batch = s.sidebar.picks.batch_with(&shown);
+        let name = match (batch.hosts.as_slice(), batch.folders.as_slice()) {
+            ([id], []) => s.library.host(*id).map(|h| h.title().to_owned()),
+            ([], [path]) => path.rsplit('/').next().map(str::to_owned),
+            _ => None,
+        };
+        row()
+            .h(ROW)
+            .px(10.0)
+            .items_center()
+            .radius(7.0)
+            .fill(l.kit.c.layer_02)
+            .border(1.0, l.text.alpha(0.12))
+            .child(
+                text(name.unwrap_or_else(|| batch.describe()))
+                    .font(BODY)
+                    .color(l.text),
+            )
+    })
+    .on_payload_drag_start(move |s: &mut Window, _, _| {
+        s.close_card();
+        if !s.sidebar.picks.has(&begun) {
+            s.sidebar.picks.only(begun.clone());
+        }
+    })
+    .on_payload_drag_end(|s: &mut Window, _, _| s.sidebar.over = None)
+}
+
+/// A line of the list.
+enum Row {
+    Tree(TreeRow),
+    Guest {
+        id: GuestId,
+        guest: Guest,
+        /// The app looked since it started, so it knows what is running.
+        fresh: bool,
+        depth: usize,
+    },
+    /// The line above the shells of this computer.
+    Shells {
+        open: bool,
+        count: usize,
+    },
+    Shell(Shell),
+}
+
+impl Row {
+    fn key(&self) -> String {
+        match self {
+            Row::Tree(TreeRow::Host { id, .. }) => format!("host-{}", id.0),
+            Row::Tree(TreeRow::Folder { path, .. }) => format!("folder-{path}"),
+            Row::Guest { id, .. } => id.key(),
+            Row::Shells { .. } => "shells".into(),
+            Row::Shell(shell) => format!("shell-{}", shell.name),
+        }
+    }
+
+    fn selects(&self) -> Selected {
+        match self {
+            Row::Tree(TreeRow::Host { id, .. }) => Selected::Host(*id),
+            Row::Tree(TreeRow::Folder { path, .. }) => Selected::Folder(path.clone()),
+            Row::Guest { id, .. } => Selected::Guest(id.clone()),
+            Row::Shells { .. } => Selected::Shells,
+            Row::Shell(shell) => Selected::Shell(shell.name.clone()),
+        }
+    }
+}
+
+fn order(rows: &[Row]) -> Vec<Selected> {
+    rows.iter().map(Row::selects).collect()
+}
+
+/// The shells of this computer that `filter` leaves, below a line of their own.
+fn shell_rows(s: &Window, filter: &str) -> Vec<Row> {
+    let shells = shells::matching(s, filter);
+    if shells.is_empty() {
+        return Vec::new();
+    }
+    let open = !s.settings.shells_closed || !filter.trim().is_empty();
+    let count = shells.len();
+    let mut rows = vec![Row::Shells { open, count }];
+    if open {
+        rows.extend(shells.into_iter().cloned().map(Row::Shell));
+    }
+    rows
+}
+
+/// Pinned hosts, the shells of this computer, folders, hosts, and what runs on them. A filter leaves
+/// only the guests that match it, and has the shells last, as Enter opens a host first.
+fn rows(s: &Window) -> Vec<Row> {
+    let filter = &s.sidebar.filter.text;
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    let guests = |host: &Host| s.finds.of(host).map_or(&[][..], |f| &f.guests);
+    let has = |host: &Host| guests(host).iter().any(|g| guests::fits(g, &words));
+    let mut rows = Vec::new();
+    let mut shells = shell_rows(s, filter);
+    let is_pinned = |row: &TreeRow| match row {
+        TreeRow::Host { id, .. } => s.library.host(*id).is_some_and(|h| h.pinned),
+        TreeRow::Folder { .. } => false,
+    };
+    let tree = s.library.tree_and(filter, has);
+    for row in tree {
+        if words.is_empty() && !is_pinned(&row) {
+            rows.append(&mut shells);
+        }
+        let under = match &row {
+            // Past the arrow and the logo of their host.
+            TreeRow::Host { id, depth } => Some((*id, depth + 2)),
+            TreeRow::Folder { .. } => None,
+        };
+        rows.push(Row::Tree(row));
+        let Some((host, depth)) = under else { continue };
+        let Some(found) = s.found(host) else { continue };
+        if words.is_empty() && found.closed {
+            continue;
+        }
+        let shown = found.guests.iter().filter(|g| guests::fits(g, &words));
+        rows.extend(shown.map(|guest| Row::Guest {
+            id: GuestId::new(host, guest),
+            guest: guest.clone(),
+            fresh: found.fresh,
+            depth,
+        }));
+    }
+    rows.append(&mut shells);
+    rows
+}
+
+/// How wide the sidebar is shown. The setting may be from before a Mac needed more.
+fn shown_width(s: &Window) -> f32 {
+    s.settings.sidebar_width.max(NARROWEST)
+}
+
+/// `leading` is what the window's own buttons take of the top on the left, as on a Mac.
+pub fn view(s: &Window, leading: f32) -> El {
+    let l = s.look_of_lists();
+    let width = shown_width(s);
+    let filter = &s.sidebar.filter.text;
+    let rows = rows(s);
+    let list = if s.library.is_empty() && filter.is_empty() {
+        col().w_full().child(arranged(rows)).child(empty(l))
+    } else if rows.is_empty() {
+        let hint = match Host::parse_target(filter) {
+            Some(host) => format!("Not in list. Enter connects to {}.", host.target()),
+            None => "No host matches".into(),
+        };
+        col()
+            .padding(10.0)
+            .child(text(hint).font(SMALL).color(l.muted).wrap())
+    } else {
+        arranged(rows)
+    };
+    let list = col()
+        .key(LIST)
+        .label("Hosts")
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .px(8.0)
+        .pb(8.0)
+        .focusable(true)
+        .no_focus_ring()
+        .on_key(Window::tree_key)
+        // A press beside the lines leaves the selection, and with it the selected folder.
+        .on_press(|s: &mut Window| s.sidebar.picks.clear())
+        .on_secondary_press(|s: &mut Window, at, _| {
+            s.sidebar.picks.clear();
+            s.open_menu(About::Hosts, at);
+        })
+        // What is beside the lines belongs to no folder.
+        .child(takes_drops(list, "").min_h_frac(1.0).animated_changes())
+        .scroll(ScrollSpec::default())
+        .scroll_bar(&l.kit);
+    // Looking for a host brings the list back for as long as it takes.
+    let files = s.shown_files();
+    let body = match files {
+        Some((id, panel)) if filter.trim().is_empty() => {
+            let guest = s.panes.get(&id).is_some_and(|p| p.is_guest());
+            let user = s.panes.get(&id).and_then(|p| p.connection.as_ref());
+            let sudo = !guest && user.is_some_and(|c| c.user() != "root");
+            crate::files::view(l, id, panel, sudo, width)
+        }
+        _ => list,
+    };
+    let edge = el()
+        .key("sidebar-edge")
+        .pin(None, Some(0.0), Some(-3.0), Some(0.0))
+        .w(6.0)
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(|s: &mut Window, drag, tx| {
+            let [x, _] = drag.window_point();
+            if drag.phase == rune::Phase::Down {
+                s.sidebar.from = shown_width(s) - x;
+            }
+            s.settings.sidebar_width = (s.sidebar.from + x).round().clamp(NARROWEST, 560.0);
+            tx.instant();
+            if drag.phase == rune::Phase::Up {
+                s.save_settings();
+            }
+        });
+    col()
+        .key("sidebar")
+        .w(width)
+        .fill(l.edge)
+        .h_full()
+        .child(top(s, l, files.is_some(), leading))
+        .children(crate::keys::MAC.then(|| {
+            let switch = switch(s, l, files.is_some(), width - 16.0);
+            row().w_full().px(8.0).pb(8.0).child(switch)
+        }))
+        .child(row().w_full().px(8.0).pb(8.0).child(search_field(s, l)))
+        .children(s.is_list_broken().then(|| {
+            let words = "Host list unreadable. Changes are not saved.";
+            let words = text(words)
+                .font(SMALL)
+                .color(l.prod)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0);
+            row().w_full().px(16.0).pb(8.0).child(words.role("alert"))
+        }))
+        .child(
+            // Hosts and files take each other's place at once, and so do the files of two servers.
+            col()
+                .key("side-body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .instant_changes()
+                .child(body),
+        )
+        .children(crate::update::line(s, l))
+        .child(passwords(s, l))
+        .child(edge)
+}
+
+/// What the switch between hosts and files does when `turned` to the other side.
+fn turn(line: El, turned: bool) -> El {
+    line.on_press(move |s: &mut Window, tx: &mut Tx| {
+        if turned {
+            s.act(Action::Files, tx);
+        }
+    })
+}
+
+/// Hosts and files as two tabs in a capsule of that width.
+fn switch(s: &Window, l: &'static Look, files: bool, width: f32) -> El {
+    let has_files = s.files_pane().is_some();
+    let half = |name: &'static str, on: bool, there: bool| {
+        let ink = match (on, there) {
+            (true, _) => l.text,
+            (_, true) => l.muted,
+            _ => l.faint.alpha(0.6),
+        };
+        let half = row()
+            .key(format!("show-{name}"))
+            .grow(1.0)
+            .flex_basis(0.0)
+            .h(26.0)
+            .center()
+            .radius(13.0)
+            .role("tab")
+            .a11y_selected(on)
+            .help(format!("{name} ({})", Action::Files.shortcut()))
+            .child(text(name).font(MEDIUM).color(ink));
+        if on { half } else { half.hover_fill(l.hover) }
+    };
+    const INSET: f32 = 2.0;
+    // Two halves with a gap.
+    let half_width = (width - 3.0 * INSET) / 2.0;
+    let x = INSET + if files { half_width + INSET } else { 0.0 };
+    row()
+        .w(width)
+        .no_window_drag()
+        .h(30.0)
+        .px(INSET)
+        .gap(INSET)
+        .items_center()
+        .radius(15.0)
+        .fill(l.hover)
+        .border(1.0, l.line)
+        .child(glider(l, "side-mark", half_width, 26.0).absolute(x, INSET))
+        .child(turn(half("Hosts", !files, true), files))
+        .child(turn(half("Files", files, has_files), !files))
+}
+
+/// The way to the password safe.
+fn passwords(s: &Window, l: &Look) -> El {
+    // Open for connecting only, unless it asks at every start.
+    let open = match s.settings.ask_master {
+        true => &icons::LOCK_OPEN,
+        false => &icons::LOCK,
+    };
+    let (symbol, state) = match s.safe.opened_safe() {
+        Some(safe) => match safe.accounts().len() {
+            1 => (open, "1 identity".into()),
+            n => (open, format!("{n} identities")),
+        },
+        None if s.safe.exists() => (&icons::LOCK, "Locked".into()),
+        None => (&icons::LOCK, "Set up".into()),
+    };
+    let line = row()
+        .key("safe")
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .gap(9.0)
+        .items_center()
+        .radius(6.0)
+        .hover_fill(l.hover)
+        .role("button")
+        .label("Password safe")
+        .help("Encrypted identity store")
+        .child(icon(symbol, 14.0).color(l.muted))
+        .child(text("Password safe").font(BODY).color(l.text).grow(1.0))
+        .child(text(state).font(SMALL).color(l.faint))
+        .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Safe, tx));
+    row().w_full().px(8.0).py(5.0).child(line)
+}
+
+fn top(s: &Window, l: &'static Look, files: bool, leading: f32) -> El {
+    // On a Mac the window's own buttons are here, and the switch is below them.
+    let buttons = 2.0 * 28.0 + 2.0 * 2.0;
+    let switch = (!crate::keys::MAC).then(|| {
+        let room = shown_width(s) - 2.0 * 8.0 - buttons - 6.0;
+        switch(s, l, files, room.min(200.0))
+    });
+    row()
+        .w_full()
+        .h(BAR)
+        .pl(if leading > 0.0 { leading + 12.0 } else { 8.0 })
+        .pr(8.0)
+        .gap(2.0)
+        .items_center()
+        .window_drag()
+        .children(switch)
+        .child(el().grow(1.0))
+        .child(
+            crate::view::icon_button(l, "host-add", &icons::ADD, "Add or import hosts")
+                .on_press(|_: &mut Window, tx: &mut Tx| menu_under(tx, "host-add", About::Hosts)),
+        )
+        .child(
+            crate::view::icon_button(l, "sidebar-hide", &icons::PANEL_LEFT, "Hide hosts")
+                .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Sidebar, tx)),
+        )
+}
+
+fn search_field(s: &Window, l: &Look) -> El {
+    row()
+        .w_full()
+        .h(30.0)
+        .px(9.0)
+        .gap(7.0)
+        .items_center()
+        .radius(7.0)
+        .fill(l.hover)
+        .child(icon(&icons::SEARCH, 14.0).color(l.faint))
+        .child(
+            text_input(&s.sidebar.filter, BODY)
+                .key(FIELD)
+                .label("Host or address")
+                .placeholder("Find or connect", l.faint)
+                .color(l.text)
+                .caret_color(l.accent)
+                .grow(1.0)
+                .min_w(0.0)
+                .on_edit(|s: &mut Window| &mut s.sidebar.filter)
+                .on_key_preview(Window::filter_key),
+        )
+}
+
+fn empty(l: &'static Look) -> El {
+    let link = |label: &'static str, icon_of: &'static rune::Icon, action: Action| {
+        row()
+            .key(label)
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .gap(9.0)
+            .items_center()
+            .radius(6.0)
+            .hover_fill(l.hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .child(icon(icon_of, 15.0).color(l.muted))
+            .child(text(label).font(BODY).color(l.text))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.act(action, tx))
+    };
+    col()
+        .w_full()
+        .child(
+            col()
+                .px(8.0)
+                .pt(12.0)
+                .pb(10.0)
+                .child(text("No hosts yet.").font(SMALL).color(l.muted).wrap()),
+        )
+        .child(link("New host", &icons::ADD, Action::NewHost))
+        .child(link(
+            "Import MobaXterm, PuTTY…",
+            &icons::IMPORT,
+            Action::Import,
+        ))
+        .child(link(
+            "Import SSH config",
+            &icons::IMPORT,
+            Action::ImportSshConfig,
+        ))
+}
+
+fn tree_line(
+    s: &Window,
+    l: &'static Look,
+    key: String,
+    depth: usize,
+    height: f32,
+    on: Selected,
+    to: Option<&str>,
+) -> El {
+    let selected = s.sidebar.picks.has(&on);
+    // A pill has its arrow further in, and still above the line down from it.
+    let pill = matches!(on, Selected::Folder(_) | Selected::Shells);
+    let first = if pill { 0.0 } else { 6.0 };
+    let base = row()
+        .key(key)
+        .w_full()
+        .h(height)
+        .pl(first + STEP * depth as f32)
+        .pr(8.0)
+        .gap(7.0)
+        .items_center()
+        .radius(6.0)
+        .hover_group();
+    // What a line is in, as fine lines below the arrows. A guest has no arrow above its logo.
+    let levels = match on {
+        Selected::Guest(_) => depth - 1,
+        _ => depth,
+    };
+    let base = base.children((0..levels).map(|level| {
+        el().absolute(12.0 + STEP * level as f32, 0.0)
+            .size(1.0, height)
+            .fill(l.line)
+            .inert()
+    }));
+    // The pill shows it itself.
+    let back = (!pill).then(|| {
+        // Only right of the line down from its folder.
+        let left = if depth > 0 {
+            STEP * depth as f32 + 1.0
+        } else {
+            0.0
+        };
+        let back = el()
+            .pin(Some(left), Some(0.0), Some(0.0), Some(0.0))
+            .radius(6.0)
+            .inert();
+        match selected {
+            true => back
+                .fill(l.accent.alpha(0.24))
+                .border(1.0, l.accent.alpha(0.40)),
+            false => back.group_fill(l.hover),
+        }
+    });
+    let base = base.children(back);
+    match to {
+        Some(folder) => can_be_dragged(takes_drops(base, folder), l, on),
+        None => base,
+    }
+}
+
+/// The lines below each other, with a fine one between any two that are not folders, and room
+/// between groups.
+fn arranged(rows: Vec<Row>) -> El {
+    const ABOVE: f32 = 8.0;
+    let rows = Rc::new(rows);
+    let has_room = |rows: &[Row], at: usize| {
+        let begins = match &rows[at] {
+            Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. } => true,
+            // The hosts at the top level, right below the shells.
+            Row::Tree(TreeRow::Host { depth: 0, .. }) => {
+                at > 0 && matches!(rows[at - 1], Row::Shell(_) | Row::Shells { .. })
+            }
+            _ => false,
+        };
+        at > 0 && begins
+    };
+    let (keys, heights) = (rows.clone(), rows.clone());
+    col()
+        .key("host-lines")
+        .w_full()
+        .growth(GrowthSpec::default())
+        // Only those in sight are made, as there may be thousands.
+        .virtual_rows(
+            rows.len(),
+            ROW,
+            // The room above a line is around it.
+            move |_: &Window, at| match has_room(&keys, at) {
+                true => format!("room-{}", keys[at].key()).into(),
+                false => keys[at].key().into(),
+            },
+            move |s: &Window, at| {
+                let line = line_view(s, &rows[at]);
+                let under_folder = at == 0
+                    || matches!(
+                        rows[at - 1],
+                        Row::Tree(TreeRow::Folder { .. }) | Row::Shells { .. }
+                    );
+                let depth = match &rows[at] {
+                    Row::Tree(TreeRow::Host { depth, .. }) | Row::Guest { depth, .. } => {
+                        Some(*depth)
+                    }
+                    Row::Shell(_) => Some(1),
+                    _ => None,
+                };
+                let has_room = has_room(&rows, at);
+                match depth {
+                    Some(depth) if !under_folder && !has_room => {
+                        // From where the names begin.
+                        let left = 27.0 + STEP * depth as f32;
+                        let above = el().pin(Some(left), Some(0.0), Some(0.0), None);
+                        let l = s.look_of_lists();
+                        line.child(above.h(1.0).fill(l.line).inert())
+                    }
+                    _ if has_room => col().w_full().pt(ABOVE).child(line),
+                    _ => line,
+                }
+            },
+        )
+        .virtual_row_heights(move |_: &Window, at| match has_room(&heights, at) {
+            true => ROW + ABOVE,
+            false => ROW,
+        })
+}
+
+fn line_view(s: &Window, row: &Row) -> El {
+    let l = s.look_of_lists();
+    match row {
+        Row::Tree(TreeRow::Folder {
+            path,
+            name,
+            depth,
+            open,
+            hosts,
+        }) => folder_row(s, l, path, name, *depth, *open, *hosts),
+        Row::Tree(TreeRow::Host { id, depth }) => host_row(s, l, *id, *depth),
+        Row::Guest {
+            id,
+            guest,
+            fresh,
+            depth,
+        } => guest_row(s, l, id, guest, *fresh, *depth),
+        Row::Shells { open, count } => shells_row(s, l, *open, *count),
+        Row::Shell(shell) => shell_row(s, l, shell),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_row(
+    s: &Window,
+    l: &'static Look,
+    path: &str,
+    name: &str,
+    depth: usize,
+    open: bool,
+    hosts: usize,
+) -> El {
+    let on = Selected::Folder(path.to_owned());
+    let (toggled, asked) = (path.to_owned(), path.to_owned());
+    let ink = if depth == 0 { l.text } else { l.muted };
+    let is_over = s.sidebar.over.as_deref() == Some(path);
+    let chosen = is_over || s.sidebar.picks.has(&on);
+    let name = marked(name, &s.sidebar.filter.text, ink, l);
+    let key = format!("folder-{path}");
+    let line = tree_line(s, l, key, depth, ROW, on, Some(path))
+        .role("treeitem")
+        .expanded(open);
+    line.child(pill(l, name, open, hosts, chosen))
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
+            if !s.press_line(Selected::Folder(toggled.clone()), tx) {
+                s.library.toggle_folder(&toggled);
+                s.save_library();
+            }
+        })
+        .on_secondary_press(move |s: &mut Window, at, _| {
+            let folder = Selected::Folder(asked.clone());
+            s.line_menu(folder, About::Folder(asked.clone()), at);
+        })
+}
+
+/// The name of a group of lines that folds, with how many there are while it is closed.
+fn pill(l: &Look, name: El, open: bool, lines: usize, chosen: bool) -> El {
+    let turn = if open {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    let arrow = icon(&icons::CHEVRON_RIGHT, 13.0)
+        .color(l.faint)
+        .rotate(turn);
+    let count = (!open).then(|| text(lines.to_string()).font(SMALL).color(l.faint));
+    row()
+        .h(PILL)
+        .min_w(0.0)
+        .pl(6.0)
+        .pr(10.0)
+        .gap(5.0)
+        .items_center()
+        .radius(PILL / 2.0)
+        .fill(if chosen {
+            l.accent.alpha(0.24)
+        } else {
+            l.hover
+        })
+        .border(1.0, if chosen { l.accent.alpha(0.40) } else { l.line })
+        .group_fill(l.active)
+        .child(arrow)
+        .child(name.font(FOLDER).truncate().min_w(0.0))
+        .children(count)
+}
+
+fn shells_row(s: &Window, l: &'static Look, open: bool, count: usize) -> El {
+    let chosen = s.sidebar.picks.has(&Selected::Shells);
+    tree_line(s, l, "shells".into(), 0, ROW, Selected::Shells, None)
+        .role("treeitem")
+        .expanded(open)
+        .child(pill(l, text("Local").color(l.text), open, count, chosen))
+        .on_press(|s: &mut Window, tx: &mut Tx| {
+            if !s.press_line(Selected::Shells, tx) {
+                s.fold_shells();
+            }
+        })
+        .on_secondary_press(|s: &mut Window, at, _| {
+            s.line_menu(Selected::Shells, About::Shells, at);
+        })
+}
+
+fn shell_row(s: &Window, l: &'static Look, shell: &Shell) -> El {
+    let name = shell.name.clone();
+    let is_open = |p: &Pane| matches!(&p.source, Source::Local(o) if p.is_live() && o.name == name);
+    let ink = if s.panes.values().any(is_open) {
+        l.accent
+    } else {
+        l.faint
+    };
+    let label = marked(&name, &s.sidebar.filter.text, l.text, l)
+        .font(MEDIUM)
+        .truncate();
+    let on = Selected::Shell(name.clone());
+    let (pressed, asked, opened) = (on.clone(), on.clone(), shell.clone());
+    tree_line(s, l, format!("shell-{name}"), 1, ROW, on, None)
+        .role("treeitem")
+        .child(icon(shells::symbol(shell), 14.0).color(ink))
+        .child(label.grow(1.0).min_w(0.0))
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
+            s.press_line(pressed.clone(), tx);
+        })
+        .on_double_press(move |s: &mut Window, tx: &mut Tx| {
+            s.open_shell(Some(opened.clone()), tx);
+        })
+        .on_secondary_press(move |s: &mut Window, at, _| {
+            s.line_menu(asked.clone(), About::Shell(name.clone()), at);
+        })
+}
+
+pub fn host_key(id: HostId) -> String {
+    format!("host-{}", id.0)
+}
+
+fn is_open(s: &Window, id: HostId) -> bool {
+    let mut panes = s.panes.values();
+    panes.any(|p| p.is_live() && p.host().is_some_and(|h| h.id == id))
+}
+
+/// Whether there is a way to the host now, as far as that is known. Unless the user wants to see
+/// which hosts answer, only a connection that failed says something.
+pub fn reached(s: &Window, host: &Host, open: bool) -> Option<bool> {
+    let panes = || {
+        let all = s.panes.values();
+        all.filter(|p| p.host().is_some_and(|h| h.id == host.id))
+    };
+    match open {
+        // One in use answers, also where that could not be asked.
+        true => s.settings.check_hosts.then_some(true),
+        false if panes().any(Pane::is_lost) => Some(false),
+        false => s.answers(host).or_else(|| {
+            let failed = |p: &Pane| p.unreached && matches!(p.run, Run::Failed { .. });
+            panes().any(failed).then_some(false)
+        }),
+    }
+}
+
+fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize) -> El {
+    let Some(host) = s.library.host(id) else {
+        return el();
+    };
+    let symbol = symbol(s, host);
+    let open = is_open(s, id);
+    let ink = if open { l.accent } else { l.faint };
+    let found = s.found(id);
+    let answers = reached(s, host, open);
+    let unfold = found.filter(|f| !f.guests.is_empty()).map(|found| {
+        let unfolded = !found.closed || !s.sidebar.filter.text.trim().is_empty();
+        let turn = if unfolded {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        row()
+            .key(format!("unfold-{}", id.0))
+            .w(14.0)
+            .h_full()
+            .items_center()
+            .role("button")
+            .label("Show or hide containers and VMs")
+            .child(
+                icon(&icons::CHEVRON_RIGHT, 13.0)
+                    .color(l.faint)
+                    .rotate(turn),
+            )
+            .on_press(move |s: &mut Window| s.toggle_guests(id))
+    });
+    let height = ROW;
+    // A pinned host is above the folders, so what is dropped on it goes to the top level.
+    let to = if host.pinned { "" } else { &host.folder };
+    let to = Some(to);
+    let line =
+        tree_line(s, l, host_key(id), depth, height, Selected::Host(id), to).role("treeitem");
+    let line = line.on_hover_change(move |s: &mut Window, on, tx| s.rest_on_host(id, on, tx));
+    let line = line.children(unfold).child(icon(symbol, 14.0).color(ink));
+    let name = marked(host.title(), &s.sidebar.filter.text, l.text, l)
+        .color(if answers == Some(false) {
+            l.muted
+        } else {
+            l.text
+        })
+        .font(MEDIUM)
+        .truncate();
+    let line = line.child(name.grow(1.0).min_w(0.0));
+    let pin = || icon(&icons::PIN, 12.0).color(l.faint);
+    let line = line.children(host.pinned.then(|| el().label("Pinned").child(pin())));
+    // The only red in the list, and a thin ring, as many may be off at once.
+    let dot = match answers {
+        Some(false) => el()
+            .size(DOT, DOT)
+            .radius(DOT / 2.0)
+            .border(1.0, l.prod)
+            .label("Unreachable"),
+        _ => dot(l, answers),
+    };
+    let shown = s.settings.check_hosts || answers.is_some();
+    let line = line.children(shown.then_some(dot));
+    line.on_press(move |s: &mut Window, tx: &mut Tx| {
+        s.close_card();
+        s.press_line(Selected::Host(id), tx);
+    })
+    .on_double_press(move |s: &mut Window, tx: &mut Tx| s.open_host(id, tx))
+    .on_secondary_press(move |s: &mut Window, at, _| {
+        s.close_card();
+        s.line_menu(Selected::Host(id), About::Host(id), at);
+    })
+}
+
+/// A tag as a shape in its colour. Production is filled, and gray: its red is only around the panes.
+pub fn mark(l: &Look, tag: &Tag) -> El {
+    let shape = match tag.production {
+        true => &icons::MARK_PROD,
+        false => &icons::MARK_OTHER,
+    };
+    let shape = icon(shape, MARK).color(l.of_tag(tag));
+    el().label(tag.name.as_str()).child(shape)
+}
+
+/// A dot for what runs, a ring for what does not, and nothing where it isn't known.
+fn dot(l: &Look, runs: Option<bool>) -> El {
+    let dot = el().size(DOT, DOT).radius(DOT / 2.0);
+    match runs {
+        None => dot,
+        Some(true) => dot.fill(l.accent),
+        Some(false) => dot.border(1.0, l.faint),
+    }
+}
+
+/// The logo of its system, once that is known.
+pub fn symbol(s: &Window, host: &Host) -> &'static rune::Icon {
+    let system = s.finds.of(host).map_or("", |f| &f.system);
+    match host.protocol {
+        Protocol::Ssh => logos::of(system).unwrap_or(&icons::TERMINAL),
+        Protocol::Rdp | Protocol::Vnc => &icons::MONITOR,
+    }
+}
+
+fn guest_row(
+    s: &Window,
+    l: &'static Look,
+    id: &GuestId,
+    guest: &Guest,
+    fresh: bool,
+    depth: usize,
+) -> El {
+    let is_open = |p: &Pane| match &p.source {
+        Source::Guest(host, g) => p.is_live() && GuestId::new(host.id, g) == *id,
+        _ => false,
+    };
+    let open = s.panes.values().any(is_open);
+    let state = match (fresh, guest.running) {
+        (false, true) => ", running (last check)",
+        (false, false) => ", stopped (last check)",
+        (true, true) => ", running",
+        (true, false) => ", stopped",
+    };
+    let help = format!("{}{state}", guests::describe(guest));
+    let name = marked(&guest.name, &s.sidebar.filter.text, l.text, l).font(MEDIUM);
+    let name = if fresh && !guest.running {
+        name.color(l.faint)
+    } else {
+        name
+    };
+    let label = match guest.is_proxmox() {
+        _ if !guest.node.is_empty() => guest.node.as_str(),
+        true => guest.id(),
+        false if guest.kind == GuestKind::Podman => "Podman",
+        false => "Docker",
+    };
+    let (selected, opened, asked) = (id.clone(), id.clone(), id.clone());
+    tree_line(
+        s,
+        l,
+        id.key(),
+        depth,
+        ROW,
+        Selected::Guest(id.clone()),
+        None,
+    )
+    .role("treeitem")
+    .help(help)
+    .child(icon(guests::symbol(guest), 14.0).color(if open { l.accent } else { l.faint }))
+    // Containers of one project begin alike, and differ at the end.
+    .child(name.truncate_middle().grow(1.0).min_w(0.0))
+    .child(text(label).font(SMALL).color(l.faint))
+    .child(dot(l, fresh.then_some(guest.running)))
+    .on_press(move |s: &mut Window, tx: &mut Tx| {
+        s.press_line(Selected::Guest(selected.clone()), tx);
+    })
+    .on_double_press(move |s: &mut Window, tx: &mut Tx| s.open_guest(&opened, tx))
+    .on_secondary_press(move |s: &mut Window, at, _| {
+        s.line_menu(
+            Selected::Guest(asked.clone()),
+            About::Guest(asked.clone()),
+            at,
+        );
+    })
+}
+
+/// A name with the part that was searched for set off.
+fn marked(name: &str, filter: &str, ink: Color, l: &Look) -> El {
+    let label = text(name).color(ink);
+    let filter = filter.trim().to_lowercase();
+    match name.to_lowercase().find(&filter) {
+        // Lower case may differ in length; then the mark would be off.
+        Some(at) if !filter.is_empty() && name.is_ascii() => {
+            label.spans([Span::new(at, at + filter.len()).color(l.accent)])
+        }
+        _ => label,
+    }
+}

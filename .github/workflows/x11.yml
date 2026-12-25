@@ -1,0 +1,117 @@
+# Builds the X server that comes with Lux, and tries it as Lux starts it. Releases build it anew.
+# Other runs take the last one that was built from the same files.
+name: X11
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths: ["x11/**", "crates/x11/**", .github/workflows/x11.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x11-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CYGWIN_SITE: https://mirrors.kernel.org/sourceware/cygwin/
+
+jobs:
+  server:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      # The scripts run in Cygwin, which wants them as they are.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        if: github.workflow != 'Release'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            C:\lux-x11.tar.gz
+            C:\lux-x11-source
+          key: x11-${{ hashFiles('x11/**') }}
+      - name: Install Cygwin
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -UseBasicParsing https://cygwin.com/setup-x86_64.exe -OutFile C:\setup.exe
+          $signed = Get-AuthenticodeSignature C:\setup.exe
+          $signed.SignerCertificate.Subject
+          if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.Subject -notlike 'CN=Jon Turney,*') {
+            throw 'The installer is not signed by who makes it'
+          }
+          # The installer checks the signature of the list of packages, and each package against it.
+          $packages = 'bison,curl,dash,flex,gcc-core,meson,ninja,patch,pkg-config,xz,xkbcomp,xkeyboard-config,' +
+            'xorgproto,font-util,xtrans,libpixman1-devel,libXfont2-devel,libxkbfile-devel,libXau-devel,' +
+            'libxcvt-devel,libxcb-devel,libxcb-util-devel,libxcb-image-devel,libxcb-ewmh-devel,' +
+            'libxcb-icccm-devel,libxcb-composite-devel,w32api-headers,w32api-runtime'
+          $setup = Start-Process C:\setup.exe -Wait -PassThru -ArgumentList '-qnO','-l','C:\cygwin-packages',
+            '-R','C:\cygwin64','-s',$env:CYGWIN_SITE,'-P',$packages
+          exit $setup.ExitCode
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: cmd
+        run: C:\cygwin64\bin\bash.exe -lc "$(cygpath -u '%GITHUB_WORKSPACE%')/x11/build.sh 'C:\lux-x11'"
+      # Before the tests, so that a failing one doesn't cost the whole build again.
+      - if: steps.cache.outputs.cache-hit != 'true' && github.workflow != 'Release'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            C:\lux-x11.tar.gz
+            C:\lux-x11-source
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lux-x11
+          path: C:\lux-x11.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+      # Large, and only wanted beside a release.
+      - if: github.workflow == 'Release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lux-x11-source
+          path: C:\lux-x11-source
+          if-no-files-found: error
+          retention-days: 3
+      - run: rustup toolchain install
+      - name: Try it as Lux starts it
+        shell: powershell
+        env:
+          LUX_X11: C:\lux-x11.tar.gz
+          LUX_X11_LINGER: 8
+        run: |
+          cargo test -p tty-x11 --locked --no-run
+          if ($LASTEXITCODE) { exit 1 }
+          $test = Start-Process cargo -PassThru -NoNewWindow -ArgumentList 'test','-p','tty-x11','--locked','--','--nocapture'
+          $null = $test.Handle
+          foreach ($i in 1..60) {
+            $servers = @(Get-Process XWin -ErrorAction SilentlyContinue)
+            if ($servers.Count -ge 2 -or $test.HasExited) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          Start-Sleep 4
+          $open = @(Get-NetTCPConnection -State Listen | Where-Object { $servers.Id -contains $_.OwningProcess })
+          $open | Format-Table LocalAddress,LocalPort,OwningProcess
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $picture = New-Object Drawing.Bitmap 1024,768
+          [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0,0,0,0,$picture.Size)
+          $picture.Save('C:\screen.png')
+          $test.WaitForExit()
+          if ($test.ExitCode) { exit 1 }
+          if ($open | Where-Object LocalAddress -ne '127.0.0.1') { throw 'It listens on the network' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: x11-screen
+          path: C:\screen.png
+          retention-days: 3

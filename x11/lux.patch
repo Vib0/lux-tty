@@ -1,0 +1,114 @@
+What Lux changes in X.Org's server. SECURITY.md says why.
+
+--- old/hw/xwin/wincursor.c
++++ new/hw/xwin/wincursor.c
+@@ -73,6 +73,7 @@
+ {
+     winScreenPriv(pScreen);
+     RECT rcClient;
++    DWORD dwFront = 0;
+     static Bool s_fInitialWarp = TRUE;
+ 
+     /* Discard first warp call */
+@@ -93,10 +94,9 @@
+        Only update the Windows cursor position if root window is active,
+        or we are in a rootless mode
+      */
+-    if ((pScreenPriv->hwndScreen == GetForegroundWindow())
+-        || pScreenPriv->pScreenInfo->fRootless
+-        || pScreenPriv->pScreenInfo->fMultiWindow
+-        ) {
++    /* Lux: or rather, only while a window of ours is in front */
++    GetWindowThreadProcessId(GetForegroundWindow(), &dwFront);
++    if (dwFront == GetCurrentProcessId()) {
+         /* Get the client area coordinates */
+         GetClientRect(pScreenPriv->hwndScreen, &rcClient);
+ 
+--- old/hw/xwin/winmultiwindowwm.c
++++ new/hw/xwin/winmultiwindowwm.c
+@@ -630,6 +630,19 @@
+         /* Get the X windows window name */
+         GetWindowName(pWMInfo, iWindow, &pszWindowName);
+ 
++        /* Lux: say whose window it is, whatever the program says */
++        {
++            const char *pszHost = getenv("LUX_HOST");
++            char *pszWhole = NULL;
++
++            if (pszHost &&
++                asprintf(&pszWhole, "[%s] %s", pszHost,
++                         pszWindowName ? pszWindowName : "") >= 0) {
++                free(pszWindowName);
++                pszWindowName = pszWhole;
++            }
++        }
++
+         if (pszWindowName) {
+             /* Convert from UTF-8 to wide char */
+             int iLen =
+@@ -1759,16 +1772,14 @@
+         xcb_atom_t *pAtom = xcb_get_property_value(reply);
+ 
+             for (i = 0; i < nitems; i++) {
+-                if (pAtom[i] == skiptaskbarState)
+-                    hint |= HINT_SKIPTASKBAR;
++                /* Lux: every window has a button in the taskbar */
+                 if (pAtom[i] == hiddenState)
+                     maxmin |= HINT_MIN;
+                 else if (pAtom[i] == fullscreenState)
+                     maxmin |= HINT_MAX;
+                 if (pAtom[i] == belowState)
+                     *zstyle = HWND_BOTTOM;
+-                else if (pAtom[i] == aboveState)
+-                    *zstyle = HWND_TOPMOST;
++                /* Lux: no window stays above those of other programs */
+             }
+ 
+             free(reply);
+@@ -1817,13 +1828,11 @@
+       if (xcb_ewmh_get_wm_window_type_reply(&pWMInfo->ewmh, cookie, &type, NULL)) {
+         for (i = 0; i < type.atoms_len; i++) {
+             if (type.atoms[i] ==  pWMInfo->ewmh._NET_WM_WINDOW_TYPE_DOCK) {
+-                hint = (hint & ~HINT_NOFRAME) | HINT_SKIPTASKBAR | HINT_SIZEBOX;
+-                *zstyle = HWND_TOPMOST;
++                hint = (hint & ~HINT_NOFRAME) | HINT_SIZEBOX;
+             }
+             else if ((type.atoms[i] == pWMInfo->ewmh._NET_WM_WINDOW_TYPE_SPLASH)
+                      || (type.atoms[i] == splashType)) {
+-                hint |= (HINT_SKIPTASKBAR | HINT_NOSYSMENU | HINT_NOMINIMIZE | HINT_NOMAXIMIZE);
+-                *zstyle = HWND_TOPMOST;
++                hint |= (HINT_NOSYSMENU | HINT_NOMINIMIZE | HINT_NOMAXIMIZE);
+             }
+         }
+       }
+--- old/os/auth.c
++++ new/os/auth.c
+@@ -119,7 +119,7 @@
+         return 0;
+ 
+     errno = 0;
+-    f = Fopen(authorization_file, "r");
++    f = fopen(authorization_file, "r");
+     if (!f) {
+         LogMessageVerb(X_ERROR, 0,
+                        "Failed to open authorization file \"%s\": %s\n",
+@@ -141,7 +141,7 @@
+         XauDisposeAuth(auth);
+     }
+ 
+-    Fclose(f);
++    fclose(f);
+     return count;
+ }
+ 
+--- old/os/connection.c
++++ new/os/connection.c
+@@ -536,7 +536,7 @@
+ 
+     if (auth_id == (XID) ~0L) {
+         if (_XSERVTransGetPeerAddr(trans_conn, &family, &fromlen, &from) != -1) {
+-            if (InvalidHost((struct sockaddr *) from, fromlen, client))
++            if (TRUE) /* Lux: an address is no reason to let anyone in */
+                 AuthAudit(client, FALSE, (struct sockaddr *) from,
+                           fromlen, proto_n, auth_proto, auth_id);
+             else {

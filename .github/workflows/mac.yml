@@ -1,0 +1,161 @@
+# Builds Lux for Macs, tries it there, and adds it to a release that is out already.
+#
+# release.yml calls it last, so nothing here can hold a release back. Until the files are there, Lux on a Mac
+# offers no update. After a fix it can be started by hand: without a tag it only builds and tries. With one it
+# has to run on the branch "release", because only that gets the signing key, and with the version of the tag. A private repository pays ten times as much for a Mac as for Linux,
+# so it does nothing there.
+name: Mac
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to add it to
+        type: string
+        required: true
+    secrets:
+      # Of the environment "release", which the job "sign" names.
+      UPDATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to add it to, such as v0.1.0. Empty to only try
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+jobs:
+  build:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      # One kind of Mac doesn't wait for the other.
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, name: Lux-mac-apple-silicon }
+          - { runner: macos-15-intel, name: Lux-mac-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # First what people get, so that its pictures are there even if a test fails.
+      - run: cargo build --release --locked -p tty-app
+      - run: scripts/mac-package.sh target/release/tty-app target/lux-mac "$NAME"
+        env:
+          NAME: ${{ matrix.name }}
+      - run: scripts/mac-try.sh "target/lux-mac/$NAME.dmg" target/pictures
+        env:
+          NAME: ${{ matrix.name }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-${{ matrix.name }}
+          path: target/pictures
+          retention-days: 7
+      # To look at when a test below fails.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untested-${{ matrix.name }}
+          path: target/lux-mac
+          if-no-files-found: error
+          retention-days: 7
+      - run: cargo test --workspace --exclude tty-ssh --locked
+      - run: cargo test -p tty-ssh --lib --locked
+      # They start servers in ways made for Linux, where release.yml runs them. Here they are only a hint.
+      - run: cargo test -p tty-ssh --test server --locked
+        continue-on-error: true
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: target/lux-mac
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that gets the key, as in release.yml: this repository's scripts/sign.sh and Ubuntu's own OpenSSL.
+  # Not together with "publish", so that nothing has the key and may write to the repository.
+  sign:
+    needs: build
+    if: ${{ !cancelled() && inputs.tag != '' && !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [Lux-mac-apple-silicon, Lux-mac-intel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    env:
+      NAME: ${{ matrix.name }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: lux-mac
+      # Lux refuses a release whose name and signed version differ.
+      - run: test "$(head -n 1 "lux-mac/$NAME.toml")" = "version = \"${TAG#v}\""
+      - run: scripts/sign.sh lux-mac "$NAME"
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature-${{ matrix.name }}
+          path: lux-mac/${{ matrix.name }}.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that may write to the repository. It runs nothing that was built. Each kind of Mac that
+  # passed is added, also when the other one failed.
+  publish:
+    needs: sign
+    if: ${{ !cancelled() && inputs.tag != '' && !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      # Both write to the notes of the release.
+      max-parallel: 1
+      matrix:
+        name: [Lux-mac-apple-silicon, Lux-mac-intel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NAME: ${{ matrix.name }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: lux-mac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature-${{ matrix.name }}
+          path: lux-mac
+      - run: |
+          set -o pipefail
+          (cd lux-mac && sha256sum -c "$NAME.dmg.sha256")
+          # Lux looks for all three, so nobody is offered half of it: the signature goes first and comes last.
+          gh release delete-asset "$TAG" "$NAME.sig" --yes 2>/dev/null || true
+          gh release upload "$TAG" "lux-mac/$NAME.dmg" "lux-mac/$NAME.dmg.sha256" "lux-mac/$NAME.toml" --clobber
+          gh release upload "$TAG" "lux-mac/$NAME.sig"
+          # A fix for Macs may come from a later commit than the release, so the release says which one it is.
+          gh release view "$TAG" --json body --jq .body | { grep -v "^$NAME.dmg is built from " || true; } >notes.md
+          printf '\n%s\n' "$NAME.dmg is built from $GITHUB_SHA." >>notes.md
+          gh release edit "$TAG" --notes-file notes.md

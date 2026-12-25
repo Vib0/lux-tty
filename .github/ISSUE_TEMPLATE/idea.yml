@@ -1,0 +1,14 @@
+name: An idea
+description: Something Lux could do, or do better
+labels: [idea]
+body:
+  - type: textarea
+    id: work
+    attributes:
+      label: What are you trying to get done?
+      description: The work itself helps more than a finished design
+    validations: { required: true }
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?

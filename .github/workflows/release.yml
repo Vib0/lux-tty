@@ -1,0 +1,231 @@
+# Builds the version in Cargo.toml, signs it and publishes it. Every installed Lux offers it from then on.
+#
+# Starts when the branch "release" is moved to a commit of main, or by hand on that branch.
+#
+# The signing key is the secret UPDATE_KEY. Only the job "sign" gets it, here and in mac.yml, which runs nothing but this
+# repository's scripts/sign.sh and Ubuntu's own OpenSSL. SECURITY.md says what follows from having it here.
+name: Release
+
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  # Only what is on main, and passed its tests on Windows there. They take half an hour, so not again.
+  checked:
+    if: github.ref == 'refs/heads/release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: See that this commit is on main and passed its check
+        run: |
+          main=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          if [ "$main" != identical ] && [ "$main" != behind ]; then
+            echo "$GITHUB_SHA is not on main"
+            exit 1
+          fi
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&status=success" \
+            --jq '[.workflow_runs[] | select(.event != "pull_request")] | length')
+          if [ "$passed" = 0 ]; then
+            echo "Check has not passed for $GITHUB_SHA. Wait for it, or start it by hand, and run this again"
+            exit 1
+          fi
+
+  linux:
+    needs: checked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Prepare an SSH server and an account to sign in with
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy openssh-server busybox-static xvfb xauth x11-apps x11-utils x11-xserver-utils libxkbcommon-dev libwayland-dev libxcb1-dev
+          password=$(openssl rand -hex 16)
+          sudo useradd --create-home --shell /bin/bash luxtest
+          echo "luxtest:$password" | sudo chpasswd
+          echo "luxtest ALL=(ALL) ALL" | sudo tee /etc/sudoers.d/luxtest
+          echo "TTY_TEST_USER=luxtest" >> "$GITHUB_ENV"
+          echo "TTY_TEST_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "TTY_TEST_SUDO=1" >> "$GITHUB_ENV"
+      - run: cargo test --workspace --locked --no-run
+      # As root, because the tests start their own SSH servers.
+      - run: sudo -E env "PATH=$PATH" cargo test --workspace --locked
+
+  # The X server that goes into the program.
+  x11:
+    needs: checked
+    uses: ./.github/workflows/x11.yml
+
+  # Without a cache: what is released is built from its sources alone.
+  windows:
+    needs: [checked, x11]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      LUX_X11: ${{ github.workspace }}\target\x11\lux-x11.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-x11
+          path: target/x11
+      - run: rustup toolchain install
+      - run: cargo build --release --locked -p tty-app -p tty-release
+      - run: scripts/check-program.ps1 target/release/tty-app.exe
+      - run: target\release\tty-release.exe prepare target\release\tty-app.exe target\lux-release
+      # The licences ask to come along with the program.
+      - run: Copy-Item LICENSE, THIRD-PARTY.md target/lux-release
+      # Lux-Setup.exe, with the same Lux.exe in it.
+      - run: scripts/installer.ps1 target/lux-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lux-release
+          path: target/lux-release
+          if-no-files-found: error
+          retention-days: 3
+
+  # On the oldest Ubuntu there is, because the program needs the glibc of the system that built it, or a newer one.
+  linux-package:
+    needs: checked
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo build --release --locked -p tty-app
+      - run: scripts/linux-package.sh target/release/tty-app target/lux-linux
+      - name: See that it installs and starts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb ./target/lux-linux/*.deb
+          code=0
+          xvfb-run -a timeout 20 lux-tty || code=$?
+          # Still open after 20 seconds.
+          test "$code" = 124
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lux-linux
+          path: target/lux-linux
+          if-no-files-found: error
+          retention-days: 3
+
+  # The only job that gets the key. It may do nothing else, not even read the repository's releases.
+  sign:
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-release
+          path: lux-release
+      - run: scripts/sign.sh lux-release
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-sig
+          path: lux-release/update.sig
+          if-no-files-found: error
+          retention-days: 3
+
+  # The only job that may write to the repository. It runs nothing that was built.
+  publish:
+    needs: [sign, linux-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-release
+          path: lux-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-sig
+          path: lux-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-linux
+          path: lux-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-x11-source
+          path: lux-x11-source
+      # A draft until every file is there, so that nobody sees half of one.
+      - name: Publish
+        id: publish
+        run: |
+          # Whoever gets the program may have the source of the parts that ask for it.
+          tar -cf x11-source.tar lux-x11-source
+          # The installer is not covered by update.sig, so its checksum comes along.
+          (cd lux-release && sha256sum Lux.exe Lux-Setup.exe lux-tty* >SHA256SUMS)
+          version=$(sed -n 's/^version = "\([0-9A-Za-z.-]*\)"$/\1/p' lux-release/update.toml)
+          test -n "$version"
+          draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case $draft in
+            false) echo "v$version is out already. Raise the version in Cargo.toml"; exit 1 ;;
+            true) gh release delete "v$version" --yes ;;
+          esac
+          # An old tag would win over --target, and the release would point to another commit.
+          if gh api "repos/$GH_REPO/git/ref/tags/v$version" --silent 2>/dev/null; then
+            echo "The tag v$version is there already"
+            exit 1
+          fi
+          # Such as 1.0.0-beta.1. A finished version is what GitHub shows as the latest.
+          early=()
+          case $version in *-*) early=(--prerelease) ;; esac
+          gh release create "v$version" --draft "${early[@]}" --target "$GITHUB_SHA" --title "Lux $version" \
+            --notes "Built from $GITHUB_SHA." \
+            lux-release/Lux.exe lux-release/update.toml lux-release/update.sig \
+            lux-release/Lux-Setup.exe lux-release/lux-tty* lux-release/SHA256SUMS \
+            lux-release/LICENSE lux-release/THIRD-PARTY.md x11-source.tar
+          gh release edit "v$version" --draft=false
+          echo "tag=v$version" >>"$GITHUB_OUTPUT"
+
+  # Last, so that a Mac that fails holds nothing back.
+  mac:
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/mac.yml
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+    # Only its job "sign" gets it, by naming the environment "release" as the one here does.
+    secrets:
+      UPDATE_KEY: ${{ secrets.UPDATE_KEY }}

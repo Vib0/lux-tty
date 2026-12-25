@@ -1,0 +1,32 @@
+name: Something doesn't work
+description: A bug, a crash, or something that looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out real host names, addresses and passwords, also in pictures.
+        A hole in the security goes to "Report a vulnerability" under the Security tab instead, which only the maintainers can read.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: how
+    attributes:
+      label: How can we see it happen?
+      placeholder: "1. Open a host\n2. …"
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version of Lux
+      description: It is under Settings, Updates
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: Your system, and the server's if it matters
+      placeholder: Windows 11 25H2, connecting to Debian 13
+    validations: { required: true }

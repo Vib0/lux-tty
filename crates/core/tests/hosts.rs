@@ -1,0 +1,540 @@
+use tty_core::import::{mobaxterm, ssh_config};
+use tty_core::*;
+
+fn host(name: &str, folder: &str) -> Host {
+    Host {
+        name: name.into(),
+        folder: folder.into(),
+        address: name.into(),
+        ..Host::default()
+    }
+}
+
+/// The tree as text: folders end in `/` (or `/+` when closed), indented by depth.
+fn show(library: &Library, filter: &str) -> Vec<String> {
+    let line = |row: TreeRow| match row {
+        TreeRow::Folder {
+            name, depth, open, ..
+        } => {
+            format!(
+                "{}{name}/{}",
+                " ".repeat(depth),
+                if open { "" } else { "+" }
+            )
+        }
+        TreeRow::Host { id, depth } => {
+            format!("{}{}", " ".repeat(depth), library.host(id).unwrap().title())
+        }
+    };
+    library.tree(filter).into_iter().map(line).collect()
+}
+
+#[test]
+fn several_move_at_once_and_go_back() {
+    let mut l = library();
+    let before = l.clone();
+    let id = |l: &Library, name: &str| l.by_title(name).unwrap().id;
+    // `web-2` goes along with its folder and does not count on its own.
+    let hosts = [id(&l, "web-2"), id(&l, "Loose"), id(&l, "nas")];
+    let folders = ["Work/Web".to_owned()];
+    assert_eq!(l.move_all(&hosts, &folders, "Home"), 2);
+    let moved = [
+        "Home/", " Web/", "  web-2", "  web-10", " Loose", " nas", "Work/", " db",
+    ];
+    assert_eq!(show(&l, ""), moved);
+    assert_eq!(
+        l.move_all(&hosts, &["Home/Web".into()], "Home"),
+        0,
+        "all there"
+    );
+    assert_eq!(
+        l.move_all(&[], &["Home".into()], "Home/Web"),
+        0,
+        "not into itself"
+    );
+    let after = l.clone();
+    l.toggle_folder("Home/Web");
+    assert!(l.put_back(&before, &after));
+    assert_eq!(show(&l, ""), show(&before, ""));
+    assert!(!l.put_back(&before, &after), "it changed since");
+}
+
+#[test]
+fn several_are_removed_and_the_rest_moves_up() {
+    let mut l = library();
+    let gone = [
+        l.by_title("web-2").unwrap().id,
+        l.by_title("nas").unwrap().id,
+    ];
+    l.remove_all(&gone, &["Work".into(), "Work/Web".into()]);
+    assert_eq!(show(&l, ""), ["Home/", "db", "Loose", "web-10"]);
+}
+
+fn library() -> Library {
+    let mut l = Library::default();
+    for (name, folder) in [
+        ("web-10", "Work/Web"),
+        ("web-2", "Work/Web"),
+        ("db", "Work"),
+        ("nas", "Home"),
+        ("Loose", ""),
+    ] {
+        l.put(host(name, folder));
+    }
+    l
+}
+
+#[test]
+fn shows_folders_first_and_counts_numbers() {
+    let l = library();
+    assert_eq!(
+        show(&l, ""),
+        [
+            "Home/", " nas", "Work/", " Web/", "  web-2", "  web-10", " db", "Loose"
+        ]
+    );
+}
+
+#[test]
+fn closing_a_folder_hides_what_is_in_it_until_a_filter_needs_it() {
+    let mut l = library();
+    l.toggle_folder("Work");
+    assert_eq!(show(&l, ""), ["Home/", " nas", "Work/+", "Loose"]);
+    assert_eq!(show(&l, "web 2"), ["Work/", " Web/", "  web-2"]);
+    assert_eq!(show(&l, "nothing"), [""; 0]);
+}
+
+#[test]
+fn moving_a_folder_takes_its_contents_along() {
+    let mut l = library();
+    assert!(l.move_folder("Work/Web", "Home/Sites"));
+    assert_eq!(show(&l, "web"), ["Home/", " Sites/", "  web-2", "  web-10"]);
+    assert!(
+        !l.move_folder("Home", "Home/Sites/Inside"),
+        "not into itself"
+    );
+    assert!(!l.move_folder("Work", " / "), "not to an empty name");
+}
+
+#[test]
+fn a_name_that_only_starts_the_same_is_not_inside() {
+    let mut l = Library::default();
+    l.put(host("a", "Web"));
+    l.put(host("b", "Website"));
+    l.move_folder("Web", "Net");
+    assert_eq!(show(&l, ""), ["Net/", " a", "Website/", " b"]);
+}
+
+#[test]
+fn removing_a_folder_never_loses_a_host() {
+    let mut l = library();
+    l.remove_folder("Work");
+    assert_eq!(
+        show(&l, ""),
+        ["Home/", " nas", "Web/", " web-2", " web-10", "db", "Loose"]
+    );
+    l.remove_folder("Web");
+    assert_eq!(l.hosts().len(), 5);
+    assert_eq!(l.folders().collect::<Vec<_>>(), ["Home"]);
+}
+
+#[test]
+fn search_puts_the_closest_name_first() {
+    let mut l = library();
+    l.put(Host {
+        address: "10.0.0.1".into(),
+        ..host("api", "web")
+    });
+    let names: Vec<_> = l.search("web").iter().map(|h| h.title()).collect();
+    assert_eq!(names, ["web-2", "web-10", "api"]);
+}
+
+#[test]
+fn reads_and_writes_targets() {
+    for text in [
+        "web",
+        "me@web",
+        "me@web:2222",
+        "me@realm@bastion",
+        "me@[fe80::1]:22222",
+        "[::1]",
+    ] {
+        assert_eq!(Host::parse_target(text).unwrap().target(), text);
+    }
+    assert_eq!(Host::parse_target("fe80::1").unwrap().address, "fe80::1");
+    assert_eq!(
+        Host::parse_target("ssh://me@web:22/").unwrap().target(),
+        "me@web"
+    );
+    for text in [
+        "",
+        "me@",
+        "-oProxyCommand=x",
+        "web:0",
+        "web:port",
+        "a b",
+        "me@-x",
+    ] {
+        assert_eq!(Host::parse_target(text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_file_keeps_everything_and_one_edited_by_hand_is_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(&dir.path().join("new"));
+    let mut l = library();
+    l.toggle_folder("Home");
+    save(&paths.hosts, &l).unwrap();
+    assert_eq!(load::<Library>(&paths.hosts).unwrap(), l);
+
+    let text = "[[host]]\naddress = \"a\"\nfolder = \" X / Y/\"\n[[host]]\naddress = \"b\"\n";
+    std::fs::write(&paths.hosts, text).unwrap();
+    let mut l: Library = load(&paths.hosts).unwrap();
+    l.repair();
+    assert_eq!(show(&l, ""), ["X/", " Y/", "  a", "b"]);
+    assert_ne!(l.hosts()[0].id, l.hosts()[1].id);
+
+    std::fs::write(&paths.hosts, "host = 3").unwrap();
+    let error = load::<Library>(&paths.hosts).unwrap_err().to_string();
+    assert!(error.contains("hosts.toml"), "{error}");
+}
+
+#[test]
+fn hosts_behind_a_renamed_one_still_go_through_it() {
+    let host = |name: &str, address: &str, jump: &str| Host {
+        name: name.into(),
+        address: address.into(),
+        jump: jump.into(),
+        ..Host::default()
+    };
+    let mut l = Library::default();
+    let web = l.put(host("web", "192.0.2.1", ""));
+    let db = l.put(host("db", "192.0.2.2", "ops@bastion.example, web"));
+    l.put(host("own", "192.0.2.3", "webmail"));
+    let jump = |l: &Library| l.by_title("db").unwrap().jump.clone();
+
+    let behind: Vec<_> = l.behind(&[web]).iter().map(|h| h.id).collect();
+    assert_eq!(behind, [db]);
+    assert!(l.behind(&[web, db]).is_empty());
+
+    let mut changed = l.host(web).unwrap().clone();
+    changed.name = "gateway".into();
+    l.put(changed.clone());
+    assert_eq!(jump(&l), "ops@bastion.example, gateway");
+    assert_eq!(l.by_title("own").unwrap().jump, "webmail");
+
+    // Without a name, it is called by its address.
+    changed.name.clear();
+    l.put(changed.clone());
+    assert_eq!(jump(&l), "ops@bastion.example, 192.0.2.1");
+
+    // A name that means another host, or two, leaves the address.
+    changed.name = "a, b".into();
+    changed.user = "me".into();
+    l.put(changed);
+    assert_eq!(jump(&l), "ops@bastion.example, me@192.0.2.1");
+}
+
+#[test]
+fn a_mobaxterm_key_comes_along() {
+    let session = |key: &str| {
+        let text = format!(
+            "[Bookmarks]\nSubRep=\nImgNum=42\n\
+             a= #109#0%192.0.2.1%22%me%%-1%-1%%%%%0%0%0%{key}%%-1%0%0%0%%1080%%0%0%1#x#0# #-1\n"
+        );
+        let got = mobaxterm(text.as_bytes());
+        let ignored: Vec<_> = got.ignored.iter().copied().collect();
+        (got.hosts[0].key_file.clone(), ignored, got.keys_elsewhere)
+    };
+    let key = |path: &str| (path.to_owned(), vec![], 0);
+    assert_eq!(session(""), key(""));
+    assert_eq!(
+        session(r"_CurrentDrive_:\keys\a.ppk"),
+        key(r"C:\keys\a.ppk")
+    );
+    assert_eq!(session(r"_ProfileDir_\.ssh\id"), key(r"~\.ssh\id"));
+    assert_eq!(
+        session(r"_Elsewhere_\id"),
+        (String::new(), vec!["the private key"], 0)
+    );
+    assert_eq!(session(r"\\files\share\id"), (String::new(), vec![], 1));
+}
+
+#[test]
+fn imports_mobaxterm_folders_ssh_rdp_and_vnc() {
+    let file = b"[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\n\
+        top= #109#0%192.0.2.1%22%<default>%%-1%-1%%%%%0%0#MobaFont%10#0# #-1\r\n\
+        [Bookmarks_1]\r\nSubRep=B\xfcro\\Web\r\nImgNum=41\r\n\
+        web= #109#0%192.0.2.2%2222%ops%%-1%-1%%gate.example%22%jump%0%0#MobaFont%10#0# #-1\r\n\
+        win= #91#4%192.0.2.3%3389%CORP__PIPE__me%0%0#MobaFont%10#0# #-1\r\n\
+        screen= #128#5%192.0.2.5%5901%-1%0%0#MobaFont%10#0# #-1\r\n\
+        console= #98#1%192.0.2.4%23%#x#0# #-1\r\n\
+        evil= #109#0%-oProxyCommand=x%22%me%#x#0# #-1\r\n\
+        [Passwords]\r\nssh22:ops@192.0.2.2=c2VjcmV0\r\n";
+    let got = mobaxterm(file);
+    let list: Vec<_> = got
+        .hosts
+        .iter()
+        .map(|h| (h.folder.as_str(), h.title(), h.target(), h.jump.as_str()))
+        .collect();
+    assert_eq!(
+        list,
+        [
+            ("", "top", "192.0.2.1".to_owned(), ""),
+            (
+                "Büro/Web",
+                "web",
+                "ops@192.0.2.2:2222".to_owned(),
+                "jump@gate.example"
+            ),
+            ("Büro/Web", "win", "CORP|me@192.0.2.3".to_owned(), ""),
+            ("Büro/Web", "screen", "192.0.2.5:5901".to_owned(), ""),
+        ]
+    );
+    assert_eq!(got.hosts[2].protocol, Protocol::Rdp);
+    assert_eq!(got.hosts[3].protocol, Protocol::Vnc);
+    assert_eq!(got.skipped, ["console", "evil"]);
+    assert!(!format!("{got:?}").contains("c2VjcmV0"));
+}
+
+#[test]
+fn imports_ssh_config_without_patterns() {
+    let got = ssh_config(
+        "User everyone\nHost web w\n  HostName web.example\n  Port=2200\n  User me\n\
+         Host *.internal\n  User nobody\nhost nas\n IdentityFile \"~/.ssh/nas key\"\n ProxyJump web\n\
+         Match user x\n  Port 1\n",
+    );
+    let list: Vec<_> = got.hosts.iter().map(|h| (h.title(), h.target())).collect();
+    assert_eq!(
+        list,
+        [
+            ("web", "everyone@web.example:2200".into()),
+            ("nas", "everyone@nas".into())
+        ]
+    );
+    assert_eq!(got.hosts[1].key_file, "~/.ssh/nas key");
+    assert_eq!(got.hosts[1].jump, "web");
+}
+
+#[test]
+fn a_route_goes_through_every_jump_host_and_never_in_a_circle() {
+    let mut library = Library::default();
+    let mut through = |name: &str, jump: &str| {
+        let host = Host {
+            name: name.into(),
+            address: format!("{name}.example"),
+            jump: jump.into(),
+            ..Host::default()
+        };
+        library.put(host.clone());
+        host
+    };
+    through("gate", "");
+    through("inner", "gate");
+    let far = through("far", "inner, me@other.example:2222");
+    let lost = through("lost", "not a host");
+    through("a", "b");
+    let circle = through("b", "a");
+
+    let route = library.route(&far).unwrap();
+    let names: Vec<String> = route.iter().map(|h| h.title().to_string()).collect();
+    assert_eq!(names[..2], ["gate", "inner"]);
+    assert_eq!(
+        (
+            route[2].address.as_str(),
+            route[2].port,
+            route[2].user.as_str()
+        ),
+        ("other.example", 2222, "me")
+    );
+    assert_eq!(names[3], "far");
+    assert!(library.route(&circle).unwrap_err().contains("loop"));
+    assert!(library.route(&lost).is_err());
+}
+
+#[test]
+fn a_desktop_is_only_reached_through_ssh_or_on_this_computer() {
+    let vnc = |address: &str, jump: &str, user: &str| Host {
+        protocol: Protocol::Vnc,
+        address: address.into(),
+        jump: jump.into(),
+        user: user.into(),
+        ..Host::default()
+    };
+    let mut l = Library::default();
+    let ssh = |address: &str, user: &str, port| Host {
+        name: format!("{user}-{address}"),
+        address: address.into(),
+        user: user.into(),
+        port,
+        ..Host::default()
+    };
+    l.put(ssh("desk.example", "me", 2222));
+    l.put(ssh("desk.example", "root", 0));
+    let way = |host: &Host| match l.tunnel(host).unwrap() {
+        Tunnel::Here { port } => format!("here:{port}"),
+        Tunnel::Ssh {
+            route,
+            address,
+            port,
+        } => {
+            let route: Vec<_> = route.iter().map(Host::target).collect();
+            format!("{} > {address}:{port}", route.join(" > "))
+        }
+    };
+    // The computer itself, as it is saved, or as it is when it isn't.
+    let desk = |user| way(&vnc("desk.example", "", user));
+    assert_eq!(desk(""), "me@desk.example:2222 > localhost:5900");
+    assert_eq!(desk("root"), "root@desk.example > localhost:5900");
+    assert_eq!(desk("eve"), "eve@desk.example > localhost:5900");
+    let new = Host {
+        port: 5901,
+        ..vnc("new.example", "", "")
+    };
+    assert_eq!(way(&new), "new.example > localhost:5901");
+    // Another one, which looks the address up itself.
+    let through = |address| way(&vnc(address, "root-desk.example,b@gate:2200", ""));
+    let route = "root@desk.example > b@gate:2200";
+    assert_eq!(through("10.0.0.5"), format!("{route} > 10.0.0.5:5900"));
+    assert_eq!(through("localhost"), format!("{route} > localhost:5900"));
+    for here in ["localhost", "127.0.0.1", "127.8.9.1", "::1"] {
+        assert_eq!(way(&vnc(here, "", "")), "here:5900");
+    }
+    // These only look like this computer.
+    for there in ["localhost.example", "127.0.0.1.example", "0.0.0.0"] {
+        assert!(way(&vnc(there, "", "")).starts_with(there), "{there}");
+    }
+    assert!(l.tunnel(&vnc("10.0.0.5", "nobody knows", "")).is_err());
+}
+
+#[test]
+fn a_forward_is_read_as_it_is_typed() {
+    let read = |here: &str, to: &str| {
+        let forward = Forward::parse(here, to).ok()?;
+        Some((forward.here, forward.target()))
+    };
+    let is = |here, to: &str| Some((here, to.to_owned()));
+    assert_eq!(read("", " 8006 "), is(8006, "localhost:8006"));
+    assert_eq!(
+        read("15432", "db.example:5432"),
+        is(15432, "db.example:5432")
+    );
+    assert_eq!(read("", "[fd00::1]:80"), is(80, "[fd00::1]:80"));
+    assert_eq!(read("", " SOCKS "), is(1080, "socks"));
+    assert_eq!(read("9050", "socks"), is(9050, "socks"));
+    for to in [
+        "",
+        "db",
+        "db:",
+        ":80",
+        "0",
+        "db:70000",
+        "fd00::1:80",
+        "a b:80",
+        "a@b:80",
+    ] {
+        assert_eq!(read("", to), None, "{to}");
+    }
+    assert_eq!((read("0", "80"), read("x", "80")), (None, None));
+}
+
+#[test]
+fn a_host_keeps_its_ports() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("hosts.toml");
+    let mut l = Library::default();
+    let ports = vec![Forward::parse("", "db:5432").unwrap()];
+    l.put(Host {
+        ports,
+        ..host("web", "Work")
+    });
+    l.put(host("other", ""));
+    save(&path, &l).unwrap();
+    assert_eq!(load::<Library>(&path).unwrap(), l);
+}
+
+#[test]
+fn marks_several_hosts() {
+    let mut library = Library::default();
+    let ids: Vec<HostId> = ["a", "b", "c"]
+        .into_iter()
+        .map(|address| {
+            library.put(Host {
+                address: address.into(),
+                ..Host::default()
+            })
+        })
+        .collect();
+    library.mark(&ids[..2], "PROD");
+    let tags: Vec<&str> = library.hosts().iter().map(|h| h.tag.as_str()).collect();
+    assert_eq!(tags, ["prod", "prod", ""]);
+}
+
+#[test]
+fn knows_where_to_knock() {
+    let mut library = Library::default();
+    let mut put = |protocol, address: &str, port, jump: &str| {
+        let host = Host {
+            address: address.into(),
+            protocol,
+            port,
+            jump: jump.into(),
+            ..Host::default()
+        };
+        let id = library.put(host);
+        library.host(id).cloned().unwrap()
+    };
+    let web = put(Protocol::Ssh, "web", 2222, "");
+    let inner = put(Protocol::Ssh, "inner", 0, "web");
+    let office = put(Protocol::Rdp, "office", 0, "");
+    let desk = put(Protocol::Vnc, "web", 0, "");
+    let hidden = put(Protocol::Vnc, "inner", 0, "web");
+    let here = put(Protocol::Vnc, "localhost", 5901, "");
+    let door = |host: &Host| library.door(host);
+    assert_eq!(door(&web), Some(("web".into(), 2222)));
+    assert_eq!(door(&office), Some(("office".into(), 3389)));
+    // Its desktop goes through SSH, so that is what counts.
+    assert_eq!(door(&desk), Some(("web".into(), 2222)));
+    assert_eq!(door(&here), Some(("localhost".into(), 5901)));
+    assert_eq!((door(&inner), door(&hidden)), (None, None));
+}
+
+#[test]
+fn the_clipboard_is_shared_unless_the_file_says_no() {
+    let read = |line: &str| {
+        let text = format!("[[host]]\nprotocol = \"rdp\"\naddress = \"pc\"\n{line}");
+        toml::from_str::<Library>(&text).unwrap().hosts()[0].clone()
+    };
+    assert!(!read("").own_clipboard);
+    assert!(!read("clipboard = true").own_clipboard);
+    assert!(read("clipboard = false").own_clipboard);
+    let mut library = Library::default();
+    library.put(read("clipboard = false"));
+    assert!(
+        toml::to_string(&library)
+            .unwrap()
+            .contains("clipboard = false")
+    );
+}
+
+#[test]
+fn a_pinned_host_is_first_and_keeps_its_folder() {
+    let mut l = library();
+    let id = l.by_title("web-10").unwrap().id;
+    let before = show(&l, "");
+    l.pin(&[id], true);
+    let pinned = show(&l, "");
+    assert_eq!(pinned[0], "web-10");
+    assert_eq!(pinned.iter().filter(|r| r.trim() == "web-10").count(), 1);
+    assert_eq!(show(&l, "web")[0], "web-10");
+    let text = toml::to_string(&l).unwrap();
+    assert!(text.contains("pinned = true"), "{text}");
+    let mut read: Library = toml::from_str(&text).unwrap();
+    assert!(read.host(id).unwrap().pinned);
+    assert_eq!(read.host(id).unwrap().folder, "Work/Web");
+    read.pin(&[id], false);
+    assert_eq!(show(&read, ""), before);
+    // Files from before have no mention of it, and get none.
+    assert!(!toml::to_string(&read).unwrap().contains("pinned"));
+}

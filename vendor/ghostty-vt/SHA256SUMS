@@ -1,0 +1,4 @@
+7c154bae546002dc9e626ddc42973c1ea5b0fb6580192a4a868c5f53f7d486ef  aarch64-macos/libghostty-vt.a
+6f6e34972082ca67462aab1019468aa531a36ab5f385ea199dad5b2fd691e43b  x86_64-linux/libghostty-vt.a
+5ee5004d2d80f12dc15a8f077cfb0dc3e76a82d0dedc4017ca08ce688c98012e  x86_64-macos/libghostty-vt.a
+c13e2e54872896d7fe58eb3e962c9f3e426f4f854b8c8ccc80e4ba57b6423a39  x86_64-windows/libghostty-vt.a

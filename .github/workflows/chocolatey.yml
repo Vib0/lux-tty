@@ -1,0 +1,90 @@
+# Makes the Chocolatey package of a release that is out, and tries it on Windows. Submits it only when told to.
+# packaging/README.md has the steps.
+name: Chocolatey
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of the release, such as 0.1.0
+        required: true
+      submit:
+        description: Submit it to chocolatey.org
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: gh release download "v$VERSION" --pattern update.toml --pattern Lux-Setup.exe --dir release
+      - run: scripts/packages.sh "$GITHUB_REPOSITORY" release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chocolatey-files
+          path: release/packages/chocolatey
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: files
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chocolatey-files
+          path: files
+      - run: |
+          New-Item package -ItemType Directory | Out-Null
+          choco pack files/lux-tty.nuspec --output-directory package
+      - name: Install it, and remove it again
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $program = "$env:ChocolateyInstall\lib\lux-tty\tools\Lux.exe"
+          $link = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Lux.lnk'
+          choco install lux-tty --pre --yes --no-progress --source "$PWD\package"
+          if ($LASTEXITCODE -ne 0) { throw 'It does not install' }
+          foreach ($file in $program, $link, "$env:ChocolateyInstall\bin\Lux.exe") {
+            if (-not (Test-Path $file)) { throw "$file is missing" }
+          }
+          choco uninstall lux-tty --yes
+          if ($LASTEXITCODE -ne 0) { throw 'It does not uninstall' }
+          foreach ($file in $program, $link) {
+            if (Test-Path $file) { throw "$file was left behind" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chocolatey-package
+          path: package/*.nupkg
+          if-no-files-found: error
+          retention-days: 30
+
+  # The only job that gets the key of the account on chocolatey.org.
+  submit:
+    if: inputs.submit && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 10
+    environment: chocolatey
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chocolatey-package
+          path: package
+      - run: |
+          $file = (Get-Item package\*.nupkg).FullName
+          choco push $file --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_KEY
+          if ($LASTEXITCODE -ne 0) { throw 'It was not submitted' }
+        env:
+          CHOCOLATEY_KEY: ${{ secrets.CHOCOLATEY_KEY }}

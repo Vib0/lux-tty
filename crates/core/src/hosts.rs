@@ -1,0 +1,903 @@
+//! Hosts in folders, as `hosts.toml` keeps them.
+
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Guest, GuestKind, Tag};
+
+/// Names a host for as long as it exists, across renames and moves.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub struct HostId(pub u64);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Ssh,
+    Rdp,
+    Vnc,
+}
+
+impl Protocol {
+    pub fn default_port(self) -> u16 {
+        match self {
+            Protocol::Ssh => 22,
+            Protocol::Rdp => 3389,
+            Protocol::Vnc => 5900,
+        }
+    }
+}
+
+/// A port of this computer that leads to a place a host can reach.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forward {
+    /// The port on this computer.
+    pub here: u16,
+    /// The place, as the host sees it. Empty: wherever each program asks to go, as a SOCKS proxy.
+    pub host: String,
+    pub port: u16,
+}
+
+impl Forward {
+    /// What to type for a port that leads anywhere.
+    pub const ANYWHERE: &str = "socks";
+
+    pub fn is_anywhere(&self) -> bool {
+        self.host.is_empty()
+    }
+
+    /// Reads what was typed: the port here, and `port` on the host itself or `host:port` beyond
+    /// it. Without a port here, it is the same one.
+    pub fn parse(here: &str, to: &str) -> Result<Forward, &'static str> {
+        let number = |text: &str| text.trim().parse().ok().filter(|&p: &u16| p != 0);
+        let to = to.trim();
+        if to.is_empty() {
+            return Err("Target required, e.g. 8080 or db.example:5432");
+        }
+        if to.eq_ignore_ascii_case(Forward::ANYWHERE) {
+            // The port such proxies usually have.
+            let here = match here.trim() {
+                "" => 1080,
+                typed => number(typed).ok_or("A port is a number from 1 to 65535")?,
+            };
+            return Ok(Forward {
+                here,
+                host: String::new(),
+                port: 0,
+            });
+        }
+        let (host, port) = match to.strip_prefix('[').and_then(|to| to.split_once("]:")) {
+            Some(v6) => v6,
+            None => to.rsplit_once(':').unwrap_or(("localhost", to)),
+        };
+        let bad = |c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%'));
+        // More than one colon is an IPv6 address, which only brackets tell from its port.
+        if host.is_empty() || host.contains(bad) || host.contains(':') && !to.starts_with('[') {
+            return Err("Use host:port, e.g. db.example:5432");
+        }
+        let port = number(port).ok_or("A port is a number from 1 to 65535")?;
+        let here = match here.trim() {
+            "" => port,
+            typed => number(typed).ok_or("A port is a number from 1 to 65535")?,
+        };
+        Ok(Forward {
+            here,
+            host: host.into(),
+            port,
+        })
+    }
+
+    /// The place, the way it is typed.
+    pub fn target(&self) -> String {
+        if self.is_anywhere() {
+            return Forward::ANYWHERE.into();
+        }
+        match self.host.contains(':') {
+            true => format!("[{}]:{}", self.host, self.port),
+            false => format!("{}:{}", self.host, self.port),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Host {
+    pub id: HostId,
+    pub name: String,
+    /// The folder it is in, levels separated by `/`. Empty: the top level.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    /// Listed above everything else. It stays in its folder, and is back there once this is off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    pub protocol: Protocol,
+    pub address: String,
+    /// 0: the protocol's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub port: u16,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    /// Private key file. Empty: the agent, then the usual files in `~/.ssh`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key_file: String,
+    /// Host to connect through, as `[user@]host[:port]` or the name of a saved host.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub jump: String,
+    /// The name of its tag, which the list describes. Empty: none.
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "crate::written::word"
+    )]
+    pub tag: String,
+    /// An account in the password safe signs in, so the safe is worth unlocking first. Which one
+    /// it is, and for which address, only the safe knows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub safe: bool,
+    /// Never offer to save what was typed to sign in. Only for this computer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub never_save: bool,
+    /// Its graphical programs may show windows here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub x11: bool,
+    /// Its remote desktop does not share the clipboard with this computer. In the file it is the
+    /// other way round, as `clipboard = false`.
+    #[serde(
+        rename = "clipboard",
+        skip_serializing_if = "std::ops::Not::not",
+        with = "turned"
+    )]
+    pub own_clipboard: bool,
+    /// Its remote desktop keeps its size, and only the picture follows the pane.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub scaled: bool,
+    /// Its remote desktop opens in Windows' own program, and not in a tab.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_window: bool,
+    /// Opened with every connection.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Forward>,
+    /// Typed for the user in every new terminal, such as `sudo -i`. Empty: nothing.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub start: String,
+    /// Take encryption that is not safe any more too, for equipment that offers nothing else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
+    /// Sign in to it when the app starts, to see what runs on it. Never comes from another
+    /// computer's list.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub look_at_start: bool,
+    /// What is typed in its containers, which are found again at each look.
+    #[serde(rename = "container", skip_serializing_if = "Vec::is_empty")]
+    pub containers: Vec<ContainerStart>,
+}
+
+/// What is typed for the user in every new terminal of one container of a host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerStart {
+    pub kind: GuestKind,
+    /// A Proxmox container's number, or the name of a Docker or Podman one, whose id is new
+    /// each time it is made again.
+    #[serde(deserialize_with = "crate::written::word")]
+    pub guest: String,
+    /// As `start` of a host.
+    #[serde(deserialize_with = "crate::written::word")]
+    pub start: String,
+}
+
+impl ContainerStart {
+    /// What a guest is known by, for as long as it is the same one to its user.
+    fn key(guest: &Guest) -> &str {
+        match guest.kind {
+            GuestKind::Lxc | GuestKind::Vm => guest.id(),
+            GuestKind::Podman | GuestKind::Docker => &guest.name,
+        }
+    }
+
+    fn is_for(&self, guest: &Guest) -> bool {
+        // A VM's terminal asks for a name and password first. A file may say otherwise.
+        guest.kind != GuestKind::Vm
+            && self.kind == guest.kind
+            && self.guest == ContainerStart::key(guest)
+    }
+}
+
+/// What the hosts on the way to it are called.
+fn jumps(host: &Host) -> impl Iterator<Item = &str> {
+    host.jump
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+}
+
+fn is_zero(v: &u16) -> bool {
+    *v == 0
+}
+
+/// A yes that is a no in the file.
+mod turned {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &bool, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_bool(!value)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+        bool::deserialize(from).map(|value| !value)
+    }
+}
+
+impl Host {
+    /// Whether both are the same account of the same computer.
+    pub fn same_place(&self, other: &Host) -> bool {
+        self.protocol == other.protocol
+            && self.address == other.address
+            && self.port() == other.port()
+            && self.user == other.user
+    }
+
+    pub fn port(&self) -> u16 {
+        if self.port == 0 {
+            self.protocol.default_port()
+        } else {
+            self.port
+        }
+    }
+
+    /// What to type in a new terminal of this container. Empty: nothing.
+    pub fn start_in(&self, guest: &Guest) -> &str {
+        let found = self.containers.iter().find(|c| c.is_for(guest));
+        found.map_or("", |c| &c.start)
+    }
+
+    pub fn set_start_in(&mut self, guest: &Guest, start: &str) {
+        self.containers.retain(|c| !c.is_for(guest));
+        let start = start.trim();
+        if !start.is_empty() {
+            self.containers.push(ContainerStart {
+                kind: guest.kind,
+                guest: ContainerStart::key(guest).to_owned(),
+                start: start.to_owned(),
+            });
+        }
+    }
+
+    /// What to call it: its name, or its address when it has none.
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() {
+            &self.address
+        } else {
+            &self.name
+        }
+    }
+
+    /// `[user@]host[:port]`, with an IPv6 address in brackets.
+    pub fn target(&self) -> String {
+        let mut out = String::new();
+        if !self.user.is_empty() {
+            out.push_str(&self.user);
+            out.push('@');
+        }
+        let v6 = self.address.contains(':');
+        out.push_str(&if v6 {
+            format!("[{}]", self.address)
+        } else {
+            self.address.clone()
+        });
+        if self.port() != self.protocol.default_port() {
+            out.push_str(&format!(":{}", self.port()));
+        }
+        out
+    }
+
+    /// Reads `[user@]host[:port]`. The host follows the last `@`, as with OpenSSH, so user names
+    /// for bastions such as `me@realm` work.
+    pub fn parse_target(text: &str) -> Option<Host> {
+        let text = text.trim();
+        let text = text
+            .strip_prefix("ssh://")
+            .unwrap_or(text)
+            .trim_end_matches('/');
+        let (user, rest) = text.rsplit_once('@').unwrap_or(("", text));
+        let (address, port) = if let Some(rest) = rest.strip_prefix('[') {
+            let (address, rest) = rest.split_once(']')?;
+            (address, rest.strip_prefix(':'))
+        } else if rest.matches(':').count() == 1 {
+            let (address, port) = rest.split_once(':')?;
+            (address, Some(port))
+        } else {
+            (rest, None)
+        };
+        let port = match port {
+            Some(port) => port.parse().ok().filter(|&p| p != 0)?,
+            None => 0,
+        };
+        let host = Host {
+            address: address.into(),
+            user: user.into(),
+            port,
+            ..Host::default()
+        };
+        host.check().is_ok().then_some(host)
+    }
+
+    /// Why this host can't be saved or connected to, if it can't.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let bad = |s: &str| s.chars().any(|c| c.is_control() || c.is_whitespace());
+        if self.address.is_empty() {
+            return Err("Enter an address");
+        }
+        // A leading dash would be read as an option by programs the address is handed to.
+        if bad(&self.address) || self.address.starts_with('-') || self.address.contains(['/', '@'])
+        {
+            return Err("Invalid address");
+        }
+        if bad(&self.user) || self.user.starts_with('-') {
+            return Err("Invalid user name");
+        }
+        let mut typed =
+            std::iter::once(&self.start).chain(self.containers.iter().map(|c| &c.start));
+        if typed.any(|t| t.chars().any(char::is_control)) {
+            return Err("Startup command must be one line");
+        }
+        Ok(())
+    }
+}
+
+/// How to reach a desktop over VNC, which has no encryption worth the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tunnel {
+    /// It is on this computer, so nothing goes over a network.
+    Here { port: u16 },
+    /// Through SSH: the hosts to go through, and where the last one finds the desktop.
+    Ssh {
+        route: Vec<Host>,
+        address: String,
+        port: u16,
+    },
+}
+
+/// Whether an address is this computer itself, whatever its name service says.
+pub fn is_here(address: &str) -> bool {
+    let ip = address.parse::<std::net::IpAddr>();
+    address.eq_ignore_ascii_case("localhost") || ip.is_ok_and(|ip| ip.is_loopback())
+}
+
+/// One line of the sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeRow {
+    Folder {
+        path: String,
+        name: String,
+        depth: usize,
+        open: bool,
+        hosts: usize,
+    },
+    Host {
+        id: HostId,
+        depth: usize,
+    },
+}
+
+/// `hosts.toml`. How it is read and written is in `written.rs`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "crate::written::Written")]
+pub struct Library {
+    /// Every folder, so one without hosts stays. Parents are always listed too.
+    pub(crate) folders: BTreeSet<String>,
+    pub(crate) closed: BTreeSet<String>,
+    /// Without any mention of them, there are the first ones.
+    pub(crate) tags: Vec<Tag>,
+    pub(crate) hosts: Vec<Host>,
+    /// Hosts with a value that makes no sense, as they are in the file, so that they stay in it.
+    pub(crate) broken: Vec<toml::Value>,
+}
+
+impl Default for Library {
+    fn default() -> Library {
+        Library {
+            folders: BTreeSet::new(),
+            closed: BTreeSet::new(),
+            tags: Tag::first_ones(),
+            hosts: Vec::new(),
+            broken: Vec::new(),
+        }
+    }
+}
+
+/// A folder path without empty levels or stray spaces.
+fn clean_path(path: &str) -> String {
+    let parts: Vec<_> = path
+        .split('/')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    parts.join("/")
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// Whether `path` is `folder` or inside it.
+fn within(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Order for people: ignores case, and counts numbers, so `web-2` comes before `web-10`.
+fn by_name(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a, b);
+    loop {
+        let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) else {
+            return a.len().cmp(&b.len());
+        };
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let digits =
+                |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            let (n, m) = (digits(a), digits(b));
+            let (p, q) = (
+                a[..n].trim_start_matches('0'),
+                b[..m].trim_start_matches('0'),
+            );
+            match p.len().cmp(&q.len()).then_with(|| p.cmp(q)) {
+                Ordering::Equal => (a, b) = (&a[n..], &b[m..]),
+                other => return other,
+            }
+        } else {
+            match x.to_lowercase().cmp(y.to_lowercase()) {
+                Ordering::Equal => (a, b) = (&a[x.len_utf8()..], &b[y.len_utf8()..]),
+                other => return other,
+            }
+        }
+    }
+}
+
+fn by_title(a: &Host, b: &Host) -> Ordering {
+    by_name(a.title(), b.title()).then(a.id.cmp(&b.id))
+}
+
+impl Library {
+    pub fn hosts(&self) -> &[Host] {
+        &self.hosts
+    }
+
+    pub fn folders(&self) -> impl Iterator<Item = &str> {
+        self.folders.iter().map(String::as_str)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hosts.is_empty() && self.folders.is_empty()
+    }
+
+    pub fn host(&self, id: HostId) -> Option<&Host> {
+        self.hosts.iter().find(|h| h.id == id)
+    }
+
+    pub fn by_title(&self, title: &str) -> Option<&Host> {
+        self.hosts.iter().find(|h| h.title() == title)
+    }
+
+    /// Fills in what a file edited by hand may lack: ids, and the folders and tags that hosts name.
+    pub fn repair(&mut self) {
+        self.repair_tags();
+        let mut seen: BTreeSet<HostId> = self.broken_ids().collect();
+        for i in 0..self.hosts.len() {
+            if self.hosts[i].id == HostId(0) || !seen.insert(self.hosts[i].id) {
+                self.hosts[i].id = self.next_id();
+                seen.insert(self.hosts[i].id);
+            }
+            self.hosts[i].folder = clean_path(&self.hosts[i].folder);
+        }
+        let named: Vec<_> = self.folders.iter().cloned().collect();
+        let used: Vec<_> = self.hosts.iter().map(|h| h.folder.clone()).collect();
+        self.folders.clear();
+        for path in named.iter().chain(&used) {
+            self.add_folder(path);
+        }
+        self.closed.retain(|path| self.folders.contains(path));
+    }
+
+    fn next_id(&self) -> HostId {
+        // Those of broken hosts too, as they come back once they are mended.
+        let ids = self.hosts.iter().map(|h| h.id).chain(self.broken_ids());
+        HostId(ids.max().map_or(0, |id| id.0) + 1)
+    }
+
+    fn broken_ids(&self) -> impl Iterator<Item = HostId> {
+        let ids = self.broken.iter().filter_map(|h| h.get("id")?.as_integer());
+        ids.filter_map(|id| u64::try_from(id).ok()).map(HostId)
+    }
+
+    /// Adds a folder and its parents. Returns its cleaned path.
+    pub fn add_folder(&mut self, path: &str) -> String {
+        let path = clean_path(path);
+        let mut at = path.as_str();
+        while !at.is_empty() {
+            self.folders.insert(at.to_owned());
+            at = parent(at);
+        }
+        path
+    }
+
+    /// Adds the host, or replaces the one with its id. Returns the id.
+    /// Hosts that go through one of that name go on doing so when it gets another name.
+    pub fn put(&mut self, mut host: Host) -> HostId {
+        host.folder = self.add_folder(&host.folder);
+        host.tag = self.settle_tag(&host.tag);
+        let old = self.host(host.id).map(|h| h.title().to_owned());
+        let old = old.filter(|t| t != host.title() && self.leads_to(t, &[host.id]));
+        match self
+            .hosts
+            .iter_mut()
+            .find(|h| h.id == host.id && host.id != HostId(0))
+        {
+            Some(old) => *old = host.clone(),
+            None => {
+                host.id = self.next_id();
+                self.hosts.push(host.clone());
+            }
+        }
+        if let Some(old) = old {
+            self.rename_jump(&old, &host);
+        }
+        host.id
+    }
+
+    /// Whether a jump host of this name is one of these saved hosts.
+    fn leads_to(&self, name: &str, hosts: &[HostId]) -> bool {
+        self.by_title(name).is_some_and(|h| hosts.contains(&h.id))
+    }
+
+    fn rename_jump(&mut self, old: &str, host: &Host) {
+        // The new name may mean another host, or not fit into a list of names.
+        let new = match self.leads_to(host.title(), &[host.id]) && !host.title().contains(',') {
+            true => host.title().trim().to_owned(),
+            false => host.target(),
+        };
+        for other in &mut self.hosts {
+            if jumps(other).any(|j| j == old) {
+                let names = jumps(other).map(|j| if j == old { &new } else { j });
+                other.jump = names.collect::<Vec<_>>().join(", ");
+            }
+        }
+    }
+
+    /// The hosts that go through one of these and are not among them.
+    pub fn behind(&self, hosts: &[HostId]) -> Vec<&Host> {
+        let through = |h: &&Host| jumps(h).any(|j| self.leads_to(j, hosts));
+        let left = self.hosts.iter().filter(|h| !hosts.contains(&h.id));
+        left.filter(through).collect()
+    }
+
+    pub fn host_mut(&mut self, id: HostId) -> Option<&mut Host> {
+        self.hosts.iter_mut().find(|h| h.id == id)
+    }
+
+    pub fn remove(&mut self, id: HostId) -> Option<Host> {
+        let at = self.hosts.iter().position(|h| h.id == id)?;
+        Some(self.hosts.remove(at))
+    }
+
+    pub fn move_host(&mut self, id: HostId, folder: &str) {
+        let folder = self.add_folder(folder);
+        if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
+            host.folder = folder;
+        }
+    }
+
+    /// Gives a folder a new path, with everything in it. Moving it onto an existing folder joins
+    /// the two. Returns false if the new path is empty or inside the folder itself.
+    pub fn move_folder(&mut self, from: &str, to: &str) -> bool {
+        let to = clean_path(to);
+        if to.is_empty() || !self.folders.contains(from) || (to != from && within(&to, from)) {
+            return false;
+        }
+        let moved = |path: &String| match within(path, from) {
+            true => format!("{to}{}", &path[from.len()..]),
+            false => path.clone(),
+        };
+        self.folders = self.folders.iter().map(moved).collect();
+        self.closed = self.closed.iter().map(moved).collect();
+        for host in &mut self.hosts {
+            host.folder = moved(&host.folder);
+        }
+        self.add_folder(&to);
+        true
+    }
+
+    /// Puts hosts and folders into the folder `to`, or at the top level when that is empty. What is
+    /// in one of the folders goes along with it. Returns how many were not there before.
+    pub fn move_all(&mut self, hosts: &[HostId], folders: &[String], to: &str) -> usize {
+        let inside = |path: &str| folders.iter().any(|f| within(path, f));
+        let loose: Vec<HostId> = self
+            .hosts
+            .iter()
+            .filter(|h| hosts.contains(&h.id) && !inside(&h.folder) && h.folder != to)
+            .map(|h| h.id)
+            .collect();
+        let mut moved = 0;
+        for folder in folders {
+            let nested = folders.iter().any(|f| f != folder && within(folder, f));
+            let name = folder.rsplit('/').next().unwrap_or(folder);
+            if !nested && parent(folder) != to && self.move_folder(folder, &format!("{to}/{name}"))
+            {
+                moved += 1;
+            }
+        }
+        for id in &loose {
+            self.move_host(*id, to);
+        }
+        moved + loose.len()
+    }
+
+    /// Removes hosts, and folders without the other hosts in them, which move up.
+    pub fn remove_all(&mut self, hosts: &[HostId], folders: &[String]) {
+        self.hosts.retain(|h| !hosts.contains(&h.id));
+        let mut folders: Vec<&String> = folders.iter().collect();
+        // The deepest first, so that the paths of the rest stay true.
+        folders.sort_by_key(|f| std::cmp::Reverse(f.matches('/').count()));
+        for folder in folders {
+            self.remove_folder(folder);
+        }
+    }
+
+    /// Goes back to `before`, if nothing but which folders are open changed since `after`.
+    pub fn put_back(&mut self, before: &Library, after: &Library) -> bool {
+        let same = self.hosts == after.hosts && self.folders == after.folders;
+        if !same || self.tags != after.tags {
+            return false;
+        }
+        self.tags.clone_from(&before.tags);
+        self.hosts.clone_from(&before.hosts);
+        self.folders.clone_from(&before.folders);
+        self.closed.retain(|path| self.folders.contains(path));
+        true
+    }
+
+    /// Removes a folder. What is in it moves up one level, so no host is ever lost this way.
+    pub fn remove_folder(&mut self, path: &str) {
+        let up = parent(path).to_owned();
+        let moved = |p: &String| match within(p, path) {
+            true => clean_path(&format!("{up}/{}", &p[path.len()..])),
+            false => p.clone(),
+        };
+        self.folders = self
+            .folders
+            .iter()
+            .map(moved)
+            .filter(|p| !p.is_empty())
+            .collect();
+        self.closed = self
+            .closed
+            .iter()
+            .filter(|p| *p != path)
+            .map(moved)
+            .collect();
+        for host in &mut self.hosts {
+            host.folder = moved(&host.folder);
+        }
+    }
+
+    pub fn toggle_folder(&mut self, path: &str) {
+        if !self.closed.remove(path) {
+            self.closed.insert(path.to_owned());
+        }
+    }
+
+    /// Lists hosts above everything else, or in their folders again.
+    pub fn pin(&mut self, hosts: &[HostId], on: bool) {
+        for host in self.hosts.iter_mut().filter(|h| hosts.contains(&h.id)) {
+            host.pinned = on;
+        }
+    }
+
+    /// The sidebar's lines: pinned hosts first, then folders, then the other hosts, each by name.
+    /// With a filter, only hosts that match it and the folders they are in, all open.
+    pub fn tree(&self, filter: &str) -> Vec<TreeRow> {
+        self.tree_and(filter, |_| false)
+    }
+
+    /// The same, with the hosts that `also` picks while there is a filter.
+    pub fn tree_and(&self, filter: &str, also: impl Fn(&Host) -> bool) -> Vec<TreeRow> {
+        let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+        let fits = |h: &&Host| matches(h, &words) || also(h);
+        let shown = self.hosts.iter().filter(fits);
+        let (mut pinned, shown): (Vec<&Host>, Vec<&Host>) = shown.partition(|h| h.pinned);
+        pinned.sort_by(|a, b| by_title(a, b));
+        let pinned = pinned.iter().map(|h| TreeRow::Host { id: h.id, depth: 0 });
+        let mut rows: Vec<TreeRow> = pinned.collect();
+        self.level("", 0, &shown, !words.is_empty(), &mut rows);
+        rows
+    }
+
+    fn level(
+        &self,
+        at: &str,
+        depth: usize,
+        shown: &[&Host],
+        all_open: bool,
+        out: &mut Vec<TreeRow>,
+    ) {
+        let mut folders: Vec<&String> = self.folders.iter().filter(|p| parent(p) == at).collect();
+        folders.sort_by(|a, b| by_name(a, b));
+        for path in folders {
+            let hosts = shown.iter().filter(|h| within(&h.folder, path)).count();
+            if all_open && hosts == 0 {
+                continue;
+            }
+            let open = all_open || !self.closed.contains(path);
+            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+            out.push(TreeRow::Folder {
+                path: path.clone(),
+                name,
+                depth,
+                open,
+                hosts,
+            });
+            if open {
+                self.level(path, depth + 1, shown, all_open, out);
+            }
+        }
+        let mut hosts: Vec<_> = shown.iter().filter(|h| h.folder == at).collect();
+        hosts.sort_by(|a, b| by_title(a, b));
+        out.extend(hosts.into_iter().map(|h| TreeRow::Host { id: h.id, depth }));
+    }
+
+    /// The hosts to go through to reach `host`, which comes last. A jump host is the name of a
+    /// host in the library or a target such as `user@gate:2222`; several are separated by commas.
+    pub fn route(&self, host: &Host) -> Result<Vec<Host>, String> {
+        let mut route = Vec::new();
+        self.add_route(host, &mut route, 0)?;
+        Ok(route)
+    }
+
+    fn add_route(&self, host: &Host, route: &mut Vec<Host>, depth: usize) -> Result<(), String> {
+        const DEEPEST: usize = 8;
+        if depth == DEEPEST {
+            return Err(format!("Jump host loop for {}", host.title()));
+        }
+        for name in jumps(host) {
+            let known = self.by_title(name).cloned();
+            // Its name would be looked up instead, and lead to a computer of someone else.
+            if known.is_none() && self.is_left_out(name) {
+                return Err(format!(
+                    "Jump host {name} skipped: invalid value in the file"
+                ));
+            }
+            let Some(jump) = known.or_else(|| Host::parse_target(name)) else {
+                return Err(format!("Jump host {name} not found"));
+            };
+            if jump.protocol != Protocol::Ssh {
+                return Err(format!("The jump host {name} is not an SSH host"));
+            }
+            self.add_route(&jump, route, depth + 1)?;
+        }
+        route.push(host.clone());
+        Ok(())
+    }
+
+    /// How to reach the desktop of a VNC host. Without a host to go through, the desktop's own
+    /// computer is asked for SSH, as the saved SSH host of that address if there is one.
+    pub fn tunnel(&self, host: &Host) -> Result<Tunnel, String> {
+        let port = host.port();
+        let mut route = self.route(host)?;
+        route.pop();
+        if !route.is_empty() {
+            let address = host.address.clone();
+            return Ok(Tunnel::Ssh {
+                route,
+                address,
+                port,
+            });
+        }
+        if is_here(&host.address) {
+            return Ok(Tunnel::Here { port });
+        }
+        let same = |h: &&Host| {
+            h.protocol == Protocol::Ssh
+                && h.address.eq_ignore_ascii_case(&host.address)
+                && (host.user.is_empty() || h.user == host.user)
+        };
+        let saved = self.hosts.iter().find(same).cloned();
+        let itself = saved.unwrap_or_else(|| Host {
+            address: host.address.clone(),
+            user: host.user.clone(),
+            tag: host.tag.clone(),
+            ..Host::default()
+        });
+        Ok(Tunnel::Ssh {
+            route: self.route(&itself)?,
+            address: "localhost".into(),
+            port,
+        })
+    }
+
+    /// The address and port that tell whether a host can be reached. None if the way there leads
+    /// through another host, which only a sign-in to that one could tell.
+    pub fn door(&self, host: &Host) -> Option<(String, u16)> {
+        let mut route = match host.protocol {
+            Protocol::Vnc => match self.tunnel(host).ok()? {
+                Tunnel::Here { port } => return Some(("localhost".into(), port)),
+                // The desktop itself may be hidden from the network.
+                Tunnel::Ssh { route, address, .. } if address == "localhost" => route,
+                Tunnel::Ssh { .. } => return None,
+            },
+            Protocol::Ssh | Protocol::Rdp => self.route(host).ok()?,
+        };
+        let last = route.pop()?;
+        route
+            .is_empty()
+            .then(|| (last.address.clone(), last.port()))
+    }
+
+    /// Whether a host with this title would be gone through by hosts that go somewhere else now: they
+    /// have it as the address of a jump host, and a title comes before that.
+    pub fn takes_over(&self, title: &str) -> bool {
+        let is_jump = |h: &Host| jumps(h).any(|j| j == title);
+        let broken = |h: &toml::Value| {
+            let jump = h.get("jump").and_then(|j| j.as_str()).unwrap_or("");
+            jump.split(',').any(|j| j.trim() == title)
+        };
+        self.by_title(title).is_none()
+            && (self.is_left_out(title)
+                || self.hosts.iter().any(is_jump)
+                || self.broken.iter().any(broken))
+    }
+
+    /// The addresses on the way to a host, and what it is asked for at the end of it.
+    pub(crate) fn stops(&self, host: &Host) -> Option<Vec<(String, u16)>> {
+        let stop = |h: &Host| (h.address.to_lowercase(), h.port());
+        if host.protocol != Protocol::Vnc {
+            let mut route = self.route(host).ok()?;
+            route.pop();
+            return Some(route.iter().map(stop).collect());
+        }
+        Some(match self.tunnel(host).ok()? {
+            Tunnel::Here { port } => vec![(String::new(), port)],
+            Tunnel::Ssh {
+                route,
+                address,
+                port,
+            } => route.iter().map(stop).chain([(address, port)]).collect(),
+        })
+    }
+
+    /// Hosts for the palette, best match first.
+    pub fn search(&self, query: &str) -> Vec<&Host> {
+        let query = query.to_lowercase();
+        let words: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
+        let mut found: Vec<&Host> = self.hosts.iter().filter(|h| matches(h, &words)).collect();
+        let rank = |h: &Host| {
+            let title = h.title().to_lowercase();
+            match () {
+                () if title == query => 0,
+                () if title.starts_with(&query) => 1,
+                () if title.contains(&query) => 2,
+                () => 3,
+            }
+        };
+        found.sort_by(|a, b| {
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| by_name(a.title(), b.title()))
+        });
+        found
+    }
+}
+
+/// Whether every word is somewhere in what the host is called, where it is or how it is reached.
+fn matches(host: &Host, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let text = format!(
+        "{} {} {} {} {}",
+        host.name, host.folder, host.address, host.user, host.tag
+    )
+    .to_lowercase();
+    words.iter().all(|w| text.contains(w))
+}
