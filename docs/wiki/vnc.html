@@ -23,6 +23,7 @@
 <li><a href="install.html">Installing and updating</a></li>
 <li><a href="first-connection.html">First connection</a></li>
 <li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html">Migrate with AI</a></li>
 </ul>
 <p>Using it</p><ul>
 <li><a href="hosts.html">Hosts and tags</a></li>
@@ -53,12 +54,12 @@
 </nav>
 <main>
 <h1 id="vnc">VNC</h1>
-<p>A host of the kind "VNC" opens in a tab. Plain VNC is not encrypted, so Lux always takes it through SSH: to the computer itself, or through another host named under "Jump host". Only a desktop on your own PC (<code>localhost</code>) is reached directly. This can't be turned off.</p>
-<p>With a jump host, the last stretch from that host to the desktop is plain VNC inside its network.</p>
-<p>The server can listen on <code>localhost</code> only, with its port closed in the firewall. Give it a password anyway, and use one that opens nothing else.</p>
+<p>VNC hosts open in a tab. Plain VNC is not encrypted, so Lux always takes it through SSH: to the computer itself, or through another host set as "Jump host". This can't be turned off. Only a desktop on your own PC (<code>localhost</code>) is reached directly.</p>
+<p>With a jump host, the connection from that host to the desktop is unencrypted VNC inside its network.</p>
+<p>The VNC server can listen on <code>localhost</code> only, with its port closed in the firewall. Still set a password, one that is used nowhere else.</p>
 <h2 id="keyboard-and-clipboard">Keyboard and clipboard</h2>
-<p>The keyboard button above the desktop has Copy, Paste and Ctrl+Alt+Del. The clipboard is not shared by itself: Copy takes what was last copied in the desktop, and Paste types your clipboard into it.</p>
-<p>Desktops larger than 3840 x 2160 are refused.</p>
+<p>The keyboard button above the desktop has Copy, Paste and Ctrl+Alt+Del. The clipboard is not synced: Copy takes what was last copied in the desktop, Paste types your clipboard into it.</p>
+<p>Desktops larger than 3840 x 2160 are not supported.</p>
 </main>
 </div>
 <script src="search.js"></script>

@@ -5,7 +5,7 @@ import html, json, pathlib, re, subprocess
 WIKI = pathlib.Path(__file__).resolve().parent.parent / "docs" / "wiki"
 
 MENU = [
-    ("Start", ["index", "install", "first-connection", "import"]),
+    ("Start", ["index", "install", "first-connection", "import", "migrate-with-ai"]),
     ("Using it", ["hosts", "terminal", "split", "shortcuts", "files", "containers"]),
     ("Desktops", ["remote-desktop", "vnc", "x11"]),
     ("Set up", ["passwords", "themes", "settings", "moving", "linux", "mac"]),

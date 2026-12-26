@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Migrate with AI, Lux wiki</title>
+<link rel="icon" href="../art/icon.svg">
+<link rel="stylesheet" href="wiki.css">
+<script>if (localStorage.getItem('lit')) document.documentElement.classList.add('lit')</script>
+</head>
+<body>
+<header>
+  <a href="../index.html">Lux</a> <a href="index.html">Wiki</a>
+  <button id="light" type="button">Light</button>
+</header>
+<div class="cols">
+<nav>
+<input id="find" type="search" placeholder="Search the wiki" aria-label="Search the wiki">
+<ul id="found" hidden></ul>
+<div id="menu">
+<p>Start</p><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Installing and updating</a></li>
+<li><a href="first-connection.html">First connection</a></li>
+<li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html" aria-current="page">Migrate with AI</a></li>
+</ul>
+<p>Using it</p><ul>
+<li><a href="hosts.html">Hosts and tags</a></li>
+<li><a href="terminal.html">Terminals</a></li>
+<li><a href="split.html">Split view</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="files.html">Files and editor</a></li>
+<li><a href="containers.html">Containers and startup commands</a></li>
+</ul>
+<p>Desktops</p><ul>
+<li><a href="remote-desktop.html">Remote Desktop</a></li>
+<li><a href="vnc.html">VNC</a></li>
+<li><a href="x11.html">Graphical programs (X11)</a></li>
+</ul>
+<p>Set up</p><ul>
+<li><a href="passwords.html">Password safe and security</a></li>
+<li><a href="themes.html">Themes and look</a></li>
+<li><a href="settings.html">Settings</a></li>
+<li><a href="moving.html">Moving to another computer</a></li>
+<li><a href="linux.html">Linux</a></li>
+<li><a href="mac.html">Mac</a></li>
+</ul>
+<p>When stuck</p><ul>
+<li><a href="problems.html">Troubleshooting</a></li>
+<li><a href="limits.html">Not supported</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="migrate-with-ai">Migrate with AI</h1>
+<p>Lux imports from MobaXterm, PuTTY and most other programs <a href="import.html">directly</a>. If you have your inventory listed elsewhere, an AI assistant such as Claude or ChatGPT can turn it into a file Lux can import.</p>
+<p><strong>Before you paste anything:</strong> remove passwords and keys. Server names and addresses go to the AI provider, so check that you're allowed to share them.</p>
+<h2 id="turn-a-list-into-a-file-for-lux">Turn a list into a file for Lux</h2>
+<p>Copy this prompt and add your list below it:</p>
+<pre class="text"><code>Turn the list of servers below into CSV with exactly this header line:
+name,address,port,user,folder,jump,tag,protocol
+
+- One server per line. Only address is required, leave unknown fields empty.
+- protocol is ssh, rdp or vnc.
+- folder groups servers. Use / for subfolders.
+- jump is the name of the server to connect through.
+- tag is prod, test or home.
+- Put quotes around values that contain a comma.
+- Don&#39;t invent values and don&#39;t include passwords.
+
+Reply with the CSV only.</code></pre>
+<p>The answer looks like this:</p>
+<pre class="csv"><code>name,address,port,user,folder,jump,tag,protocol
+gate,gate.example.com,,me,,,,ssh
+db-1,10.0.0.5,,admin,Databases,gate,prod,ssh
+win-1,10.0.0.20,,administrator,Windows,,test,rdp</code></pre>
+<p>Save it as <code>hosts.csv</code>, press Ctrl+Shift+P and choose "Import file…". Lux shows what it found before adding anything.</p>
+<h2 id="let-an-agent-keep-the-list-up-to-date">Let an agent keep the list up to date</h2>
+<p>An agent with access to your files, such as Claude Code, can edit <code>hosts.toml</code> itself. Where it is, is listed under <a href="settings.html#where-the-files-are">Settings</a>. Back the file up first, then tell the agent:</p>
+<pre class="text"><code>Read https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md and
+https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md first and follow
+the rules there. Then add the servers from &lt;your source&gt; to my Lux hosts.toml,
+in a folder of their own. Show me the changes before you write them.</code></pre>
+</main>
+</div>
+<script src="search.js"></script>
+<script src="wiki.js"></script>
+</body>
+</html>

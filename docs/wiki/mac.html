@@ -23,6 +23,7 @@
 <li><a href="install.html">Installing and updating</a></li>
 <li><a href="first-connection.html">First connection</a></li>
 <li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html">Migrate with AI</a></li>
 </ul>
 <p>Using it</p><ul>
 <li><a href="hosts.html">Hosts and tags</a></li>
@@ -53,14 +54,13 @@
 </nav>
 <main>
 <h1 id="mac">Mac</h1>
-<p>Lux for macOS has what the Windows version has, except what is listed under <a href="#what-is-missing">What is missing</a>.</p>
-<p>Lux needs macOS 13 or newer.</p>
+<p>Lux needs macOS 13 or newer. The differences from Windows are listed under <a href="#what-is-missing">What is missing</a>.</p>
 <h2 id="install">Install</h2>
 <p>Recommended, from Terminal (<a href="https://github.com/Vib0/lux-tty/blob/main/scripts/install-mac.sh">read the script</a> first if you like):</p>
 <pre><code>curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash</code></pre>
-<p>It fetches the latest release for your Mac, compares its checksum and copies Lux to Applications. macOS doesn't stop the first start then (<a href="https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#on-a-mac">what this checks</a>).</p>
+<p>The script downloads the latest release, checks its checksum and copies Lux to Applications. macOS then starts it without a warning (<a href="https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#on-a-mac">what this checks</a>).</p>
 <h2 id="with-the-dmg">With the .dmg</h2>
-<p>Each release has <code>Lux-mac-apple-silicon.dmg</code> for Macs with an M processor, and <code>Lux-mac-intel.dmg</code> for older ones. Open the file, drag Lux to Applications and start it from there. Lux is not registered with Apple, so macOS stops it once. The install window shows the drag to Applications and names "Open Anyway" too.</p>
+<p>Use <code>Lux-mac-apple-silicon.dmg</code> for M processors and <code>Lux-mac-intel.dmg</code> for Intel. Drag Lux to Applications and start it from there. Lux is not registered with Apple, so macOS blocks the first start.</p>
 <ol type="1">
 <li>Open Lux. macOS says it could not check it. Press Done, not "Move to Trash".</li>
 <li>Open System Settings, Privacy &amp; Security, scroll down, and press "Open Anyway" beside Lux.</li>
@@ -68,8 +68,8 @@
 </ol>
 <p>A Mac that a company manages may not allow it. To check a download first, compare <code>shasum -a 256 Lux-mac-*.dmg</code> with the <code>.sha256</code> file of the same release.</p>
 <h2 id="after-installing">After installing</h2>
-<p>macOS then asks whether Lux may find devices in your local network. Allow it, or Lux can't reach servers there. If you said no: System Settings, Privacy &amp; Security, Local Network.</p>
-<p>Lux updates itself, as on Windows. macOS stops only the first start of a download, not an update. Lux has to be in Applications for it. After an update macOS may ask once more about the local network, and Lux asks for the master password once.</p>
+<p>Allow access to the local network when macOS asks, or Lux can't reach servers there. To change it later: System Settings, Privacy &amp; Security, Local Network.</p>
+<p>Updates work as on Windows, if Lux is in Applications. After an update macOS may ask about the local network again, and Lux asks for the master password once.</p>
 <h2 id="what-is-missing">What is missing</h2>
 <ul>
 <li>Remote Desktop. Hosts of that kind stay in the list, but don't open.</li>
@@ -77,7 +77,7 @@
 <li>Importing what PuTTY keeps on the same computer. An exported file works.</li>
 </ul>
 <h2 id="transparency">Transparency</h2>
-<p>It is in Settings, Look.</p>
+<p>You can change the transparency under Settings, Display.</p>
 <h2 id="keys">Keys</h2>
 <table>
 <tbody>
@@ -131,9 +131,9 @@
 </tr>
 </tbody>
 </table>
-<p>Ctrl always goes to the program in the terminal. Option types characters, such as @ on a German keyboard, so it is not Alt for programs.</p>
+<p>Ctrl goes to the program in the terminal. Option types characters, such as @ on a German keyboard, and does not work as Alt.</p>
 <h2 id="files">Files</h2>
-<p>Hosts, settings and the safe are in <code>~/Library/Application Support/Lux</code>. Keys, <code>known_hosts</code> and the SSH agent are the ones <code>ssh</code> uses in Terminal.</p>
+<p>Hosts, settings and the safe are in <code>~/Library/Application Support/Lux</code>. SSH keys, <code>known_hosts</code> and the agent are shared with <code>ssh</code>.</p>
 </main>
 </div>
 <script src="search.js"></script>
