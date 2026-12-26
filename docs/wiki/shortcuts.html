@@ -23,6 +23,7 @@
 <li><a href="install.html">Installing and updating</a></li>
 <li><a href="first-connection.html">First connection</a></li>
 <li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html">Migrate with AI</a></li>
 </ul>
 <p>Using it</p><ul>
 <li><a href="hosts.html">Hosts and tags</a></li>
@@ -53,7 +54,7 @@
 </nav>
 <main>
 <h1 id="shortcuts">Shortcuts</h1>
-<p>Plain Ctrl is left to the terminal, so most of Lux's shortcuts use Ctrl+Shift. Ctrl+Shift+P finds every command. On a Mac most of them use ⌘: see <a href="mac.html">Mac</a>.</p>
+<p>Plain Ctrl goes to the terminal, so most shortcuts use Ctrl+Shift. Ctrl+Shift+P finds every command. For ⌘ shortcuts, see <a href="mac.html">Mac</a>.</p>
 <table>
 <thead>
 <tr class="header">
@@ -123,18 +124,24 @@
 <td>Settings</td>
 </tr>
 <tr class="even">
+<td>Ctrl+Shift+K</td>
+<td>Hotkeys</td>
+</tr>
+<tr class="odd">
 <td>Ctrl+Plus / Minus / 0</td>
 <td>Larger, smaller, normal text</td>
 </tr>
 </tbody>
 </table>
+<h2 id="changing-them">Changing them</h2>
+<p>Press Ctrl+Shift+K, or choose "Hotkeys" under Settings, General. Click a hotkey and press the new keys; Esc cancels. Lux asks before it takes keys away from another action, and it refuses keys that programs in the terminal or the system need. "Close tab" and some other actions have no keys until you set them.</p>
 <h2 id="in-the-host-list">In the host list</h2>
 <p>Ctrl+A selects all, Ctrl+Z takes back a move or delete, F2 edits, Delete deletes.</p>
 <h2 id="in-the-file-list">In the file list</h2>
 <p>Ctrl+F filters the folder by name. Escape shows all again.</p>
 <h2 id="in-the-editor">In the editor</h2>
-<p>Ctrl+S saves, Ctrl+F finds, F3 and Shift+F3 go to the next and previous place, Ctrl+H replaces. Vim keys keep <code>:%s</code>, and nano keys use Alt+R. Choose the keys in Settings.</p>
-<p>The shortcuts can't be changed.</p>
+<p>Ctrl+S saves, Ctrl+F finds, F3 and Shift+F3 go to the next and previous place, Ctrl+H replaces. With Vim keys, replace with <code>:%s</code>; with nano keys, Alt+R. Choose the keys in Settings.</p>
+<p>The shortcuts of the host list, the file list and the editor can't be changed.</p>
 </main>
 </div>
 <script src="search.js"></script>

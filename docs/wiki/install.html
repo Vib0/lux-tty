@@ -23,6 +23,7 @@
 <li><a href="install.html" aria-current="page">Installing and updating</a></li>
 <li><a href="first-connection.html">First connection</a></li>
 <li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html">Migrate with AI</a></li>
 </ul>
 <p>Using it</p><ul>
 <li><a href="hosts.html">Hosts and tags</a></li>
@@ -53,25 +54,28 @@
 </nav>
 <main>
 <h1 id="installing-and-updating">Installing and updating</h1>
-<h2 id="systems">Systems</h2>
-<p>RDP and X11 are Windows only.</p>
-<p><a href="mac.html">macOS</a> and <a href="linux.html">Linux</a> have pages of their own.</p>
+<p>This page is about Windows. <a href="mac.html">macOS</a> and <a href="linux.html">Linux</a> have their own pages.</p>
 <h2 id="windows">Windows</h2>
-<p>Lux is for 64-bit Windows 10 and 11. Each <a href="https://github.com/Vib0/lux-tty/releases">release</a> has two files:</p>
+<p>Lux runs on 64-bit Windows 10 and 11. Each <a href="https://github.com/Vib0/lux-tty/releases">release</a> has:</p>
 <ul>
-<li><code>Lux-Setup.exe</code> installs Lux for your account, into <code>%LOCALAPPDATA%\Programs\Lux</code>, with an entry in the Start menu, a desktop shortcut if you want one, and an entry under installed apps to remove it.</li>
-<li><code>Lux.exe</code> is the whole program in one file. Put it in a folder of your own and start it.</li>
+<li><code>Lux-Setup.exe</code>: installs for your account into <code>%LOCALAPPDATA%\Programs\Lux</code>.</li>
+<li><code>Lux.exe</code>: portable. Put it in a folder and start it.</li>
 </ul>
-<p>Neither needs administrator rights, and both update themselves when you say so. An installed and a portable copy share hosts, settings and the safe.</p>
-<p>The files are not code signed, so Windows shows "Windows protected your PC" at the first start. Press "More info", then "Run anyway". To check a download, compare its SHA-256 with the one in <code>SHA256SUMS</code> of the release:</p>
-<pre class="powershell"><code>(Get-FileHash .\Lux.exe).Hash.ToLower()</code></pre>
+<p>Neither needs administrator rights. Both use the same hosts, settings and password safe.</p>
 <p>With Scoop:</p>
 <pre class="powershell"><code>scoop bucket add lux https://github.com/Vib0/scoop-lux
 scoop install lux-tty</code></pre>
+<p>The files are not code signed, so Windows shows "Windows protected your PC" at the first start. Press "More info", then "Run anyway". To check a download, compare its SHA-256 with <code>SHA256SUMS</code> of the release:</p>
+<pre class="powershell"><code>(Get-FileHash .\Lux.exe).Hash.ToLower()</code></pre>
 <h2 id="updating">Updating</h2>
-<p>Once a day Lux asks GitHub for a newer version. To look by hand, press Ctrl+Shift+P and choose "Updates…", or open Settings. Each update is signed, and Lux installs nothing whose signature does not match (<a href="https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#updates">how that works</a>). "Look for updates every day" in Settings turns the daily question off.</p>
+<p>Lux checks GitHub for a new version once a day and installs it when you say so. Updates are signed, and a wrong signature is refused (<a href="https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#updates">details</a>). To check now, press Ctrl+Shift+P and choose "Updates…". "Look for updates every day" in Settings turns the daily check off.</p>
 <h2 id="removing-lux">Removing Lux</h2>
-<p>Remove an installed Lux under installed apps in Windows, after closing it. For a portable one, delete <code>Lux.exe</code>. Either way your hosts, settings and password safe are in <code>%APPDATA%\Lux</code>; the unpacked X server is in <code>%LOCALAPPDATA%\Lux</code>. The installer's removal also deletes the unpacked X server. Delete those folders too if you want nothing left. Session logs, if you switched them on, are in the folder <code>Lux logs</code> in your documents.</p>
+<p>Close Lux, then remove it under installed apps, or delete the portable <code>Lux.exe</code>. These stay behind:</p>
+<ul>
+<li><code>%APPDATA%\Lux</code>: hosts, settings and password safe.</li>
+<li><code>%LOCALAPPDATA%\Lux</code>: the unpacked X server (the uninstaller removes it).</li>
+<li><code>Lux logs</code> in your documents, if session logging was on.</li>
+</ul>
 </main>
 </div>
 <script src="search.js"></script>

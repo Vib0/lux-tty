@@ -1,12 +1,12 @@
 # Moving to another computer
 
-Open Settings, "Backup", and choose "Export…". One file then holds hosts, folders, settings, themes and saved commands.
+In Settings, under "Backup", choose "Export…". The file holds hosts, folders, settings, themes and saved commands.
 
-- **Without identities** the file is readable text with no passwords. It still names your hosts.
-- **With identities** the whole file is encrypted with a password you choose. Delete the file when you are done.
+- **Without identities** it is readable text with no passwords. It still names your hosts.
+- **With identities** the whole file is encrypted with a password you choose. Delete it when you are done.
 
-Key files and `known_hosts` are never in it. Copy those yourself.
+Key files and `known_hosts` are not included. Copy them yourself.
 
-On the other computer, choose "Import…". Lux shows what is new and what differs before anything changes, and replaces nothing of yours unless you switch on "Replace what differs". Read its list of hosts that would type commands, open ports or show graphical programs if the file is not your own.
+On the other computer, choose "Import…". Lux shows what is new and what differs first, and overwrites nothing unless you turn on "Replace what differs". For a file that is not your own, check the listed hosts that would run commands, open ports or show graphical programs.
 
-The other way is to copy the [config folder](settings.md) by hand.
+You can also copy the [config folder](settings.md).

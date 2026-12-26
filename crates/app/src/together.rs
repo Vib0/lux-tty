@@ -244,11 +244,7 @@ pub fn switch(s: &Window, l: &'static Look) -> Option<El> {
     let tab = s.tab().filter(|_| s.can_type_together())?;
     let on = tab.together.is_some();
     let ink = if on { l.accent } else { l.muted };
-    let help = format!(
-        "{} ({})",
-        Action::Together.name(),
-        Action::Together.shortcut()
-    );
+    let help = s.hint(Action::Together.name(), Action::Together);
     let switch = row()
         .key("together-switch")
         .h(28.0)

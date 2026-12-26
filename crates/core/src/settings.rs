@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{HostId, Theme, theme::luminance};
@@ -217,6 +219,8 @@ pub struct Settings {
     pub hidden_shells: Vec<String>,
     /// The local shells in the list are folded.
     pub shells_closed: bool,
+    /// Only the hotkeys that were changed, by name. Empty: none.
+    pub hotkeys: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -257,6 +261,7 @@ impl Default for Settings {
             shell: String::new(),
             hidden_shells: Vec::new(),
             shells_closed: false,
+            hotkeys: BTreeMap::new(),
         }
     }
 }

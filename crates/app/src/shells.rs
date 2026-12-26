@@ -46,7 +46,7 @@ pub fn to_open(s: &Window) -> Vec<MenuItem> {
             .icon(symbol(&shell))
             .key(format!("shell-{at}"));
         let item = match at == 0 && usual.is_some() {
-            true => item.shortcut(Action::NewTerminal.shortcut()),
+            true => item.shortcut(s.shortcut(Action::NewTerminal)),
             false => item,
         };
         item.on_select_tx(move |s: &mut Window, tx| {

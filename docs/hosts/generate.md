@@ -1,21 +1,18 @@
-# Building the host list from an inventory
+# Automating the host list
 
-Three ways, from the simplest to the one that runs by itself:
-
-| You have | Do this |
+| Source | Use |
 | --- | --- |
-| A list you need once | [Import it in Lux](#import-it-in-lux) |
-| An inventory that keeps changing | [Run `lux-hosts.py`](#keep-a-folder-in-step) after each change, or on a schedule |
-| Something of your own | [Make a CSV file](#from-anything-else) for `lux-hosts.py`, or [follow the rules](#rules-for-scripts) |
+| A one-off list | [Import](#import-it-in-lux) |
+| An inventory that changes | [`lux-hosts.py`](#keep-a-folder-in-step) |
+| Another system | [CSV](#from-anything-else) into `lux-hosts.py` |
+| Your own tool or an AI agent | [Rules for scripts](#rules-for-scripts) |
 
 ## Import it in Lux
 
-Ctrl+Shift+P, "Import file…". Lux finds out itself what the file is, and shows what it found before it adds anything. For lists you
-make yourself, these are the easiest:
+Ctrl+Shift+P, "Import file…". The format is detected and shown before anything is added.
 
-**A CSV table.** The first line names the columns, in any order: `name`, `address`, `port`, `user`, `folder`, `jump`, `tag`,
-`key file`, `protocol`. Lux knows other usual titles too, such as `ip`, `hostname` or `group`. This is
-[servers.csv](examples/servers.csv):
+**CSV** with a header line: `name`, `address`, `port`, `user`, `folder`, `jump`, `tag`, `key file`, `protocol`. Common
+alternatives such as `ip`, `hostname` or `group` work too. This is [servers.csv](examples/servers.csv):
 
 ```csv
 name,address,port,user,folder,jump,tag
@@ -24,14 +21,14 @@ db-1,10.0.0.5,,admin,Databases,gate,prod
 db-test,10.0.0.6,2222,admin,Databases,gate,test
 ```
 
-**A plain list**, with one `[user@]address[:port]` in each line and perhaps a name after it:
+**Plain list**, `[user@]address[:port]` and an optional name:
 
 ```text
 192.0.2.11 web-1
 deploy@192.0.2.12:2222 web-2
 ```
 
-**An Ansible inventory in INI form.** Groups become folders. For YAML and inventories that a program makes, use the script below.
+**Ansible INI.** Groups become folders.
 
 ```ini
 [web]
@@ -42,53 +39,29 @@ web-2 ansible_host=192.0.2.12 ansible_port=2222
 ansible_user=deploy
 ```
 
-An import only adds. It passes over hosts that are there with the same name, folder, user, address and port. Tags get the name they have in Lux: `staging`, `dev` and the like become `test`, and `prd` or `live` become `prod`,
-unless you have a tag of exactly that name. One whose
-address changed is added a second time, and nothing is ever removed. So it is right for a start, and wrong for
-keeping up with an inventory.
+An import only adds. A changed address is added as a second host. `staging` and `dev` become `test`, `prd` and `live`
+become `prod`, unless that exact tag exists.
 
 ## Keep a folder in step
 
-[`lux-hosts.py`](lux-hosts.py) gives one folder in Lux to an inventory, and leaves the rest of your list alone. It needs
-Python 3.11 or newer and no packages.
-
-With Ansible, for any kind of inventory it can read. This is [inventory.yml](examples/inventory.yml):
+[`lux-hosts.py`](lux-hosts.py) (Python 3.11+, no packages) syncs one folder with an inventory. With
+[inventory.yml](examples/inventory.yml):
 
 ```sh
 ansible-inventory -i inventory.yml --list > inventory.json
 python lux-hosts.py inventory.json --folder Ansible --dry-run
-```
-
-```text
-+ gate
-+ office
-+ web-1
-+ web-2
-```
-
-Without `--dry-run` it writes. `+` is new, `~` is changed, with the fields that are, `-` is removed. The list as it was before is kept beside it as `hosts.toml.bak`. If Lux is open, click on its window and the
-hosts are there.
-
-With a CSV file it is the same:
-
-```sh
 python lux-hosts.py servers.csv --folder Servers
 ```
 
-Ansible itself doesn't run on Windows. Make `inventory.json` in WSL or on the server that has Ansible, and run the script on the PC that
-has Lux.
+`--dry-run` shows `+` new, `~` changed and `-` removed. Without it the script writes and keeps `hosts.toml.bak`. Ansible
+doesn't run on Windows: make `inventory.json` in WSL or on the Ansible server.
 
-### What it does with your hosts
-
-- **The folder belongs to the inventory.** Hosts that are not in the inventory any more are removed from it, and so are hosts you put
-  there by hand. Keep your own in another folder.
-- **A host is known by its name.** It keeps its number, and with that its identity.
-- **Address, port and protocol always come from the inventory.** User, key file, jump host, tag and `start` are only changed when the inventory says
-  something about them, so a host you marked as production stays marked. A `-` takes the value away.
-- **Everything else you set in Lux stays**, such as forwarded ports and X11. The exception is a host that gets another address or port: "Detect at every
-  start" is switched off for it, and its identity has to be chosen again.
-- An inventory without any hosts changes nothing, so one that could not be reached doesn't empty the folder.
-- Passwords in an inventory are not read.
+- **The folder belongs to the inventory.** Anything else in it is removed. An empty inventory changes nothing.
+- Hosts are matched by name and keep their `id`.
+- Address, port and protocol come from the inventory. User, key file, jump host, tag and `start` change only if it sets
+  them, `-` clears them. Other settings stay.
+- A new address or port switches off "Detect at every start" and needs the identity again.
+- Passwords are not read.
 
 ### What comes from Ansible
 
@@ -102,7 +75,7 @@ has Lux.
 | `ansible_connection: local` | Left out |
 | `lux_tag`, `lux_jump`, `lux_start`, `lux_user`, … | The [field](fields.md) of that name. It wins over the ones above |
 
-The `lux_` variables work wherever Ansible has variables. In the example, one group sets them for all its hosts:
+`lux_` variables work wherever Ansible has variables:
 
 ```yaml
 web:
@@ -112,16 +85,12 @@ web:
     lux_jump: gate
 ```
 
-Any tag will do, such as `lux_tag: customer-a`. Its colour is chosen in Lux, or in a [`[[tag]]`](fields.md#tags) of the file, and the
-script leaves that alone.
-
-Values with `{{ … }}` are left out, with a warning, because only Ansible can work them out. A jump host that is hidden in
-`ansible_ssh_common_args` is not found. Say it with `lux_jump`.
+Values with `{{ … }}` are skipped with a warning. Jump hosts inside `ansible_ssh_common_args` are not found: use `lux_jump`.
 
 ### From anything else
 
-Write a CSV file with the columns `name`, `folder`, `protocol`, `address`, `port`, `user`, `key_file`, `jump`, `tag` and `start`. Only
-`address` has to be there. This one asks a Proxmox cluster for its nodes:
+Columns: `name`, `folder`, `protocol`, `address`, `port`, `user`, `key_file`, `jump`, `tag`, `start`. Only `address` is
+required. Proxmox nodes, for example:
 
 ```sh
 echo "name,address,user" > nodes.csv
@@ -131,28 +100,21 @@ pvesh get /cluster/status --output-format json |
 
 ## Rules for scripts
 
-If you write `hosts.toml` yourself:
+To write `hosts.toml` directly, or to tell an agent how:
 
-1. **Read the file first and change what is there.** Never write it from nothing: the user's other hosts are in it, and so are
-   the numbers their identities hang on.
-2. Keep every `id`, and every key you don't know. Give a new host no `id`, or the highest one plus 1.
-3. Leave `safe` as it is. There is nothing to write for a password, in any field.
-   Never switch `look_at_start` on unless the user asked for it: Lux then signs in to that host by itself at every start. If you change the address
-   or port of a host that has it, take it away.
-4. Stay in one folder of your own, and remove hosts only there.
-5. Before you write, check that the file is still as you read it. Lux or another script may have been faster.
-6. Write a new file beside it, then rename it over the old one. Lux must never see half a file.
-7. Use a TOML library or escape text properly, in UTF-8. PowerShell 5's `>` writes UTF-16, which Lux can't read.
-8. Check before you write: `address` is not empty and has no spaces, `port` is a number without quotes, `protocol` is a known
-   word. A wrong value [leaves out the host](README.md#when-something-is-wrong-in-it), and a mistake in the TOML stops the whole list.
-   Lux doesn't report keys that it doesn't know.
-9. Any `tag` works. Describe one in a `[[tag]]` only if its colour or `production` matters, and keep the ones that are there: with
-   the first `[[tag]]`, the usual three are no longer a matter of course.
-10. Know who writes your source. `start` is typed into a terminal, for a container too, `jump` decides whom a connection goes through, and a
-    `key_file` on a network share (`\\server\…`) can give away the user's Windows password when it is opened.
-    `lux-hosts.py` refuses such key files. Lux only refuses them on import.
+1. Change the existing file, never write it from nothing.
+2. Keep every `id` and unknown key. New hosts get no `id`.
+3. Never write passwords. Leave `safe` alone. Set `look_at_start` only if the user asks, and remove it when the address or
+   port changes.
+4. Remove hosts only in your own folder.
+5. Check that the file is unchanged since you read it, write a new file beside it, then rename it over the old one.
+6. Use a TOML library and UTF-8. PowerShell 5's `>` writes UTF-16.
+7. [Invalid values](README.md#when-something-is-wrong-in-it) drop a host, a TOML error drops the whole list, unknown keys
+   pass silently.
+8. Keep existing `[[tag]]` blocks. Adding the first one removes unused built-in tags.
+9. Trust your source: `start` is typed into terminals, `jump` routes the connection, and a `key_file` on a network share
+   (`\\server\…`) can leak the Windows password. `lux-hosts.py` refuses those, Lux only on import.
+10. Test with `TTY_CONFIG_DIR`.
 
-A long list has one more effect: to show which hosts answer, Lux opens a connection to the port of each host in an open folder,
-unless it is behind a jump host. In a network that watches for port scans, switch off "Reachability check" in Settings first.
-
-To check your result without touching the real list, set `TTY_CONFIG_DIR` to a folder with your `hosts.toml` in it and start Lux.
+With "Reachability check" on, Lux connects to the port of each listed host in open folders. Switch it off where port scans
+are watched.

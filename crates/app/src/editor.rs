@@ -766,7 +766,7 @@ pub fn header(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
             button(
                 "close",
                 &icons::CLOSE,
-                shown("Close (Ctrl+Shift+W)", "Close (⌘W)"),
+                &s.hint("Close", crate::actions::Action::ClosePane),
             )
             .on_press(move |s: &mut Window, tx: &mut Tx| s.close_pane(id, tx)),
         )

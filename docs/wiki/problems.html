@@ -23,6 +23,7 @@
 <li><a href="install.html">Installing and updating</a></li>
 <li><a href="first-connection.html">First connection</a></li>
 <li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html">Migrate with AI</a></li>
 </ul>
 <p>Using it</p><ul>
 <li><a href="hosts.html">Hosts and tags</a></li>
@@ -54,16 +55,16 @@
 <main>
 <h1 id="troubleshooting">Troubleshooting</h1>
 <p><strong>"Windows protected your PC" at the first start.</strong> The files are not code signed. <a href="install.html">Check the download</a>, then choose "More info" and "Run anyway".</p>
-<p><strong>"Host key mismatch."</strong> The server was reinstalled, the address now belongs to another machine, or someone is in between. Find out which before you replace the key.</p>
-<p><strong>The server refuses my keys.</strong> At most five are offered. Choose the right key file in the host's dialog.</p>
+<p><strong>"Host key mismatch."</strong> The server was reinstalled, the address belongs to another machine, or someone is in between. Find out which before you replace the key.</p>
+<p><strong>The server refuses my keys.</strong> At most five are offered. Set the key file in the host's settings.</p>
 <p><strong>An old switch or appliance does not connect.</strong> Turn on "Allow outdated encryption" under "More…" for that host.</p>
 <p><strong>I forgot the master password.</strong> It can't be recovered. "Forgotten?" starts an empty safe.</p>
-<p><strong>The file list does not follow <code>cd</code>.</strong> Check "Files follow terminal folder" in Settings. It can't follow inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code>, open the files with sudo.</p>
-<p><strong>No containers under my host.</strong> Your user needs the right to run <code>pvesh</code>, <code>podman ps</code> or <code>docker ps</code>. Lux does not use sudo for this.</p>
-<p><strong>An X11 program does not open.</strong> The server needs <code>xauth</code> and <code>X11Forwarding yes</code>, and the host's switch must be on. Connect again after changing it.</p>
-<p><strong>A host shows a ring but works.</strong> Either the last connection to it failed, which goes away with the next one that works, or "Reachability check" is on in Settings. That check only tries the port directly, and a firewall can answer it differently.</p>
-<p><strong>The list of hosts is empty after I edited <code>hosts.toml</code>.</strong> The file can't be read. Lux names the line if it can, and saves nothing over the file until it is mended.</p>
-<p><strong>Settings are wrong after a crash or a hand edit.</strong> A settings file that can't be read is put aside with <code>.bad</code> at its end.</p>
+<p><strong>The file list does not follow <code>cd</code>.</strong> Check "Files follow terminal folder" in Settings. It does not work inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code>, open the files with sudo.</p>
+<p><strong>No containers under my host.</strong> Your user needs the right to run <code>pvesh</code>, <code>podman ps</code> or <code>docker ps</code>. Lux does not use sudo.</p>
+<p><strong>An X11 program does not open.</strong> The server needs <code>xauth</code> and <code>X11Forwarding yes</code>, and "X11 forwarding" must be on for the host. Reconnect after changing it.</p>
+<p><strong>A host shows a ring but works.</strong> The last connection failed (the next successful one clears it), or "Reachability check" is on. It only tries the port directly, and a firewall may answer differently.</p>
+<p><strong>The host list is empty after I edited <code>hosts.toml</code>.</strong> The file can't be parsed. Lux names the line if it can and does not overwrite the file.</p>
+<p><strong>Settings are lost after a crash or a manual edit.</strong> An unreadable settings file is renamed with <code>.bad</code> at the end.</p>
 <p>Anything else: open an <a href="https://github.com/Vib0/lux-tty/issues">issue</a>. Leave out real host names and passwords.</p>
 </main>
 </div>

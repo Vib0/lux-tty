@@ -26,25 +26,26 @@ fn the_examples_of_a_host_list_can_be_used() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hosts.toml");
     let mut seen = 0;
-    for name in ["README.md", "fields.md"] {
-        for text in blocks(&page(name), "toml") {
-            std::fs::write(&path, text).unwrap();
-            let mut library: Library = load(&path).unwrap();
-            library.repair();
-            assert!(!library.hosts().is_empty(), "{text}");
-            assert!(library.problems().is_empty(), "{text}");
-            for host in library.hosts() {
-                assert_eq!(host.check(), Ok(()), "{text}");
-                assert!(library.route(host).is_ok(), "{text}");
-            }
-            // A key with a typing error would be missing when it is written again.
-            let known: toml::Table = toml::from_str(&toml::to_string(&library).unwrap()).unwrap();
-            let written: toml::Table = toml::from_str(text).unwrap();
-            for (here, there) in tables(&written).zip(tables(&known)) {
-                assert!(here.keys().all(|k| there.contains_key(k)), "{text}");
-            }
-            seen += 1;
+    let pages = [page("README.md"), page("fields.md")];
+    let example = page("examples/hosts.toml");
+    let written = pages.iter().flat_map(|p| blocks(p, "toml"));
+    for text in written.chain([example.as_str()]) {
+        std::fs::write(&path, text).unwrap();
+        let mut library: Library = load(&path).unwrap();
+        library.repair();
+        assert!(!library.hosts().is_empty(), "{text}");
+        assert!(library.problems().is_empty(), "{text}");
+        for host in library.hosts() {
+            assert_eq!(host.check(), Ok(()), "{text}");
+            assert!(library.route(host).is_ok(), "{text}");
         }
+        // A key with a typing error would be missing when it is written again.
+        let known: toml::Table = toml::from_str(&toml::to_string(&library).unwrap()).unwrap();
+        let written: toml::Table = toml::from_str(text).unwrap();
+        for (here, there) in tables(&written).zip(tables(&known)) {
+            assert!(here.keys().all(|k| there.contains_key(k)), "{text}");
+        }
+        seen += 1;
     }
     assert_eq!(seen, 7);
 }

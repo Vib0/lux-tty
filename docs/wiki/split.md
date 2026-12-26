@@ -1,12 +1,11 @@
 # Split view
 
 - Ctrl+Shift+D splits to the right, Ctrl+Shift+E downwards.
-- Drag a tab, or a pane by its header, onto a terminal and let go at the side where it should be.
-- Hold it over another tab to switch to that tab.
-- The place it goes to is filled while you drag. At the outer edge it takes a whole side of the tab.
-- A tab with several sessions shows their number.
-- Drop a pane on the tabs to give it its own tab again. Drag tabs to reorder them.
+- Drag a tab, or a pane by its header, to a side of a terminal. The target area is highlighted. At the outer edge it takes a whole side of the tab.
+- Hold it over another tab to switch there.
+- Drop a pane on the tab bar to give it its own tab. Drag tabs to reorder them.
 - Escape cancels a drag.
+- A tab with several sessions shows their number.
 
 ## Several hosts side by side
 
@@ -14,6 +13,6 @@ Select up to 16 hosts and choose "Connect side by side". "Tile all sessions" (Ct
 
 ## Broadcast input
 
-With sessions side by side, press "Broadcast" at the top or Ctrl+Shift+M, and type into all of them at once. The receiving panes are framed, the others dimmed. The checkbox in a pane's header takes it out. Pasted text and saved commands go to the same sessions. The line at the top says how many get it, and how many of them are production.
+With sessions side by side, press "Broadcast" or Ctrl+Shift+M to type into all of them. Receiving panes are framed, the others dimmed. The checkbox in a pane's header excludes it. Pasted text and saved commands are broadcast too. The line at the top shows how many sessions receive input and how many are production.
 
-A password typed this way goes to all of them. One that is at a command line instead of a password prompt shows it, and may keep it in its history.
+A password typed this way goes to all of them. A session at a command line instead of a password prompt shows it and may keep it in its history.

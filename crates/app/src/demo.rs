@@ -300,6 +300,10 @@ pub const SCENES: &[Scene] = &[
         s.dialog = Some(Dialog::Settings);
         s.settings_page = crate::dialogs::Page::Files;
     }),
+    ("hotkeys", |s| {
+        work(s);
+        s.dialog = Some(Dialog::Hotkeys(Box::default()));
+    }),
     ("settings-app", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
