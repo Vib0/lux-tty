@@ -20,6 +20,14 @@ pub enum Selected {
 }
 
 impl Selected {
+    /// Whether it is something to connect to, and not a folder or a heading.
+    pub fn opens(&self) -> bool {
+        matches!(
+            self,
+            Selected::Host(_) | Selected::Guest(_) | Selected::Shell(_)
+        )
+    }
+
     /// Whether it can be moved, deleted or marked with others. What runs on a host goes where the
     /// host goes, and this computer's shells stay where they are.
     fn joins(&self) -> bool {

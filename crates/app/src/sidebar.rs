@@ -40,6 +40,9 @@ const MOST_AT_ONCE: usize = 16;
 pub struct Sidebar {
     pub filter: TextEdit,
     pub picks: Picks,
+    /// What was searched for when a line was last selected. Until then the search marks what
+    /// Enter opens.
+    picked_for: String,
     /// The folder that hosts are being dragged over, empty for the top level.
     over: Option<String>,
     /// The list before and after the last move or delete.
@@ -54,6 +57,7 @@ impl Default for Sidebar {
         Sidebar {
             filter: field(""),
             picks: Picks::default(),
+            picked_for: String::new(),
             over: None,
             undo: None,
             card: Card::default(),
@@ -80,31 +84,38 @@ impl Sidebar {
 impl Window {
     pub fn filter_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         match event.key {
+            Key::Up | Key::Down => {
+                if self.sidebar.filter.text.trim().is_empty() {
+                    return false;
+                }
+                self.step_found(event.key == Key::Down, tx);
+                true
+            }
             Key::Enter => {
                 let query = self.sidebar.filter.text.trim().to_owned();
-                let first = self.library.search(&query).first().map(|h| h.id);
                 if query.is_empty() {
                     return true;
                 }
-                if let Some(id) = first {
-                    self.open_host(id, tx);
-                } else if let Some((host, guest)) = self.guests_with(&query).first() {
-                    let id = GuestId::new(host.id, guest);
-                    self.open_guest(&id, tx);
-                } else if let Some(shell) = shells::matching(self, &query).first() {
-                    // Before an address, as nearly every single word could be one.
-                    self.open_shell(Some((*shell).clone()), tx);
-                } else if let Some(host) = Host::parse_target(&query) {
-                    self.open(host, tx);
-                } else {
-                    self.say(format!("No host matches {query}"));
-                    return true;
+                match self.found_line() {
+                    Some(Selected::Host(id)) => self.open_host(id, tx),
+                    Some(Selected::Guest(id)) => self.open_guest(&id, tx),
+                    Some(Selected::Shell(name)) => {
+                        let shell = self.shells.iter().find(|s| s.name == name).cloned();
+                        self.open_shell(shell, tx);
+                    }
+                    _ => match Host::parse_target(&query) {
+                        Some(host) => self.open(host, tx),
+                        None => {
+                            self.say(format!("No host matches {query}"));
+                            return true;
+                        }
+                    },
                 }
-                self.sidebar.filter = field("");
+                self.clear_search();
                 true
             }
             Key::Escape => {
-                self.sidebar.filter = field("");
+                self.clear_search();
                 self.refocus(tx);
                 true
             }
@@ -112,7 +123,73 @@ impl Window {
         }
     }
 
+    fn clear_search(&mut self) {
+        self.sidebar.filter = field("");
+        self.sidebar.picked_for.clear();
+    }
+
+    /// What Enter in the search field opens without a line selected: the best host, or else what
+    /// runs on one, or else a shell. A shell is before an address, as nearly every single word
+    /// could be one.
+    fn best_line(&self) -> Option<Selected> {
+        let query = self.sidebar.filter.text.trim();
+        if query.is_empty() {
+            return None;
+        }
+        if let Some(host) = self.library.search(query).first() {
+            return Some(Selected::Host(host.id));
+        }
+        if let Some((host, guest)) = self.guests_with(query).first() {
+            return Some(Selected::Guest(GuestId::new(host.id, guest)));
+        }
+        let shells = shells::matching(self, query);
+        shells.first().map(|s| Selected::Shell(s.name.clone()))
+    }
+
+    /// The line that Enter in the search field opens.
+    fn found_line(&self) -> Option<Selected> {
+        let picked = self.sidebar.picks.cursor().filter(|one| {
+            self.sidebar.picked_for == self.sidebar.filter.text
+                && one.opens()
+                && rows(self).iter().any(|row| row.selects() == **one)
+        });
+        picked.cloned().or_else(|| self.best_line())
+    }
+
+    /// Moves to the next or previous line that opens, from the search field.
+    fn step_found(&mut self, down: bool, tx: &mut Tx) {
+        let rows = rows(self);
+        let found = self.found_line();
+        let at = rows.iter().position(|row| Some(row.selects()) == found);
+        let opens = |row: &&Row| row.selects().opens();
+        let next = match (at, down) {
+            (Some(at), true) => rows[at + 1..].iter().find(opens),
+            (Some(at), false) => rows[..at].iter().rfind(opens),
+            (None, _) => rows.iter().find(opens),
+        };
+        // At either end it stays where it is.
+        let Some(row) = next.or_else(|| at.map(|at| &rows[at])) else {
+            return;
+        };
+        tx.scroll_into_view(row.key());
+        self.pick_line(row.selects());
+    }
+
+    /// Selects one line, which the search then keeps to.
+    fn pick_line(&mut self, one: Selected) {
+        self.keep_picks();
+        self.sidebar.picks.only(one);
+    }
+
+    /// The selection counts for what is searched for now.
+    fn keep_picks(&mut self) {
+        self.sidebar
+            .picked_for
+            .clone_from(&self.sidebar.filter.text);
+    }
+
     fn tree_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        self.keep_picks();
         let rows = rows(self);
         let cursor = self.sidebar.picks.cursor();
         let at = rows.iter().position(|row| Some(&row.selects()) == cursor);
@@ -210,6 +287,7 @@ impl Window {
     pub fn press_line(&mut self, one: Selected, tx: &mut Tx) -> bool {
         let mods = tx.mods();
         let order = order(&rows(self));
+        self.keep_picks();
         self.sidebar.picks.press(one, mods, &order);
         tx.focus(LIST, false);
         mods.shift || crate::keys::main(mods)
@@ -240,7 +318,7 @@ impl Window {
         if let Some(row) = rows(self).iter().find(|row| row.selects() == one) {
             tx.scroll_into_view(row.key());
         }
-        self.sidebar.picks.only(one);
+        self.pick_line(one);
     }
 
     /// Opens the menu of a line, or of everything selected if it is part of that.
@@ -248,7 +326,7 @@ impl Window {
         if self.sidebar.picks.count() > 1 && self.sidebar.picks.has(&one) {
             return self.open_menu(About::Picks, at);
         }
-        self.sidebar.picks.only(one);
+        self.pick_line(one);
         self.open_menu(about, at);
     }
 
@@ -403,7 +481,7 @@ fn can_be_dragged(line: El, l: &'static Look, one: Selected) -> El {
     .on_payload_drag_start(move |s: &mut Window, _, _| {
         s.close_card();
         if !s.sidebar.picks.has(&begun) {
-            s.sidebar.picks.only(begun.clone());
+            s.pick_line(begun.clone());
         }
     })
     .on_payload_drag_end(|s: &mut Window, _, _| s.sidebar.over = None)
@@ -521,7 +599,7 @@ pub fn view(s: &Window, leading: f32) -> El {
     let filter = &s.sidebar.filter.text;
     let rows = rows(s);
     let list = if s.library.is_empty() && filter.is_empty() {
-        col().w_full().child(arranged(rows)).child(empty(l))
+        col().w_full().child(arranged(s, rows)).child(empty(l))
     } else if rows.is_empty() {
         let hint = match Host::parse_target(filter) {
             Some(host) => format!("Not in list. Enter connects to {}.", host.target()),
@@ -531,7 +609,7 @@ pub fn view(s: &Window, leading: f32) -> El {
             .padding(10.0)
             .child(text(hint).font(SMALL).color(l.muted).wrap())
     } else {
-        arranged(rows)
+        arranged(s, rows)
     };
     let list = col()
         .key(LIST)
@@ -791,16 +869,16 @@ fn empty(l: &'static Look) -> El {
         ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tree_line(
-    s: &Window,
     l: &'static Look,
     key: String,
     depth: usize,
     height: f32,
     on: Selected,
     to: Option<&str>,
+    selected: bool,
 ) -> El {
-    let selected = s.sidebar.picks.has(&on);
     // A pill has its arrow further in, and still above the line down from it.
     let pill = matches!(on, Selected::Folder(_) | Selected::Shells);
     let first = if pill { 0.0 } else { 6.0 };
@@ -853,9 +931,12 @@ fn tree_line(
 
 /// The lines below each other, with a fine one between any two that are not folders, and room
 /// between groups.
-fn arranged(rows: Vec<Row>) -> El {
+fn arranged(s: &Window, rows: Vec<Row>) -> El {
     const ABOVE: f32 = 8.0;
     let rows = Rc::new(rows);
+    // Until a line is selected, the search marks the one that Enter opens.
+    let searching = s.sidebar.picked_for != s.sidebar.filter.text;
+    let best = searching.then(|| s.best_line()).flatten();
     let has_room = |rows: &[Row], at: usize| {
         let begins = match &rows[at] {
             Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. } => true,
@@ -882,7 +963,12 @@ fn arranged(rows: Vec<Row>) -> El {
                 false => keys[at].key().into(),
             },
             move |s: &Window, at| {
-                let line = line_view(s, &rows[at]);
+                let one = rows[at].selects();
+                let lit = match &best {
+                    Some(best) => *best == one,
+                    None => s.sidebar.picks.has(&one),
+                };
+                let line = line_view(s, &rows[at], lit);
                 let under_folder = at == 0
                     || matches!(
                         rows[at - 1],
@@ -915,7 +1001,8 @@ fn arranged(rows: Vec<Row>) -> El {
         })
 }
 
-fn line_view(s: &Window, row: &Row) -> El {
+/// `lit` marks the line as selected.
+fn line_view(s: &Window, row: &Row, lit: bool) -> El {
     let l = s.look_of_lists();
     match row {
         Row::Tree(TreeRow::Folder {
@@ -924,16 +1011,16 @@ fn line_view(s: &Window, row: &Row) -> El {
             depth,
             open,
             hosts,
-        }) => folder_row(s, l, path, name, *depth, *open, *hosts),
-        Row::Tree(TreeRow::Host { id, depth }) => host_row(s, l, *id, *depth),
+        }) => folder_row(s, l, path, name, *depth, *open, *hosts, lit),
+        Row::Tree(TreeRow::Host { id, depth }) => host_row(s, l, *id, *depth, lit),
         Row::Guest {
             id,
             guest,
             fresh,
             depth,
-        } => guest_row(s, l, id, guest, *fresh, *depth),
-        Row::Shells { open, count } => shells_row(s, l, *open, *count),
-        Row::Shell(shell) => shell_row(s, l, shell),
+        } => guest_row(s, l, id, guest, *fresh, *depth, lit),
+        Row::Shells { open, count } => shells_row(l, *open, *count, lit),
+        Row::Shell(shell) => shell_row(s, l, shell, lit),
     }
 }
 
@@ -946,15 +1033,16 @@ fn folder_row(
     depth: usize,
     open: bool,
     hosts: usize,
+    lit: bool,
 ) -> El {
     let on = Selected::Folder(path.to_owned());
     let (toggled, asked) = (path.to_owned(), path.to_owned());
     let ink = if depth == 0 { l.text } else { l.muted };
     let is_over = s.sidebar.over.as_deref() == Some(path);
-    let chosen = is_over || s.sidebar.picks.has(&on);
+    let chosen = is_over || lit;
     let name = marked(name, &s.sidebar.filter.text, ink, l);
     let key = format!("folder-{path}");
-    let line = tree_line(s, l, key, depth, ROW, on, Some(path))
+    let line = tree_line(l, key, depth, ROW, on, Some(path), lit)
         .role("treeitem")
         .expanded(open);
     line.child(pill(l, name, open, hosts, chosen))
@@ -1001,12 +1089,11 @@ fn pill(l: &Look, name: El, open: bool, lines: usize, chosen: bool) -> El {
         .children(count)
 }
 
-fn shells_row(s: &Window, l: &'static Look, open: bool, count: usize) -> El {
-    let chosen = s.sidebar.picks.has(&Selected::Shells);
-    tree_line(s, l, "shells".into(), 0, ROW, Selected::Shells, None)
+fn shells_row(l: &'static Look, open: bool, count: usize, lit: bool) -> El {
+    tree_line(l, "shells".into(), 0, ROW, Selected::Shells, None, lit)
         .role("treeitem")
         .expanded(open)
-        .child(pill(l, text("Local").color(l.text), open, count, chosen))
+        .child(pill(l, text("Local").color(l.text), open, count, lit))
         .on_press(|s: &mut Window, tx: &mut Tx| {
             if !s.press_line(Selected::Shells, tx) {
                 s.fold_shells();
@@ -1017,7 +1104,7 @@ fn shells_row(s: &Window, l: &'static Look, open: bool, count: usize) -> El {
         })
 }
 
-fn shell_row(s: &Window, l: &'static Look, shell: &Shell) -> El {
+fn shell_row(s: &Window, l: &'static Look, shell: &Shell, lit: bool) -> El {
     let name = shell.name.clone();
     let is_open = |p: &Pane| matches!(&p.source, Source::Local(o) if p.is_live() && o.name == name);
     let ink = if s.panes.values().any(is_open) {
@@ -1030,7 +1117,7 @@ fn shell_row(s: &Window, l: &'static Look, shell: &Shell) -> El {
         .truncate();
     let on = Selected::Shell(name.clone());
     let (pressed, asked, opened) = (on.clone(), on.clone(), shell.clone());
-    tree_line(s, l, format!("shell-{name}"), 1, ROW, on, None)
+    tree_line(l, format!("shell-{name}"), 1, ROW, on, None, lit)
         .role("treeitem")
         .child(icon(shells::symbol(shell), 14.0).color(ink))
         .child(label.grow(1.0).min_w(0.0))
@@ -1072,7 +1159,7 @@ pub fn reached(s: &Window, host: &Host, open: bool) -> Option<bool> {
     }
 }
 
-fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize) -> El {
+fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -> El {
     let Some(host) = s.library.host(id) else {
         return el();
     };
@@ -1107,7 +1194,7 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize) -> El {
     let to = if host.pinned { "" } else { &host.folder };
     let to = Some(to);
     let line =
-        tree_line(s, l, host_key(id), depth, height, Selected::Host(id), to).role("treeitem");
+        tree_line(l, host_key(id), depth, height, Selected::Host(id), to, lit).role("treeitem");
     let line = line.on_hover_change(move |s: &mut Window, on, tx| s.rest_on_host(id, on, tx));
     let line = line.children(unfold).child(icon(symbol, 14.0).color(ink));
     let name = marked(host.title(), &s.sidebar.filter.text, l.text, l)
@@ -1172,6 +1259,7 @@ pub fn symbol(s: &Window, host: &Host) -> &'static rune::Icon {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn guest_row(
     s: &Window,
     l: &'static Look,
@@ -1179,6 +1267,7 @@ fn guest_row(
     guest: &Guest,
     fresh: bool,
     depth: usize,
+    lit: bool,
 ) -> El {
     let is_open = |p: &Pane| match &p.source {
         Source::Guest(host, g) => p.is_live() && GuestId::new(host.id, g) == *id,
@@ -1206,13 +1295,13 @@ fn guest_row(
     };
     let (selected, opened, asked) = (id.clone(), id.clone(), id.clone());
     tree_line(
-        s,
         l,
         id.key(),
         depth,
         ROW,
         Selected::Guest(id.clone()),
         None,
+        lit,
     )
     .role("treeitem")
     .help(help)
