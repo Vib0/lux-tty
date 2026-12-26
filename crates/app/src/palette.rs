@@ -218,7 +218,11 @@ impl Window {
             Item::Font(name) => self.set_font(&name, tx),
             Item::Typed(command) => self.type_command(&command),
             Item::Keep(command) => {
-                self.say(format!("Saved. {} inserts it", Action::Commands.shortcut()));
+                let keys = self.shortcut(Action::Commands);
+                self.say(match keys.is_empty() {
+                    true => "Saved".to_owned(),
+                    false => format!("Saved. {keys} inserts it"),
+                });
                 self.settings.commands.push(command);
                 self.save_settings();
             }
@@ -472,7 +476,7 @@ fn line(s: &Window, l: &'static Look, i: usize, item: &Item, on: bool) -> El {
         Item::Command(action) => (
             &icons::CHEVRON_RIGHT,
             action.name().to_owned(),
-            action.shortcut().to_owned(),
+            s.shortcut(*action),
             None,
         ),
     };

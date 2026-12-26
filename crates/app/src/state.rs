@@ -651,12 +651,16 @@ impl Window {
     /// Settings from another window. The sidebar is each window's own.
     fn take_settings(&mut self, theirs: Settings, tx: &mut Tx) {
         let ours = std::mem::take(&mut self.settings);
+        let keys_differ = ours.hotkeys != theirs.hotkeys;
         self.settings = Settings {
             sidebar_width: ours.sidebar_width,
             sidebar_open: ours.sidebar_open,
             sidebar_files: ours.sidebar_files,
             ..theirs
         };
+        if keys_differ {
+            self.hotkeys_changed(tx);
+        }
         self.read_themes();
         self.show_settings(tx);
         self.restyle();
@@ -1582,7 +1586,7 @@ impl Window {
                 true => format!("Text size {size:.0}, the normal one"),
                 false => format!(
                     "Text size {size:.0}. {} for the normal one",
-                    Action::NormalSize.shortcut()
+                    self.shortcut(Action::NormalSize)
                 ),
             });
         }
@@ -1613,6 +1617,7 @@ impl Window {
     /// Takes over all settings at once, such as those of another computer.
     pub fn use_settings(&mut self, new: Settings, tx: &mut Tx) {
         self.settings = new;
+        self.hotkeys_changed(tx);
         self.settle_memory();
         tx.set_color_scheme(scheme(self.settings.appearance));
         let font = self.settings.font.clone();

@@ -722,7 +722,7 @@ fn switch(s: &Window, l: &'static Look, files: bool, width: f32) -> El {
             .radius(13.0)
             .role("tab")
             .a11y_selected(on)
-            .help(format!("{name} ({})", Action::Files.shortcut()))
+            .help(s.hint(name, Action::Files))
             .child(text(name).font(MEDIUM).color(ink));
         if on { half } else { half.hover_fill(l.hover) }
     };

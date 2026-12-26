@@ -57,12 +57,12 @@ pub fn menu_under(tx: &mut Tx, key: impl Into<String>, about: About) {
     });
 }
 
-fn item(action: Action) -> MenuItem {
+fn item(s: &Window, action: Action) -> MenuItem {
     let item =
         MenuItem::new(action.name()).on_select_tx(move |s: &mut Window, tx| s.act(action, tx));
-    match action.shortcut() {
-        "" => item,
-        shortcut => item.shortcut(shortcut),
+    match s.shortcut(action) {
+        keys if keys.is_empty() => item,
+        keys => item.shortcut(keys),
     }
 }
 
@@ -282,18 +282,18 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         About::Hosts => {
             let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);
             menu = menu
-                .item(item(Action::NewHost).icon(&icons::ADD))
+                .item(item(s, Action::NewHost).icon(&icons::ADD))
                 .item(then("Local shells…", choose).icon(&icons::TERMINAL))
-                .item(item(Action::NewFolder).icon(&icons::FOLDER_PLUS))
+                .item(item(s, Action::NewFolder).icon(&icons::FOLDER_PLUS))
                 .separator()
-                .item(item(Action::Import).icon(&icons::IMPORT));
+                .item(item(s, Action::Import).icon(&icons::IMPORT));
             if cfg!(windows) {
-                menu = menu.item(item(Action::ImportPutty).icon(&icons::IMPORT));
+                menu = menu.item(item(s, Action::ImportPutty).icon(&icons::IMPORT));
             }
             menu = menu
-                .item(item(Action::ImportSshConfig).icon(&icons::IMPORT))
-                .item(item(Action::Export).icon(&icons::SAVE))
-                .item(item(Action::ExportSetup).icon(&icons::SAVE));
+                .item(item(s, Action::ImportSshConfig).icon(&icons::IMPORT))
+                .item(item(s, Action::Export).icon(&icons::SAVE))
+                .item(item(s, Action::ExportSetup).icon(&icons::SAVE));
         }
         About::New => {
             for item in crate::shells::to_open(s) {
@@ -301,17 +301,17 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             }
             menu = menu
                 .separator()
-                .item(item(Action::Gather).icon(&icons::GRID))
-                .item(item(Action::Palette).icon(&icons::SEARCH));
+                .item(item(s, Action::Gather).icon(&icons::GRID))
+                .item(item(s, Action::Palette).icon(&icons::SEARCH));
         }
         About::Terminal(id) => {
             let host = s.panes.get(id).and_then(|p| p.host());
             menu = menu
-                .item(item(Action::Copy).icon(&icons::COPY))
-                .item(item(Action::Paste).icon(&icons::CLIPBOARD_PASTE))
-                .item(item(Action::SelectAll).icon(&icons::TEXT_SELECT))
-                .item(item(Action::Find).icon(&icons::SEARCH))
-                .item(item(Action::Commands).icon(&icons::KEYBOARD));
+                .item(item(s, Action::Copy).icon(&icons::COPY))
+                .item(item(s, Action::Paste).icon(&icons::CLIPBOARD_PASTE))
+                .item(item(s, Action::SelectAll).icon(&icons::TEXT_SELECT))
+                .item(item(s, Action::Find).icon(&icons::SEARCH))
+                .item(item(s, Action::Commands).icon(&icons::KEYBOARD));
             let log = match s.panes.get(id).is_some_and(|p| p.log.is_some()) {
                 true => "Stop logging",
                 false => "Start logging",
@@ -320,18 +320,18 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             menu = menu
                 .item(then(log, move |s, _| s.toggle_log(id)).icon(&icons::SAVE))
                 .separator()
-                .item(item(Action::SplitRight).icon(&icons::SPLIT_RIGHT))
-                .item(item(Action::SplitDown).icon(&icons::SPLIT_DOWN));
+                .item(item(s, Action::SplitRight).icon(&icons::SPLIT_RIGHT))
+                .item(item(s, Action::SplitDown).icon(&icons::SPLIT_DOWN));
             if s.can_type_together() {
                 let on = s.tab().is_some_and(|t| t.together.is_some());
-                menu = menu.item(item(Action::Together).icon(&icons::KEYBOARD).checked(on));
+                menu = menu.item(item(s, Action::Together).icon(&icons::KEYBOARD).checked(on));
             }
             if let Some(host) = host {
                 if s.panes.get(&id).is_some_and(|p| p.gets_files()) {
-                    menu = menu.item(item(Action::Files).icon(&icons::FOLDER));
+                    menu = menu.item(item(s, Action::Files).icon(&icons::FOLDER));
                 }
                 if s.panes.get(&id).is_some_and(|p| p.connection.is_some()) {
-                    menu = menu.item(item(Action::Ports).icon(&icons::PORTS));
+                    menu = menu.item(item(s, Action::Ports).icon(&icons::PORTS));
                 }
                 if s.library.host(host.id).is_none() {
                     menu = menu.item(keep(host.clone()));
@@ -339,7 +339,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             }
             menu = menu
                 .separator()
-                .item(item(Action::ClosePane).icon(&icons::CLOSE));
+                .item(item(s, Action::ClosePane).icon(&icons::CLOSE));
         }
         About::Desktop(id) => {
             menu = match s.panes.get(id).is_some_and(|p| p.remote.is_some()) {
@@ -350,11 +350,11 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                     .icon(&icons::MONITOR),
                 ),
                 false => menu
-                    .item(item(Action::Copy).icon(&icons::COPY))
-                    .item(item(Action::Paste).icon(&icons::CLIPBOARD_PASTE))
+                    .item(item(s, Action::Copy).icon(&icons::COPY))
+                    .item(item(s, Action::Paste).icon(&icons::CLIPBOARD_PASTE))
                     .separator(),
             };
-            menu = menu.item(item(Action::SendDelete).icon(&icons::KEYBOARD));
+            menu = menu.item(item(s, Action::SendDelete).icon(&icons::KEYBOARD));
             let host = s.panes.get(id).and_then(|p| p.host());
             if let Some(host) = host.filter(|h| s.library.host(h.id).is_none()) {
                 menu = menu.separator().item(keep(host.clone()));
