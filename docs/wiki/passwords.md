@@ -16,7 +16,7 @@
 
 ## When Lux asks for the master password
 
-Once per computer, and on a Mac again after an update. After that, Lux opens the safe to connect, also after a restart. It asks again before showing the safe, copying a password, changing or deleting an identity, or exporting identities.
+You type it once on each computer, and on a Mac again after an update. After that, Lux opens the safe to connect, also after a restart. It asks again before showing the safe, copying a password, changing or deleting an identity, or exporting identities.
 
 - The master password is never stored. Windows encrypts the safe's key for your account, and a Mac keeps part of it in the login keychain. On Linux nothing is stored, so Lux asks once per start.
 - Any program running as you on Windows can get that key, as can the administrators of a company domain. To prevent this, turn on "Master password at every start". The safe then also locks after 15 minutes idle (5 minutes or 1 hour in Settings), when Windows locks and when Lux closes.

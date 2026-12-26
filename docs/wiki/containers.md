@@ -28,6 +28,6 @@ If the screen stays empty, press Enter. Ctrl+O ends `qm terminal`, so nano can't
 
 ## Startup commands
 
-"Startup command" (under "More…" in the host's settings) is one line that Lux types into each new terminal, such as `sudo -i`. For a container, right click it and choose "Startup command…". VMs have none.
+"Startup command" (under "More…" in the host's settings) is one line that Lux types into each new terminal, such as `sudo -i`. For a container, right click it and choose "Startup command…". VMs don't have this.
 
 It is stored as plain text in `hosts.toml`, so don't put a password in it.

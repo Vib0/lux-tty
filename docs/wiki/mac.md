@@ -1,6 +1,6 @@
 # Mac
 
-Needs macOS 13 or newer. Differences from Windows are listed under [What is missing](#what-is-missing).
+Lux needs macOS 13 or newer. The differences from Windows are listed under [What is missing](#what-is-missing).
 
 ## Install
 
@@ -41,7 +41,7 @@ Lux asks for the master password once.
 
 ## Transparency
 
-It is in Settings, Display.
+You can change the transparency under Settings, Display.
 
 ## Keys
 

@@ -1,6 +1,6 @@
 # Remote Desktop
 
-Remote Desktop hosts open in a tab, like SSH hosts. To use a separate window instead, turn on "Open in separate window" in the host's settings. Windows only.
+Remote Desktop hosts open in a tab, like SSH hosts. To use a separate window instead, turn on "Open in separate window" in the host's settings. Remote Desktop works on Windows only.
 
 With an Identity, Lux signs in by itself. Without one it asks for user and password, with three tries.
 
@@ -16,7 +16,7 @@ Certificate warnings come from Windows. Don't continue past one you don't expect
 
 The desktop follows the size of the pane. On servers that can't resize while connected, such as Windows older than 8.1, Lux reconnects. Programs on the server normally keep running.
 
-- **Dynamic resolution** is on by default. Off, Lux scales the picture and never reconnects for size. Use that for servers that start a new session at every size (some xrdp setups) or ask for a code at every sign-in. Saved per host.
+- **Dynamic resolution** is on by default. Off, Lux scales the picture and never reconnects for size. Use that for servers that start a new session at every size (some xrdp setups) or ask for a code at every sign-in. Lux remembers this for each host.
 - **Resize now** fixes a wrong size. Pressed again, it reconnects and may ask for the password.
 
 ## Clipboard and devices

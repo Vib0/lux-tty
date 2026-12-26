@@ -12,13 +12,13 @@ The terminal uses Ghostty's engine.
 
 ## Off by default
 
-In Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start, session logging.
+You can turn these on in Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start and session logging.
 
 Logs are plain text with everything the terminal showed, secrets included. Lux never deletes them.
 
 ## Monitoring
 
-Shows the server's CPU, memory, disks and network. A nearly full disk turns yellow, then red. Click the disks to see all of them. Lux runs a small script on the server that reads `/proc` and runs `df`. "Monitoring" in Settings turns it off.
+Lux shows the server's CPU, memory, disks and network. A nearly full disk turns yellow, then red. Click the disks to see all of them. Lux runs a small script on the server that reads `/proc` and runs `df`. "Monitoring" in Settings turns it off.
 
 ## Ports
 

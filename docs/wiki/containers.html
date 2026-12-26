@@ -68,7 +68,7 @@
 <pre class="sh"><code>sudo systemctl enable --now serial-getty@ttyS0.service</code></pre>
 <p>If the screen stays empty, press Enter. Ctrl+O ends <code>qm terminal</code>, so nano can't save there. See <a href="https://pve.proxmox.com/wiki/Serial_Terminal">Proxmox's wiki</a>.</p>
 <h2 id="startup-commands">Startup commands</h2>
-<p>"Startup command" (under "More…" in the host's settings) is one line that Lux types into each new terminal, such as <code>sudo -i</code>. For a container, right click it and choose "Startup command…". VMs have none.</p>
+<p>"Startup command" (under "More…" in the host's settings) is one line that Lux types into each new terminal, such as <code>sudo -i</code>. For a container, right click it and choose "Startup command…". VMs don't have this.</p>
 <p>It is stored as plain text in <code>hosts.toml</code>, so don't put a password in it.</p>
 </main>
 </div>

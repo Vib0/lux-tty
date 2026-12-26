@@ -6,7 +6,7 @@ RDP and X11 are Windows only. [macOS](mac.md) and [Linux](linux.md) have their o
 
 ## Windows
 
-Windows 10 and 11, 64-bit. Each [release](https://github.com/Vib0/lux-tty/releases) has:
+Lux runs on 64-bit Windows 10 and 11. Each [release](https://github.com/Vib0/lux-tty/releases) has:
 
 - `Lux-Setup.exe`: installs for your account into `%LOCALAPPDATA%\Programs\Lux`.
 - `Lux.exe`: portable. Put it in a folder and start it.

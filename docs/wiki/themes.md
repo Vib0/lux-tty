@@ -1,6 +1,6 @@
 # Themes and look
 
-In Settings, Display:
+These are under Settings, Display:
 
 - Mode: system, light or dark.
 - Theme: 18 included, with a live preview. Dark and light each have their own. The pencil opens an editor based on the current theme.
