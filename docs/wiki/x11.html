@@ -53,10 +53,10 @@
 </nav>
 <main>
 <h1 id="graphical-programs-x11">Graphical programs (X11)</h1>
-<p>Windows only. Turn on "X11 forwarding" in an SSH host's dialog, connect, and start a program such as <code>virt-manager</code>. It opens as a window on your PC. Nothing is installed on the PC; the server needs <code>xauth</code> and <code>X11Forwarding yes</code> in its <code>sshd_config</code>.</p>
-<p>Each connection has its own X server, so one server can't watch another's windows. The clipboard is not shared with Windows. Every window title begins with the host's name. OpenGL and video are not supported.</p>
-<p>A server with X11 can still draw a window that looks like anything, such as a password prompt, and take what you are typing. Turn it on only for servers you trust.</p>
-<p>The X server comes inside <code>Lux.exe</code> and is unpacked to <code>%LOCALAPPDATA%\Lux\cache\x11</code>.</p>
+<p>Windows only. Turn on "X11 forwarding" for an SSH host, connect, and start a program such as <code>virt-manager</code>. It opens in a window on your PC. Nothing needs to be installed on the PC. The server needs <code>xauth</code> and <code>X11Forwarding yes</code> in <code>sshd_config</code>.</p>
+<p>Each connection has its own X server, so servers can't see each other's windows. The clipboard is not shared with Windows. Window titles start with the host's name. OpenGL and video are not supported.</p>
+<p>A server can still draw a window that looks like anything, such as a password prompt, and record what you type. Enable it only for servers you trust.</p>
+<p>The X server is part of <code>Lux.exe</code> and is unpacked to <code>%LOCALAPPDATA%\Lux\cache\x11</code>.</p>
 </main>
 </div>
 <script src="search.js"></script>

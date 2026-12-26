@@ -1,6 +1,6 @@
 # Settings
 
-Press Ctrl+, to open them. They are in six groups, and stored in `settings.toml` beside the host list.
+Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host list.
 
 | Setting | Default |
 | --- | --- |
@@ -24,7 +24,7 @@ Press Ctrl+, to open them. They are in six groups, and stored in `settings.toml`
 | Auto-lock password safe (only with the setting above) | 15 minutes |
 | Look for updates every day | on |
 
-Look and theme are on [their own page](themes.md). Tags and the backup are in Settings too.
+For appearance, see [Themes and look](themes.md). Tags and backup are in Settings too.
 
 ## Where the files are
 
@@ -34,4 +34,4 @@ Look and theme are on [their own page](themes.md). Tags and the backup are in Se
 | Linux | `~/.config/lux` |
 | Mac | `~/Library/Application Support/Lux` |
 
-If the environment variable `TTY_CONFIG_DIR` is set, Lux uses that folder instead.
+The environment variable `TTY_CONFIG_DIR` overrides the folder.

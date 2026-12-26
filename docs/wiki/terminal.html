@@ -53,23 +53,23 @@
 </nav>
 <main>
 <h1 id="terminals">Terminals</h1>
-<p>The terminal is Ghostty's engine. Tabs are along the top.</p>
+<p>The terminal uses Ghostty's engine.</p>
 <ul>
-<li>Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, the shell in <code>$SHELL</code>.</li>
-<li>Fonts: any installed font, Nerd Font icons included. Settings, "Terminal font".</li>
-<li>Text size: Ctrl and plus or minus, or Ctrl and the mouse wheel. Ctrl+0 resets it.</li>
-<li>Find: Ctrl+Shift+F searches all that scrolled by, up to the scrollback limit (24 MB for each terminal). Enter goes to older places, Shift+Enter to newer ones.</li>
+<li>Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, <code>$SHELL</code>.</li>
+<li>Font: any installed font, including Nerd Fonts. Settings, "Font".</li>
+<li>Text size: Ctrl and plus, minus or the mouse wheel. Ctrl+0 resets.</li>
+<li>Find: Ctrl+Shift+F searches the scrollback (24 MB per terminal). Enter goes to older matches, Shift+Enter to newer ones.</li>
 <li>Links: hold Ctrl over a web address to see where it really goes, then click.</li>
-<li>Saved commands: Ctrl+Shift+S. Lux types the command; you press Enter yourself.</li>
-<li>Clipboard: a program on the server can put text on your clipboard, and Lux says so. It can't read it.</li>
+<li>Saved commands: Ctrl+Shift+S. Lux types the command and you press Enter.</li>
+<li>Clipboard: a program on the server can write to your clipboard, and Lux tells you. It can't read it.</li>
 </ul>
 <h2 id="off-by-default">Off by default</h2>
-<p>In Settings: copy what you select, right click copies or pastes, Ctrl+C copies and Ctrl+V pastes, reconnect automatically, open the last tabs at start, write a log of every session.</p>
-<p>A log holds everything the terminal showed, as plain text, secrets included. Lux never deletes logs.</p>
+<p>In Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start, session logging.</p>
+<p>Logs are plain text with everything the terminal showed, secrets included. Lux never deletes them.</p>
 <h2 id="monitoring">Monitoring</h2>
-<p>It shows the server's processor, memory, disks and network. A nearly full disk turns yellow, then red. Click the disks to see all of them. Lux runs one small script on the server for this, which reads files in <code>/proc</code> and runs <code>df</code>. "Monitoring" in Settings turns it off.</p>
+<p>Shows the server's CPU, memory, disks and network. A nearly full disk turns yellow, then red. Click the disks to see all of them. Lux runs a small script on the server that reads <code>/proc</code> and runs <code>df</code>. "Monitoring" in Settings turns it off.</p>
 <h2 id="ports">Ports</h2>
-<p>Right click a terminal on a host and choose "Forward ports…". A port on your PC then leads to a place the server can reach. <code>socks</code> opens a SOCKS proxy instead. The ports of a saved host are kept and opened with each connection. They close with the last terminal of the connection, unless files from it are still open. They listen on your PC only, but every program and user on the PC can use them.</p>
+<p>Right click an SSH terminal and choose "Forward ports…" to forward a local port to a destination the server can reach, or open a SOCKS proxy with <code>socks</code>. Ports of a saved host open with each connection. They close with the last terminal of the connection, unless files from it are still open. They listen on your PC only, but every program and user on that PC can use them.</p>
 </main>
 </div>
 <script src="search.js"></script>
