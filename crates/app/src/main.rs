@@ -100,6 +100,13 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     let app = app.init(move || window);
     #[cfg(target_os = "macos")]
     let app = mac::menus(app);
+    // The window's own icon, which Alt+Tab shows: the one in the program, by the number
+    // `build.rs` gives it.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
+    // The name of the desktop entry, where Linux finds the icon.
+    #[cfg(target_os = "linux")]
+    let app = app.app_id("lux-tty");
     app.titlebar(Titlebar::new(look::BAR).own_frame(true))
         .color_scheme(themes::scheme(appearance))
         .transparent(transparent)
