@@ -54,13 +54,14 @@ You can change the transparency under Settings, Display.
 | Go to a tab by its number | ⌘1 to ⌘9 |
 | Go to the pane beside | ⌥⌘ and an arrow |
 | Search hosts and commands | ⇧⌘P |
+| Hotkeys | ⇧⌘K |
 | Find in the output | ⌘F |
 | Copy, paste, select all | ⌘C, ⌘V, ⌘A |
 | Files or hosts | ⇧⌘O |
 | Open a link in a terminal | ⌘ and a click |
 | Delete in a list | ⌘⌫ |
 
-Ctrl goes to the program in the terminal. Option types characters, such as @ on a German keyboard, and does not work as
+You can [change the hotkeys](shortcuts.md#changing-them). Ctrl goes to the program in the terminal. Option types characters, such as @ on a German keyboard, and does not work as
 Alt.
 
 ## Files

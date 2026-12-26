@@ -9,6 +9,7 @@ use tty_core::{
 use tty_ssh::{Ask, Entry, Kind, RemotePath, Replace, Zeroizing};
 
 use crate::actions::Action;
+use crate::cheatsheet::Sheet;
 use crate::files::Copy;
 use crate::guests::GuestId;
 use crate::icons;
@@ -41,6 +42,7 @@ pub enum Dialog {
     Confirm(Box<Confirm>),
     Host(Box<HostForm>),
     Settings,
+    Hotkeys(Box<Sheet>),
     Updates,
     /// The disks of a pane's machine.
     Disks(PaneId),
@@ -1141,6 +1143,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         }
         Some(Dialog::Host(form)) => host_form(s, l, form, layer),
         Some(Dialog::Settings) => settings(s, l, layer),
+        Some(Dialog::Hotkeys(sheet)) => crate::cheatsheet::view(s, l, sheet, layer),
         Some(Dialog::Updates) => crate::update::view(s, l, layer),
         Some(Dialog::Disks(id)) => crate::usage::disks(s, l, *id, layer),
         Some(Dialog::Versions(of)) => crate::versions::view(s, l, *of, layer),
@@ -1879,6 +1882,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         pill(label).on_press(move |s: &mut Window, tx: &mut Tx| s.act(action, tx))
     };
     let tags = pill("Edit…").on_press(Window::show_tags);
+    let hotkeys = pill("Edit…").on_press(Window::show_hotkeys);
     let setup = row()
         .gap(8.0)
         .child(act("Import…", Action::Import))
@@ -1944,6 +1948,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             if s.settings.ask_master {
                 rows.push(line("Auto-lock password safe", "", locks));
             }
+            rows.push(line("Hotkeys", "", hotkeys));
             rows.push(line("Backup", "", setup));
             rows.extend(updates.into_iter().flatten());
         }

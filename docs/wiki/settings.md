@@ -24,7 +24,7 @@ Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host
 | Auto-lock password safe (only with the setting above) | 15 minutes |
 | Look for updates every day | on |
 
-For appearance, see [Themes and look](themes.md). Tags and backup are in Settings too.
+For appearance, see [Themes and look](themes.md). [Hotkeys](shortcuts.md#changing-them), tags and backup are in Settings too.
 
 ## Where the files are
 

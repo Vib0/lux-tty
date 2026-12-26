@@ -19,7 +19,12 @@ Plain Ctrl goes to the terminal, so most shortcuts use Ctrl+Shift. Ctrl+Shift+P 
 | Ctrl+Shift+O | Files or hosts |
 | Ctrl+Shift+B | Show or hide the sidebar |
 | Ctrl+, | Settings |
+| Ctrl+Shift+K | Hotkeys |
 | Ctrl+Plus / Minus / 0 | Larger, smaller, normal text |
+
+## Changing them
+
+Press Ctrl+Shift+K, or choose "Hotkeys" under Settings, General. Click a hotkey and press the new keys; Esc cancels. Lux asks before it takes keys away from another action, and it refuses keys that programs in the terminal or the system need. "Close tab" and some other actions have no keys until you set them.
 
 ## In the host list
 
@@ -33,4 +38,4 @@ Ctrl+F filters the folder by name. Escape shows all again.
 
 Ctrl+S saves, Ctrl+F finds, F3 and Shift+F3 go to the next and previous place, Ctrl+H replaces. With Vim keys, replace with `:%s`; with nano keys, Alt+R. Choose the keys in Settings.
 
-The shortcuts can't be changed.
+The shortcuts of the host list, the file list and the editor can't be changed.

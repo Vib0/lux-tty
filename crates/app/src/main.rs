@@ -7,6 +7,7 @@ mod actions;
 mod arrange;
 mod attached;
 mod boxes;
+mod cheatsheet;
 mod checks;
 #[cfg(feature = "demo")]
 mod demo;
@@ -17,6 +18,7 @@ mod files;
 mod find;
 mod fonts;
 mod guests;
+mod hotkeys;
 mod icons;
 mod identity;
 mod keys;
@@ -97,9 +99,11 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     window.check_hosts();
     let appearance = window.settings.appearance;
     let (transparent, backdrop) = themes::frame(&window.settings);
+    #[cfg(target_os = "macos")]
+    let own = window.settings.hotkeys.clone();
     let app = app.init(move || window);
     #[cfg(target_os = "macos")]
-    let app = mac::menus(app);
+    let app = mac::menus(app, &own);
     // The window's own icon, which Alt+Tab shows: the one in the program, by the number
     // `build.rs` gives it.
     #[cfg(windows)]
@@ -115,7 +119,11 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         .on_key_capture(|s, event, tx| {
             s.safe.touch();
             let busy = s.dialog.is_some() || !s.questions.is_empty();
-            match Action::from_key(event) {
+            if s.takes_hotkey() {
+                s.press_hotkey(event, tx);
+                return true;
+            }
+            match hotkeys::action(&s.settings.hotkeys, event, keys::MAC) {
                 Some(Action::Bigger | Action::Smaller | Action::NormalSize | Action::Settings)
                     if !busy && s.is_for_desktop(event) =>
                 {

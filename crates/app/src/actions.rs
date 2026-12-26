@@ -1,6 +1,6 @@
-//! What the app can do, with names and shortcuts, for the keyboard, the menus and the palette.
+//! What the app can do, with names, for the keyboard, the menus and the palette.
 
-use rune::{Key, KeyEvent, Tx};
+use rune::Tx;
 use tty_core::Appearance;
 
 use crate::dialogs::Dialog;
@@ -28,6 +28,7 @@ pub enum Action {
     SplitRight,
     SplitDown,
     ClosePane,
+    CloseTab,
     Reconnect,
     Together,
     Gather,
@@ -51,6 +52,7 @@ pub enum Action {
     NormalSize,
     Font,
     Settings,
+    Hotkeys,
     Updates,
     Safe,
     LockSafe,
@@ -88,6 +90,7 @@ impl Action {
         Action::Reconnect,
         Action::SendDelete,
         Action::ClosePane,
+        Action::CloseTab,
         Action::Sidebar,
         Action::Bigger,
         Action::Smaller,
@@ -101,6 +104,7 @@ impl Action {
         Action::Safe,
         Action::LockSafe,
         Action::Settings,
+        Action::Hotkeys,
         Action::Updates,
     ];
 
@@ -123,6 +127,7 @@ impl Action {
             Action::SplitRight => "Split right",
             Action::SplitDown => "Split down",
             Action::ClosePane => "Close pane",
+            Action::CloseTab => "Close tab",
             Action::Reconnect => "Reconnect",
             Action::Together => "Broadcast input",
             Action::Gather => "Tile all sessions",
@@ -145,6 +150,7 @@ impl Action {
             Action::NormalSize => "Reset text size",
             Action::Font => "Terminal font…",
             Action::Settings => "Settings…",
+            Action::Hotkeys => "Hotkeys…",
             Action::Updates => "Updates…",
             Action::Safe => "Password safe…",
             Action::LockSafe => "Lock password safe",
@@ -156,168 +162,28 @@ impl Action {
             Action::ImportTheme => "Import a Ghostty theme…",
         }
     }
-
-    pub fn shortcut(self) -> &'static str {
-        if MAC {
-            return self.mac_shortcut();
-        }
-        match self {
-            Action::Palette => "Ctrl+Shift+P",
-            Action::NewTerminal => "Ctrl+Shift+T",
-            Action::NewHost => "Ctrl+Shift+N",
-            Action::SplitRight => "Ctrl+Shift+D",
-            Action::SplitDown => "Ctrl+Shift+E",
-            Action::ClosePane => "Ctrl+Shift+W",
-            Action::Reconnect => "Ctrl+Shift+R",
-            Action::Together => "Ctrl+Shift+M",
-            Action::Find => "Ctrl+Shift+F",
-            Action::Files => "Ctrl+Shift+O",
-            Action::Commands => "Ctrl+Shift+S",
-            Action::Sidebar => "Ctrl+Shift+B",
-            Action::NextTab => "Ctrl+Tab",
-            Action::LastTab => "Ctrl+Shift+Tab",
-            Action::Go(_) => "Ctrl+Shift+Arrow",
-            Action::Copy => "Ctrl+Shift+C",
-            Action::Paste => "Ctrl+Shift+V",
-            Action::SelectAll => "Ctrl+Shift+A",
-            Action::Bigger => "Ctrl++",
-            Action::Smaller => "Ctrl+-",
-            Action::NormalSize => "Ctrl+0",
-            Action::Settings => "Ctrl+,",
-            _ => "",
-        }
-    }
-
-    fn mac_shortcut(self) -> &'static str {
-        match self {
-            Action::Palette => "⇧⌘P",
-            Action::NewTerminal => "⌘T",
-            Action::NewHost => "⌘N",
-            Action::SplitRight => "⌘D",
-            Action::SplitDown => "⇧⌘D",
-            Action::ClosePane => "⌘W",
-            Action::Reconnect => "⇧⌘R",
-            Action::Together => "⇧⌘M",
-            Action::Find => "⌘F",
-            Action::Files => "⇧⌘O",
-            Action::Commands => "⇧⌘S",
-            Action::Sidebar => "⇧⌘B",
-            Action::NextTab => "⌃⇥",
-            Action::LastTab => "⌃⇧⇥",
-            Action::Go(_) => "⌥⌘ and an arrow",
-            Action::Copy => "⌘C",
-            Action::Paste => "⌘V",
-            Action::SelectAll => "⌘A",
-            Action::Bigger => "⌘+",
-            Action::Smaller => "⌘-",
-            Action::NormalSize => "⌘0",
-            Action::Settings => "⌘,",
-            _ => "",
-        }
-    }
-
-    /// The app's shortcuts leave plain Ctrl to the terminal, where Ctrl+C and the like have a
-    /// meaning of their own.
-    pub fn from_key(event: &KeyEvent) -> Option<Action> {
-        if MAC {
-            return Action::from_mac_key(event);
-        }
-        let mods = event.mods;
-        if !mods.ctrl || mods.alt || mods.logo {
-            return None;
-        }
-        let letter = match &event.key {
-            Key::Command(c) => Some(c.to_ascii_lowercase()),
-            Key::Text(text) => text.chars().next().map(|c| c.to_ascii_lowercase()),
-            _ => None,
-        };
-        if let Some(letter) = letter {
-            return Some(match (letter, mods.shift) {
-                ('+' | '=', _) => Action::Bigger,
-                // Ctrl+_ is undo in many programs, and goes to a line in nano.
-                ('-', false) => Action::Smaller,
-                ('0', false) => Action::NormalSize,
-                (',', false) => Action::Settings,
-                ('p', true) => Action::Palette,
-                ('t', true) => Action::NewTerminal,
-                ('n', true) => Action::NewHost,
-                ('d', true) => Action::SplitRight,
-                ('e', true) => Action::SplitDown,
-                ('w', true) => Action::ClosePane,
-                ('r', true) => Action::Reconnect,
-                ('m', true) => Action::Together,
-                ('f', true) => Action::Find,
-                ('o', true) => Action::Files,
-                ('s', true) => Action::Commands,
-                ('b', true) => Action::Sidebar,
-                ('c', true) => Action::Copy,
-                ('v', true) => Action::Paste,
-                ('a', true) => Action::SelectAll,
-                _ => return None,
-            });
-        }
-        Some(match (&event.key, mods.shift) {
-            (Key::Tab, false) => Action::NextTab,
-            (Key::Tab, true) => Action::LastTab,
-            (Key::Left, true) => Action::Go(Side::Left),
-            (Key::Right, true) => Action::Go(Side::Right),
-            (Key::Up, true) => Action::Go(Side::Up),
-            (Key::Down, true) => Action::Go(Side::Down),
-            _ => return None,
-        })
-    }
-
-    /// With Cmd, which no program in a terminal gets.
-    fn from_mac_key(event: &KeyEvent) -> Option<Action> {
-        let mods = event.mods;
-        if event.key == Key::Tab && mods.ctrl && !mods.cmd && !mods.alt {
-            return Some(match mods.shift {
-                true => Action::LastTab,
-                false => Action::NextTab,
-            });
-        }
-        if !mods.cmd || mods.ctrl {
-            return None;
-        }
-        if mods.alt {
-            return Some(Action::Go(match event.key {
-                Key::Left => Side::Left,
-                Key::Right => Side::Right,
-                Key::Up => Side::Up,
-                Key::Down => Side::Down,
-                _ => return None,
-            }));
-        }
-        let Key::Command(letter) = event.key else {
-            return None;
-        };
-        Some(match (letter, mods.shift) {
-            ('+' | '=', _) => Action::Bigger,
-            ('-', false) => Action::Smaller,
-            ('1'..='9', false) => Action::Tab(letter as usize - '1' as usize),
-            ('0', false) => Action::NormalSize,
-            (',', false) => Action::Settings,
-            ('p', true) => Action::Palette,
-            ('t', false) => Action::NewTerminal,
-            ('n', false) => Action::NewHost,
-            ('d', false) => Action::SplitRight,
-            ('d', true) => Action::SplitDown,
-            ('w', false) => Action::ClosePane,
-            ('r', true) => Action::Reconnect,
-            ('m', true) => Action::Together,
-            ('f', false) => Action::Find,
-            ('o', true) => Action::Files,
-            ('s', true) => Action::Commands,
-            ('b', true) => Action::Sidebar,
-            ('c', false) => Action::Copy,
-            ('v', false) => Action::Paste,
-            ('a', false) => Action::SelectAll,
-            _ => return None,
-        })
-    }
 }
 
 impl Window {
+    /// How the action's hotkey is written. Empty: it has none.
+    pub fn shortcut(&self, action: Action) -> String {
+        crate::hotkeys::shown(&self.settings.hotkeys, action, MAC)
+    }
+
+    /// The name, with the hotkey if there is one.
+    pub fn hint(&self, name: &str, action: Action) -> String {
+        match self.shortcut(action) {
+            keys if keys.is_empty() => name.to_owned(),
+            keys => format!("{name} ({keys})"),
+        }
+    }
+
+    /// The menu of a Mac has the keys too, so it is made again.
+    pub fn hotkeys_changed(&mut self, _tx: &mut Tx) {
+        #[cfg(target_os = "macos")]
+        crate::mac::set_menus(self);
+    }
+
     /// On a Mac these are also the keys of every field, list and window. So they are the terminal's
     /// only while it has the keyboard, and Cmd+W closes the window when there is nothing else to close.
     pub fn takes_on_mac(&self, action: Action) -> bool {
@@ -325,7 +191,7 @@ impl Window {
             Action::Copy | Action::Paste | Action::SelectAll | Action::Find => {
                 self.typing.is_some()
             }
-            Action::ClosePane => self.focused_pane().is_some(),
+            Action::ClosePane | Action::CloseTab => self.focused_pane().is_some(),
             _ => true,
         }
     }
@@ -382,6 +248,7 @@ impl Window {
                     self.close_pane(id, tx);
                 }
             }
+            Action::CloseTab => self.close_tab(self.active, tx),
             Action::Reconnect => {
                 let over = |run: &Run| matches!(run, Run::Ended(_) | Run::Failed { .. });
                 if let Some(id) = focused
@@ -464,6 +331,7 @@ impl Window {
                 tx.focus_when_shown(crate::palette::FIELD, false);
             }
             Action::Settings => self.show(Dialog::Settings, tx),
+            Action::Hotkeys => self.show_hotkeys(tx),
             Action::Updates => self.show_updates(tx),
             Action::Safe => self.show_safe(Vec::new(), tx),
             Action::LockSafe => self.lock_safe(tx),
@@ -489,28 +357,5 @@ impl Window {
                 session.paste(content.text().to_owned(), sure);
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use rune::Mods;
-
-    use super::*;
-
-    #[test]
-    fn a_mac_has_its_usual_shortcuts_and_leaves_ctrl_alone() {
-        let press = |key, mods| Action::from_mac_key(&KeyEvent { key, mods });
-        let cmd = Mods::CMD | Mods::LOGO;
-        assert_eq!(press(Key::Command('t'), cmd), Some(Action::NewTerminal));
-        assert_eq!(press(Key::Command('c'), cmd), Some(Action::Copy));
-        assert_eq!(
-            press(Key::Command('d'), cmd | Mods::SHIFT),
-            Some(Action::SplitDown)
-        );
-        assert_eq!(press(Key::Tab, Mods::CTRL), Some(Action::NextTab));
-        assert_eq!(press(Key::Text("c".into()), Mods::CTRL), None);
-        assert_eq!(press(Key::Command('2'), cmd), Some(Action::Tab(1)));
-        assert_eq!(press(Key::Command('q'), cmd), None);
     }
 }

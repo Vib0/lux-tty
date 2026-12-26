@@ -197,7 +197,7 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
     let first = line_of(first, 0).key("tabs-first");
     // What is beside the tabs stays in the first line.
     let bar = |inner: El| row().h(BAR).items_center().child(inner);
-    let help = format!("New terminal… ({})", Action::NewTerminal.shortcut());
+    let help = s.hint("New terminal…", Action::NewTerminal);
     let add = icon_button(l, "tab-add", &icons::ADD, &help)
         .on_press(|_: &mut Window, tx: &mut Tx| menu_under(tx, "tab-add", About::New))
         .on_secondary_press(|_: &mut Window, _, tx| menu_under(tx, "tab-add", About::New));
@@ -276,7 +276,7 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
             l,
             "search",
             &icons::SEARCH,
-            &format!("Search hosts and commands ({})", Action::Palette.shortcut()),
+            &s.hint("Search hosts and commands", Action::Palette),
         )
         .on_press(|s: &mut Window, tx: &mut Tx| {
             s.act(Action::Palette, tx)
@@ -285,7 +285,7 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
             l,
             "settings",
             &icons::SETTINGS,
-            &format!("Settings ({})", Action::Settings.shortcut()),
+            &s.hint("Settings", Action::Settings),
         )
         .on_press(|s: &mut Window, tx: &mut Tx| {
             s.act(Action::Settings, tx)
@@ -626,7 +626,7 @@ fn start(s: &Window, l: &'static Look) -> El {
             .role("button")
             .child(icon(symbol, 16.0).color(l.muted))
             .child(text(action.name()).font(BODY).color(l.text).grow(1.0))
-            .child(text(action.shortcut()).font(SMALL).color(l.faint))
+            .child(text(s.shortcut(action)).font(SMALL).color(l.faint))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.act(action, tx))
     };
     col()

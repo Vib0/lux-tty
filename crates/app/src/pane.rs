@@ -149,10 +149,7 @@ const ROOMY: f32 = 360.0;
 
 fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -> El {
     let button = |key: &str, symbol, action: Action| {
-        let help = match action.shortcut() {
-            "" => action.name().to_owned(),
-            keys => format!("{} ({keys})", action.name()),
-        };
+        let help = s.hint(action.name(), action);
         icon_button(l, format!("{key}-{}", id.0), symbol, &help)
             .size(26.0, 26.0)
             .on_press(move |s: &mut Window, tx: &mut Tx| {
