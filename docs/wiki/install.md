@@ -2,24 +2,16 @@
 
 ## Systems
 
-RDP and X11 are Windows only.
-
-[macOS](mac.md) and [Linux](linux.md) have pages of their own.
+RDP and X11 are Windows only. [macOS](mac.md) and [Linux](linux.md) have their own pages.
 
 ## Windows
 
-Lux is for 64-bit Windows 10 and 11. Each [release](https://github.com/Vib0/lux-tty/releases) has two files:
+Windows 10 and 11, 64-bit. Each [release](https://github.com/Vib0/lux-tty/releases) has:
 
-- `Lux-Setup.exe` installs Lux for your account, into `%LOCALAPPDATA%\Programs\Lux`, with an entry in the Start menu, a desktop shortcut if you want one, and an entry under installed apps to remove it.
-- `Lux.exe` is the whole program in one file. Put it in a folder of your own and start it.
+- `Lux-Setup.exe`: installs for your account into `%LOCALAPPDATA%\Programs\Lux`.
+- `Lux.exe`: portable. Put it in a folder and start it.
 
-Neither needs administrator rights, and both update themselves when you say so. An installed and a portable copy share hosts, settings and the safe.
-
-The files are not code signed, so Windows shows "Windows protected your PC" at the first start. Press "More info", then "Run anyway". To check a download, compare its SHA-256 with the one in `SHA256SUMS` of the release:
-
-```powershell
-(Get-FileHash .\Lux.exe).Hash.ToLower()
-```
+Neither needs administrator rights. Both use the same hosts, settings and password safe.
 
 With Scoop:
 
@@ -28,10 +20,20 @@ scoop bucket add lux https://github.com/Vib0/scoop-lux
 scoop install lux-tty
 ```
 
+The files are not code signed, so Windows shows "Windows protected your PC" at the first start. Press "More info", then "Run anyway". To check a download, compare its SHA-256 with `SHA256SUMS` of the release:
+
+```powershell
+(Get-FileHash .\Lux.exe).Hash.ToLower()
+```
+
 ## Updating
 
-Once a day Lux asks GitHub for a newer version. To look by hand, press Ctrl+Shift+P and choose "Updates…", or open Settings. Each update is signed, and Lux installs nothing whose signature does not match ([how that works](https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#updates)). "Look for updates every day" in Settings turns the daily question off.
+Lux checks GitHub for a new version once a day and installs it when you say so. Updates are signed, and a wrong signature is refused ([details](https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#updates)). To check now, press Ctrl+Shift+P and choose "Updates…". "Look for updates every day" in Settings turns the daily check off.
 
 ## Removing Lux
 
-Remove an installed Lux under installed apps in Windows, after closing it. For a portable one, delete `Lux.exe`. Either way your hosts, settings and password safe are in `%APPDATA%\Lux`; the unpacked X server is in `%LOCALAPPDATA%\Lux`. The installer's removal also deletes the unpacked X server. Delete those folders too if you want nothing left. Session logs, if you switched them on, are in the folder `Lux logs` in your documents.
+Close Lux, then remove it under installed apps, or delete the portable `Lux.exe`. These stay behind:
+
+- `%APPDATA%\Lux`: hosts, settings and password safe.
+- `%LOCALAPPDATA%\Lux`: the unpacked X server (the uninstaller removes it).
+- `Lux logs` in your documents, if session logging was on.

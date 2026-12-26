@@ -1,29 +1,30 @@
 # Remote Desktop
 
-A host of the kind "Remote Desktop" opens in a tab. The desktop is shown by Windows' own Remote Desktop control, in a separate process for each tab. It can also open in [a window of its own](#in-a-window-of-its-own).
+Remote Desktop hosts open in a tab, like SSH hosts. To use a separate window instead, turn on "Open in separate window" in the host's settings. Windows only.
 
-If the host has an Identity, Lux signs in with it. Otherwise it asks for the user and the password. After a wrong password you can try again, three times in all.
-
-- Ctrl+Alt+Left, or a click on the pane's header, brings the keyboard back to Lux.
-- The keyboard button in the header has Ctrl+Alt+Del.
-- The button with four arrows is full screen. The bar at the top of the screen leads out again.
+With an Identity, Lux signs in by itself. Without one it asks for user and password, with three tries.
 
 Certificate warnings come from Windows. Don't continue past one you don't expect.
 
+## Keys and buttons
+
+- Ctrl+Alt+Left, or a click on the pane's header, returns the keyboard to Lux.
+- The keyboard button in the header sends Ctrl+Alt+Del.
+- The full screen button is in the header too. Leave through the bar at the top of the screen.
+
 ## Size
 
-The desktop follows the size of the pane. Some servers, such as a Windows older than 8.1, can't change it while connected. Lux then connects again once the window rests, and your programs there normally stay open. The buttons in the pane's header:
+The desktop follows the size of the pane. On servers that can't resize while connected, such as Windows older than 8.1, Lux reconnects. Programs on the server normally keep running.
 
-- **Fit the desktop to the window now** is for when the size looks wrong. If it still does, press it again: Lux then starts a new connection, which may ask for the password.
-- **Dynamic resolution** is on for a new host: the desktop follows the window.
-- **Switched off**, Lux only enlarges the picture: it keeps the desktop's size and never connects again for it. Choose it for a server that opens a new session at every size (xrdp can be set up so), or that asks for a code at every sign-in. Lux remembers it for the host.
+- **Dynamic resolution** is on by default. Off, Lux scales the picture and never reconnects for size. Use that for servers that start a new session at every size (some xrdp setups) or ask for a code at every sign-in. Saved per host.
+- **Resize now** fixes a wrong size. Pressed again, it reconnects and may ask for the password.
 
-## What is shared
+## Clipboard and devices
 
-Drives, printers, ports, smart cards, the microphone and your location are never shared.
+The clipboard is shared while the desktop is open. Whoever controls the server can read what you copy, passwords included, and text copied in one desktop can reach other open ones. To stop it, use the clipboard button in the header (reconnects) or switch off "Clipboard sharing" for the host.
 
-The clipboard is shared while the desktop is open. Whoever controls that computer can read what you copy, passwords included, and what one desktop copies can reach the other open ones. To stop that for a host, press the clipboard button in the pane's header, which connects again, or switch off "Clipboard sharing" in the host's dialog.
+Drives, printers, ports, smart cards, microphone and location are never shared.
 
 ## In a window of its own
 
-Turn on "Open in separate window" in the host's dialog to use Windows' own Remote Desktop (`mstsc`) in place of a tab. If the host has an Identity, Lux then lends the password to Windows' credential store and removes it when Remote Desktop closes, or after 30 seconds. Without one, Windows asks. A password you saved in Windows yourself for that computer is used instead, and never replaced. That program has its own setting for the clipboard.
+"Open in separate window" uses Windows' Remote Desktop (`mstsc`), which has its own clipboard setting. With an Identity, Lux puts the password into Windows' credential store and removes it when Remote Desktop closes, or after 30 seconds. A password you saved in Windows for that computer is used instead and never replaced.

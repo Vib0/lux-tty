@@ -58,21 +58,21 @@
 <h2 id="a-saved-host">A saved host</h2>
 <p>Press Ctrl+Shift+N, or right click the host list and choose "New host…". Only the address is required. Kind is SSH, Remote Desktop or VNC. Double click the host to connect.</p>
 <h2 id="the-servers-key">The server's key</h2>
-<p>A server Lux has not seen shows its key before anything is sent. Compare it with the server's if you can. Known keys are kept in <code>~/.ssh/known_hosts</code>, which OpenSSH uses too.</p>
-<p>If a known server's key has changed, Lux does not connect and sends no user name or password. The page that says so lets you replace the key. Do that only if you know why it changed. The old list is kept as <code>known_hosts.old</code>.</p>
+<p>Lux shows the key of an unknown server before anything is sent. Verify it if you can. Keys are stored in <code>~/.ssh/known_hosts</code>, shared with OpenSSH.</p>
+<p>If a known key has changed, Lux does not connect and sends no credentials. Replace the key only if you know why it changed. The old list is kept as <code>known_hosts.old</code>.</p>
 <h2 id="signing-in">Signing in</h2>
 <p>Lux tries, in this order:</p>
 <ol type="1">
-<li>Keys from the SSH agent (Windows' own or Pageant).</li>
-<li>The host's key file, or else <code>id_ed25519</code>, <code>id_ecdsa</code> and <code>id_rsa</code> in <code>~/.ssh</code>. A certificate beside a key (<code>-cert.pub</code>) is used too. PuTTY's <code>.ppk</code> files work as they are.</li>
-<li>Whatever the server asks for: a password, or its own questions such as a one-time code.</li>
+<li>Keys from the SSH agent (Windows or Pageant).</li>
+<li>The host's key file, otherwise <code>id_ed25519</code>, <code>id_ecdsa</code> and <code>id_rsa</code> in <code>~/.ssh</code>. Certificates (<code>-cert.pub</code>) and PuTTY <code>.ppk</code> files work.</li>
+<li>A password or other prompts from the server, such as a one-time code.</li>
 </ol>
-<p>At most five keys are offered, because servers hang up after about six failures. If you have more, choose the right key file for the host.</p>
-<p>When a server asks for a password, choose one of the identities in your <a href="passwords.html">password safe</a>, or type a user name and password. Once you are signed in with what you typed, Lux offers to save it as an identity, and sets up the safe with you the first time. Nothing is saved unless you say so. "Never for this server" stops the offer for that host.</p>
+<p>At most five keys are offered, because servers hang up after about six failures. With more keys, set the key file for the host.</p>
+<p>At a password prompt, pick an identity from the <a href="passwords.html">password safe</a> or type user and password. After a successful sign-in Lux offers to save them. "Never for this server" stops the offer.</p>
 <h2 id="going-through-another-host">Going through another host</h2>
-<p>Fill in "Jump host" with the name of another host in your list, or <code>user@gateway</code>.</p>
+<p>Set "Jump host" to the name of a saved host, or <code>user@gateway</code>.</p>
 <h2 id="outdated-encryption">Outdated encryption</h2>
-<p>A server that only offers outdated encryption (SHA-1 signatures, CBC ciphers) is refused. "Allow outdated encryption", under "More…" in the host's dialog, lets it in for that host. Someone between you and the server could break that encryption.</p>
+<p>Servers that only offer SHA-1 signatures or CBC ciphers are refused. "Allow outdated encryption" (under "More…" in the host's settings) permits them for that host. That encryption can be broken by someone in between.</p>
 </main>
 </div>
 <script src="search.js"></script>

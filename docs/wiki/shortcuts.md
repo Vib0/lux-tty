@@ -1,6 +1,6 @@
 # Shortcuts
 
-Plain Ctrl is left to the terminal, so most of Lux's shortcuts use Ctrl+Shift. Ctrl+Shift+P finds every command. On a Mac most of them use ⌘: see [Mac](mac.md).
+Plain Ctrl goes to the terminal, so most shortcuts use Ctrl+Shift. Ctrl+Shift+P finds every command. For ⌘ shortcuts, see [Mac](mac.md).
 
 | Keys | |
 | --- | --- |
@@ -31,6 +31,6 @@ Ctrl+F filters the folder by name. Escape shows all again.
 
 ## In the editor
 
-Ctrl+S saves, Ctrl+F finds, F3 and Shift+F3 go to the next and previous place, Ctrl+H replaces. Vim keys keep `:%s`, and nano keys use Alt+R. Choose the keys in Settings.
+Ctrl+S saves, Ctrl+F finds, F3 and Shift+F3 go to the next and previous place, Ctrl+H replaces. With Vim keys, replace with `:%s`; with nano keys, Alt+R. Choose the keys in Settings.
 
 The shortcuts can't be changed.

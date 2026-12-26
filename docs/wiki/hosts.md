@@ -2,23 +2,23 @@
 
 ## The list
 
-Hosts are in folders in the sidebar. The search above the list finds them. Select several with Ctrl or Shift, then drag them to a folder, or right click to connect, move, tag or delete them. Ctrl+Z in the list takes the last move or delete back.
+Folders in the sidebar hold the hosts, and the search above finds them. Select several with Ctrl or Shift to drag them to a folder, connect, move, tag or delete them. Ctrl+Z undoes a move or delete.
 
-Right click a host for Connect, "Edit…", "Duplicate…", "Move to…", "Identity…", "Tag" and "Copy address".
+Right click a host for "Connect", "Edit…", "Duplicate…", "Move to…", "Identity…", "Tag" and "Copy address". Rest the pointer on it to see address, tag and system.
 
-"Identity…" on a folder sets the identity for the hosts that are in it now. A host you add later needs it set again.
+"Identity…" on a folder applies to the hosts in it now, not to ones added later.
 
 ## Reachability
 
-Rest on a host to see its address, tag and system. A red ring marks one that Lux could not reach when you last connected, or whose connection was lost.
+A red ring marks a host whose last connection failed or was lost.
 
-Lux doesn't ask hosts by itself. If you turn on "Reachability check" in Settings, a dot marks a host that answers and a red ring one that does not, for the folders that are open. Lux opens a connection to the port, sends nothing and closes it. In a network that watches for port scans, leave it off.
+"Reachability check" in Settings is off by default. It marks hosts in open folders with a dot (answers) or a red ring (does not) by opening their port and closing it again, sending nothing. Leave it off in networks that watch for port scans.
 
 ## Tags and production
 
-A host has one tag or none. `prod`, `test` and `home` exist from the start, and you can add your own with a name and a colour. Each tag can count as production.
+A host has one tag or none. `prod`, `test` and `home` are built in. You can add your own with a name and colour, and mark any tag as production.
 
-On a production host, terminals and open files get a red frame. In the list and the tabs, production has no colour of its own. Closing a terminal there that still runs something asks first ("Confirm closing on production hosts" in Settings). On any host, Lux asks before several lines are pasted where they would run at once.
+On a production host, terminals and open files get a red frame, and closing a terminal that still runs something asks first ("Confirm closing on production hosts"). On every host, Lux asks before pasting several lines that would run at once.
 
 ## Automation
 
@@ -39,8 +39,8 @@ Leave out `--dry-run` to write. It needs Python 3.11 or newer.
 
 ## Local shells
 
-The group "Local" lists this computer's shells and each WSL distribution, with its logo. Right click one to remove it, and add it again with New host, "Local". The + button asks what to open. Ctrl+Shift+T (Cmd+T on a Mac) opens the usual shell at once. PowerShell and Command Prompt also open as administrator, through the Windows prompt, in a window of their own.
+The "Local" group lists this computer's shells and WSL distributions. Right click one to remove it. Add it again with "New host…", "Local". The + button asks what to open, and Ctrl+Shift+T (⌘T on a Mac) opens the default shell. PowerShell and Command Prompt can also open as administrator, in their own window.
 
 ## Pinned hosts
 
-"Pin to top" in a host's menu keeps it above everything else. It stays in its folder. It works for several selected hosts too.
+"Pin to top" in a host's menu keeps it above everything else, while it also stays in its folder. This works for several selected hosts too.

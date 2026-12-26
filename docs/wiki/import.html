@@ -53,42 +53,42 @@
 </nav>
 <main>
 <h1 id="importing-hosts">Importing hosts</h1>
-<p>Press Ctrl+Shift+P and choose "Import file…". Lux works out from the content which program the file is from. It asks before adding anything, and says what it left out. <strong>Passwords are never read.</strong></p>
+<p>Press Ctrl+Shift+P and choose "Import file…". Lux detects the format, asks before adding and lists what it skipped. <strong>Passwords are never read.</strong></p>
 <table>
 <thead>
 <tr class="header">
 <th>From</th>
-<th>What to give Lux</th>
+<th>File</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td>MobaXterm</td>
-<td>In MobaXterm, right click the sessions folder and choose "Export sessions from this folder". Or give it <code>MobaXterm.ini</code>. SSH, Remote Desktop and VNC sessions are taken</td>
+<td>"Export sessions from this folder" (right click the sessions folder), or <code>MobaXterm.ini</code>. SSH, Remote Desktop and VNC sessions</td>
 </tr>
 <tr class="even">
 <td>PuTTY, KiTTY</td>
-<td>On Windows, "Import from PuTTY" reads this PC's sessions. Or a <code>.reg</code> export</td>
+<td>"Import from PuTTY" (Windows), or a <code>.reg</code> export</td>
 </tr>
 <tr class="odd">
 <td>WinSCP</td>
-<td><code>WinSCP.ini</code>, or a <code>.reg</code> export</td>
+<td><code>WinSCP.ini</code> or a <code>.reg</code> export</td>
 </tr>
 <tr class="even">
 <td>SecureCRT</td>
-<td>Its XML export</td>
+<td>XML export</td>
 </tr>
 <tr class="odd">
 <td>mRemoteNG</td>
-<td>Its connections XML</td>
+<td>Connections XML</td>
 </tr>
 <tr class="even">
 <td>Remote Desktop Connection Manager</td>
-<td>Its <code>.rdg</code> file</td>
+<td><code>.rdg</code></td>
 </tr>
 <tr class="odd">
 <td>Devolutions Remote Desktop Manager</td>
-<td>An <code>.rdm</code> or CSV export, not JSON</td>
+<td><code>.rdm</code> or CSV export, not JSON</td>
 </tr>
 <tr class="even">
 <td>Remote Desktop</td>
@@ -96,30 +96,30 @@
 </tr>
 <tr class="odd">
 <td>Ansible</td>
-<td>An inventory in INI form (not YAML)</td>
+<td>INI inventory, not YAML</td>
 </tr>
 <tr class="even">
 <td>OpenSSH</td>
-<td>"Import SSH config" reads <code>~/.ssh/config</code> and the files it includes</td>
+<td>"Import SSH config" reads <code>~/.ssh/config</code> and its includes</td>
 </tr>
 <tr class="odd">
 <td>Anything else</td>
-<td>A CSV table, or a list with one <code>user@host:port</code> on each line</td>
+<td>CSV, or one <code>user@host:port</code> per line</td>
 </tr>
 </tbody>
 </table>
-<p>In a CSV table, the first line names the columns. Lux knows the usual names, such as name, address, port, user, folder, tag, jump, key and protocol. It passes over any other column, password columns included.</p>
+<p>A CSV file needs a header line, with names such as name, address, port, user, folder, tag, jump, key and protocol. Other columns are ignored.</p>
 <h2 id="what-is-not-taken-over">What is not taken over</h2>
 <ul>
-<li>Passwords, encrypted or not. Add them to the <a href="passwords.html">password safe</a> afterwards. A whole folder of hosts can be given one Identity at once.</li>
-<li>Entries of other kinds, such as Telnet or serial sessions.</li>
+<li>Passwords, encrypted or not. Add them to the <a href="passwords.html">password safe</a>. One Identity can be set for a whole folder.</li>
+<li>Other session types, such as Telnet or serial.</li>
 <li>Key files on network drives.</li>
-<li>From SSH config: <code>Match</code> blocks, settings Lux has no equivalent for, and forwarded ports that would listen to other computers.</li>
-<li>From <code>.rdp</code> files: the Remote Desktop gateway and RemoteApp.</li>
+<li>SSH config: <code>Match</code> blocks, unsupported settings, and forwarded ports that listen for other computers.</li>
+<li><code>.rdp</code> files: Remote Desktop gateway and RemoteApp.</li>
 </ul>
-<p>An import never switches on outdated encryption.</p>
+<p>An import never enables outdated encryption.</p>
 <h2 id="exporting">Exporting</h2>
-<p>"Export hosts as a table…" writes a CSV file that Excel opens and Lux reads again. For everything else as well, see <a href="moving.html">Moving to another computer</a>.</p>
+<p>"Export hosts as a table…" writes a CSV file for Excel or for importing again. For a full backup, see <a href="moving.html">Moving to another computer</a>.</p>
 </main>
 </div>
 <script src="search.js"></script>
