@@ -1,0 +1,32 @@
+# Example host list for automation. In daily use, Lux writes this file itself.
+# Only `address` has to be there. Passwords never go in this file.
+
+# A server
+[[host]]
+name = "web-1"
+folder = "Work"
+address = "192.0.2.11"
+user = "deploy"
+tag = "prod"
+
+# Reached through another host
+[[host]]
+name = "gate"
+folder = "Work"
+address = "gate.example.com"
+user = "me"
+
+[[host]]
+name = "db-1"
+folder = "Work"
+address = "10.0.0.5"
+user = "admin"
+jump = "gate"
+
+# Remote Desktop
+[[host]]
+name = "office-pc"
+folder = "Home"
+protocol = "rdp"
+address = "192.0.2.30"
+user = "me"

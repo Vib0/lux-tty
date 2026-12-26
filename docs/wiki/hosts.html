@@ -63,14 +63,17 @@
 <h2 id="tags-and-production">Tags and production</h2>
 <p>A host has one tag or none. <code>prod</code>, <code>test</code> and <code>home</code> exist from the start, and you can add your own with a name and a colour. Each tag can count as production.</p>
 <p>On a production host, terminals and open files get a red frame. In the list and the tabs, production has no colour of its own. Closing a terminal there that still runs something asks first ("Confirm closing on production hosts" in Settings). On any host, Lux asks before several lines are pasted where they would run at once.</p>
-<h2 id="the-host-list-is-a-text-file">The host list is a text file</h2>
-<p>It is <code>%APPDATA%\Lux\config\hosts.toml</code>, and on Linux <code>~/.config/lux/hosts.toml</code>. It holds names and addresses, never passwords. You can edit it, or let a script write it from an inventory:</p>
+<h2 id="automation">Automation</h2>
+<p>The host list is a text file, <code>hosts.toml</code>, meant for scripts, inventories and AI agents. You don't write it by hand: Lux does when you add hosts.</p>
+<p>With an Ansible inventory or a CSV file, <a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/lux-hosts.py"><code>lux-hosts.py</code></a> keeps one folder in step:</p>
+<pre class="sh"><code>ansible-inventory -i inventory.yml --list &gt; inventory.json
+python lux-hosts.py inventory.json --folder Ansible --dry-run</code></pre>
+<p>Leave out <code>--dry-run</code> to write. It needs Python 3.11 or newer.</p>
 <ul>
-<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/README.md">How Lux treats the file</a></li>
-<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md">Every field</a></li>
-<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md">Building it from Ansible, CSV or a script</a></li>
+<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md">Automation guide</a>, with rules for scripts and agents</li>
+<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md">Fields</a> and <a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/examples/hosts.toml">an example</a></li>
+<li><a href="https://github.com/Vib0/lux-tty/blob/main/docs/hosts/README.md">Location and how Lux reads it</a></li>
 </ul>
-<p>When you change a host in Lux, the whole file is written again, and your comments in it are lost.</p>
 <h2 id="local-shells">Local shells</h2>
 <p>The group "Local" lists this computer's shells and each WSL distribution, with its logo. Right click one to remove it, and add it again with New host, "Local". The + button asks what to open. Ctrl+Shift+T (Cmd+T on a Mac) opens the usual shell at once. PowerShell and Command Prompt also open as administrator, through the Windows prompt, in a window of their own.</p>
 <h2 id="pinned-hosts">Pinned hosts</h2>

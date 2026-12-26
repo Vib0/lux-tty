@@ -20,15 +20,22 @@ A host has one tag or none. `prod`, `test` and `home` exist from the start, and 
 
 On a production host, terminals and open files get a red frame. In the list and the tabs, production has no colour of its own. Closing a terminal there that still runs something asks first ("Confirm closing on production hosts" in Settings). On any host, Lux asks before several lines are pasted where they would run at once.
 
-## The host list is a text file
+## Automation
 
-It is `%APPDATA%\Lux\config\hosts.toml`, and on Linux `~/.config/lux/hosts.toml`. It holds names and addresses, never passwords. You can edit it, or let a script write it from an inventory:
+The host list is a text file, `hosts.toml`, meant for scripts, inventories and AI agents. You don't write it by hand: Lux does when you add hosts.
 
-- [How Lux treats the file](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/README.md)
-- [Every field](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md)
-- [Building it from Ansible, CSV or a script](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md)
+With an Ansible inventory or a CSV file, [`lux-hosts.py`](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/lux-hosts.py) keeps one folder in step:
 
-When you change a host in Lux, the whole file is written again, and your comments in it are lost.
+```sh
+ansible-inventory -i inventory.yml --list > inventory.json
+python lux-hosts.py inventory.json --folder Ansible --dry-run
+```
+
+Leave out `--dry-run` to write. It needs Python 3.11 or newer.
+
+- [Automation guide](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md), with rules for scripts and agents
+- [Fields](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md) and [an example](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/examples/hosts.toml)
+- [Location and how Lux reads it](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/README.md)
 
 ## Local shells
 
