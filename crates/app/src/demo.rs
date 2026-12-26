@@ -1726,6 +1726,32 @@ mod tests {
     }
 
     #[test]
+    fn arrows_in_the_search_choose_what_enter_opens() {
+        use rune::Key;
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        let search = |run: &mut Runtime<Window>, words: &str, keys: &[Key]| {
+            let (words, keys) = (words.to_owned(), keys.to_vec());
+            run.update(move |s, tx| {
+                s.sidebar.filter = crate::state::field(&words);
+                for key in keys {
+                    let mods = rune::Mods::NONE;
+                    s.filter_key(&rune::KeyEvent { key, mods }, tx);
+                }
+            });
+            run.state.focused_pane().unwrap().host().map(|h| h.id)
+        };
+        let best = search(&mut run, "web", &[Key::Enter]);
+        let down = search(&mut run, "web", &[Key::Down, Key::Enter]);
+        let up = search(&mut run, "web", &[Key::Up, Key::Enter]);
+        assert!(down != best || up != best, "another match was opened");
+        let keys = [Key::Down, Key::Down, Key::Up, Key::Up, Key::Enter];
+        assert_eq!(search(&mut run, "web", &keys), best, "and back again");
+        let again = search(&mut run, "web", &[Key::Enter]);
+        assert_eq!(again, best, "a new search begins at the best match");
+    }
+
+    #[test]
     fn a_pinned_host_is_above_the_shells_and_folders() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         let mut run = with_tabs(&threads);
