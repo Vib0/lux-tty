@@ -8,7 +8,7 @@ After connecting, the sidebar shows the files of the host or container. "Hosts" 
 - Right click a file for "Download…", "Copy path", "Rename…", "Permissions…" and "Delete…".
 - Sort by name, date or size.
 - Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.
-- The list follows `cd`, but not inside `tmux` or `screen`. After `sudo -i` or `su`, use the shield first: it opens the files as root through `sudo`.
+- The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. Use it after `sudo -i` or `su`.
 
 A replaced file keeps its owner and permissions. During the upload the old content is kept as `name.bak` and restored if the upload fails.
 

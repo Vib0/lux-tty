@@ -23,6 +23,7 @@
 <li><a href="install.html">Installing and updating</a></li>
 <li><a href="first-connection.html">First connection</a></li>
 <li><a href="import.html">Importing hosts</a></li>
+<li><a href="migrate-with-ai.html">Migrate with AI</a></li>
 </ul>
 <p>Using it</p><ul>
 <li><a href="hosts.html">Hosts and tags</a></li>
@@ -60,7 +61,7 @@
 <li>Right click a file for "Download…", "Copy path", "Rename…", "Permissions…" and "Delete…".</li>
 <li>Sort by name, date or size.</li>
 <li>Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.</li>
-<li>The list follows <code>cd</code>, but not inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code> or <code>su</code>, use the shield first: it opens the files as root through <code>sudo</code>.</li>
+<li>The list follows <code>cd</code>, but not inside <code>tmux</code> or <code>screen</code>. The shield button opens the files as root through <code>sudo</code>. Use it after <code>sudo -i</code> or <code>su</code>.</li>
 </ul>
 <p>A replaced file keeps its owner and permissions. During the upload the old content is kept as <code>name.bak</code> and restored if the upload fails.</p>
 <p>A new file over 256 KB is named <code>name.part</code> until complete. If the connection breaks, Lux tells you what was left and removes it when the terminal reconnects, provided the file is still the start of your upload.</p>

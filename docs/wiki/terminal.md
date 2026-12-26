@@ -3,7 +3,7 @@
 The terminal uses Ghostty's engine.
 
 - Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, `$SHELL`.
-- Font: any installed font, including Nerd Fonts. Settings, "Font".
+- Font: any installed font, including Nerd Fonts. Choose it under Settings, Terminal, "Font".
 - Text size: Ctrl and plus, minus or the mouse wheel. Ctrl+0 resets.
 - Find: Ctrl+Shift+F searches the scrollback (24 MB per terminal). Enter goes to older matches, Shift+Enter to newer ones.
 - Links: hold Ctrl over a web address to see where it really goes, then click.

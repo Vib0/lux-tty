@@ -33,6 +33,7 @@ python lux-hosts.py inventory.json --folder Ansible --dry-run
 
 Leave out `--dry-run` to write. It needs Python 3.11 or newer.
 
+- [Migrate with AI](migrate-with-ai.md), with prompts to copy
 - [Automation guide](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/generate.md), with rules for scripts and agents
 - [Fields](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/fields.md) and [an example](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/examples/hosts.toml)
 - [Location and how Lux reads it](https://github.com/Vib0/lux-tty/blob/main/docs/hosts/README.md)

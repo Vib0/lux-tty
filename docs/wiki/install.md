@@ -1,8 +1,6 @@
 # Installing and updating
 
-## Systems
-
-RDP and X11 are Windows only. [macOS](mac.md) and [Linux](linux.md) have their own pages.
+This page is about Windows. [macOS](mac.md) and [Linux](linux.md) have their own pages.
 
 ## Windows
 

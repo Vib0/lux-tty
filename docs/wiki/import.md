@@ -1,6 +1,6 @@
 # Importing hosts
 
-Press Ctrl+Shift+P and choose "Import file…". Lux detects the format, asks before adding and lists what it skipped. **Passwords are never read.**
+Press Ctrl+Shift+P and choose "Import file…". Lux detects the format, asks before adding and lists what it skipped. **Passwords are never read.** If your inventory is listed elsewhere, see [Migrate with AI](migrate-with-ai.md).
 
 | From | File |
 | --- | --- |

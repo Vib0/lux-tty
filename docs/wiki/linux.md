@@ -14,4 +14,4 @@ To check a download: `sha256sum -c --ignore-missing SHA256SUMS`.
 
 Not on Linux: [Remote Desktop](remote-desktop.md), [X11](x11.md), in-app updates and "Import from PuTTY" (`.reg` exports still import).
 
-Files are in `~/.config/lux`.
+Lux keeps its files in `~/.config/lux`.

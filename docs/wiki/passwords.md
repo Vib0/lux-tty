@@ -2,7 +2,7 @@
 
 ## The safe
 
-"Password safe" below the hosts holds identities: name, user, password and the servers they are used for. Set one as a host's "Identity". For several hosts, select them, right click, "Identity…".
+The password safe, below the host list, holds identities: name, user, password and the servers they are used for. Set one as a host's "Identity". For several hosts, select them, right click, "Identity…".
 
 - After you sign in with a typed password, Lux offers to save it. Until you answer, it is only in memory.
 - One user can have several identities. If a saved password is refused, you can update it or save a new identity.
