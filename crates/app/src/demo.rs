@@ -2231,6 +2231,32 @@ mod tests {
     }
 
     #[test]
+    fn the_scroll_bar_ends_with_the_terminal() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        let id = run.state.tabs[0].focus;
+        run.state.active = 0;
+        let (total, len) = (200_000, 40);
+        let mut thumb = |offset: u64| {
+            run.update(move |s, _| {
+                let pane = s.panes.get_mut(&id).unwrap();
+                let bar = &mut pane.screen.as_mut().unwrap().scrollbar;
+                (bar.total, bar.offset, bar.len) = (total, offset, len);
+            });
+            (0..5).for_each(|_| _ = run.frame(0.016));
+            let [_, top, _, room] = run.presented(&format!("term-{}", id.0)).unwrap().0;
+            let key = format!("scroll-thumb-{}", id.0);
+            let [_, y, _, h] = run.presented(&key).unwrap().0;
+            assert!((h - 20.0).abs() < 0.5, "{h}");
+            assert!(y >= top && y + h <= top + room, "{y} in {top}, {room}");
+            (y - top) / (room - h)
+        };
+        assert!(thumb(0) < 0.02);
+        assert!((thumb(total / 2) - 0.5).abs() < 0.02);
+        assert!(thumb(total - len - 1) > 0.98);
+    }
+
+    #[test]
     fn a_narrow_pane_shows_its_whole_name() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         let mut run = with_tabs(&threads);
