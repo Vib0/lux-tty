@@ -259,6 +259,7 @@ fn sane(mut settings: Settings) -> Settings {
         true => settings.font_size.clamp(8.0, 32.0),
         false => usual.font_size,
     };
+    settings.scrollback = settings.scrollback.clamp(1, 1024);
     settings.lock_after = settings.lock_after.clamp(1, 60);
     // A line end would run a command that is only to be typed.
     settings

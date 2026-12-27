@@ -36,7 +36,7 @@ fn run(script: &str) -> Run {
     };
     let wire = spawn_local(&shell, SIZE).unwrap();
     let (tx, updates) = channel();
-    let session = Session::start(wire, SIZE, &theme(), move |u| drop(tx.send(u))).unwrap();
+    let session = Session::start(wire, SIZE, &theme(), 1 << 20, move |u| drop(tx.send(u))).unwrap();
     Run {
         session,
         updates,

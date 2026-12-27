@@ -85,6 +85,8 @@ pub const SCENES: &[Scene] = &[
     }),
     ("drag", dragged),
     ("many-tabs", |s| tabs(s, 40)),
+    ("long-names", long_names),
+    ("container", container),
     ("drag-light", |s| {
         s.dark = false;
         s.settings.appearance = Appearance::Light;
@@ -1007,6 +1009,49 @@ fn tabs(s: &mut Window, count: usize) {
     s.settings.sidebar_files = false;
     if let Some(id) = s.library.by_title("pi").map(|h| h.id) {
         s.sidebar.picks.only(crate::picks::Selected::Host(id));
+    }
+}
+
+/// Hosts with names that are longer than a tab usually is.
+fn long_names(s: &mut Window) {
+    work(s);
+    s.tabs.truncate(2);
+    s.active = 0;
+    for (name, address) in [
+        ("backup-frankfurt-nas-02", "192.0.2.20"),
+        ("monitoring.internal.example.com", "192.0.2.21"),
+    ] {
+        let host = Host {
+            name: name.into(),
+            address: address.into(),
+            ..Host::default()
+        };
+        let empty = screen(s, 80, 24, "", None);
+        s.open_picture(Source::Remote(Box::new(host)), empty, None);
+    }
+}
+
+/// Two containers side by side, one with a user of its own.
+fn container(s: &mut Window) {
+    guests(s);
+    s.tabs.clear();
+    s.panes.clear();
+    s.tab_room = tab_room();
+    let Some(host) = s.library.by_title("nas").cloned() else {
+        return;
+    };
+    let guests = s.finds.of(&host).map(|found| found.guests.clone());
+    let guests = guests.unwrap_or_default();
+    let running = guests.into_iter().filter(|g| g.name != "adguard");
+    let titles = ["root@homebridge: ~", "www-data@nextcloud: /var/www"];
+    for (at, (guest, title)) in running.zip(titles).enumerate() {
+        let prompt = format!("{title}$ ");
+        let shown = screen(s, 60, 30, &prompt, None);
+        let source = Source::Guest(Box::new(host.clone()), Box::new(guest));
+        let id = s.open_picture(source, shown, (at > 0).then_some(true));
+        if let Some(pane) = s.panes.get_mut(&id) {
+            pane.title = title.into();
+        }
     }
 }
 
@@ -2150,6 +2195,65 @@ mod tests {
             hosts.iter().filter(ssh).count()
         );
         assert!(hosts.len() > run.state.picked_to_connect().len());
+    }
+
+    #[test]
+    fn tab_goes_from_a_new_password_to_its_repetition() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        run.update(|s, tx| {
+            s.dialog = Some(crate::safe::first_one());
+            tx.focus_when_shown(s.first(), false);
+        });
+        (0..30).for_each(|_| _ = run.frame(0.016));
+        let mut press = |keys: &[(Key, bool)]| {
+            for (key, shift) in keys {
+                let mods = rune::Mods {
+                    shift: *shift,
+                    ..Default::default()
+                };
+                let key = key.clone();
+                run.key(rune::KeyEvent { key, mods });
+                run.frame(0.016);
+            }
+            let Some(Dialog::Safe(form)) = &run.state.dialog else {
+                panic!("the dialog closed");
+            };
+            form.typed_new().map(str::to_owned)
+        };
+        let text = |text: &str| (Key::Text(text.into()), false);
+        let typed = press(&[text("seven"), (Key::Tab, false), text(" "), text("x")]);
+        assert_eq!(typed, ["seven", " x"]);
+        // The button is still there for the keyboard, one step back.
+        let typed = press(&[(Key::Tab, true), text(" ")]);
+        assert_ne!(typed[0], "seven");
+        assert!(typed[0].len() > 20 && typed[1].is_empty(), "{typed:?}");
+    }
+
+    #[test]
+    fn the_scroll_bar_ends_with_the_terminal() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        let id = run.state.tabs[0].focus;
+        run.state.active = 0;
+        let (total, len) = (200_000, 40);
+        let mut thumb = |offset: u64| {
+            run.update(move |s, _| {
+                let pane = s.panes.get_mut(&id).unwrap();
+                let bar = &mut pane.screen.as_mut().unwrap().scrollbar;
+                (bar.total, bar.offset, bar.len) = (total, offset, len);
+            });
+            (0..5).for_each(|_| _ = run.frame(0.016));
+            let [_, top, _, room] = run.presented(&format!("term-{}", id.0)).unwrap().0;
+            let key = format!("scroll-thumb-{}", id.0);
+            let [_, y, _, h] = run.presented(&key).unwrap().0;
+            assert!((h - 20.0).abs() < 0.5, "{h}");
+            assert!(y >= top && y + h <= top + room, "{y} in {top}, {room}");
+            (y - top) / (room - h)
+        };
+        assert!(thumb(0) < 0.02);
+        assert!((thumb(total / 2) - 0.5).abs() < 0.02);
+        assert!(thumb(total - len - 1) > 0.98);
     }
 
     #[test]

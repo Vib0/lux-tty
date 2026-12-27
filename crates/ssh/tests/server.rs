@@ -1328,6 +1328,112 @@ async fn a_server_without_questions_gets_the_password() {
     assert_eq!(person.asked()[1..], ["Password for nobody"]);
 }
 
+/// Its agent has more keys than a server without PAM lets anyone try. The agent is found through the
+/// environment, so the test runs itself again with one of its own.
+#[tokio::test]
+async fn many_refused_keys_leave_a_try_for_the_password() {
+    const INSIDE: &str = "TTY_TEST_AGENT_INSIDE";
+    if std::env::var_os(INSIDE).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("agent");
+        let mut agent = Command::new("ssh-agent");
+        agent.arg("-D").arg("-a").arg(&socket).stdout(Stdio::null());
+        let Ok(mut agent) = agent.spawn() else {
+            eprintln!("skipped: no ssh-agent");
+            return;
+        };
+        let start = Instant::now();
+        while !socket.exists() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let run = |program: &mut Command| {
+            let program = program.env("SSH_AUTH_SOCK", &socket);
+            program.env("HOME", dir.path()).status().unwrap().success()
+        };
+        let mut added = true;
+        for at in 0..7 {
+            let key = dir.path().join(format!("key{at}"));
+            keygen(&key, "ed25519", "");
+            added &= run(Command::new("ssh-add").arg("-q").arg(key));
+        }
+        let name = "many_refused_keys_leave_a_try_for_the_password";
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        let passed = run(again
+            .args([name, "--exact", "--nocapture"])
+            .env(INSIDE, "1"));
+        let _ = agent.kill();
+        let _ = agent.wait();
+        assert!(added && passed);
+        return;
+    }
+    let person = Person::who_types(&[]);
+    let sign_in = async |settings: &str, user: &str| {
+        let server = Server::start(settings)?;
+        let mut host = server.host("key");
+        host.user = user.into();
+        host.key_file.clear();
+        let refused = server.open(vec![host], &person).await.err();
+        let log = fs::read_to_string(server.at("log")).unwrap();
+        let connections = log.matches("Too many authentication failures").count();
+        Some((refused, person.asked(), connections))
+    };
+    let Some((refused, asked, hung_up)) = sign_in("", "nobody").await else {
+        return;
+    };
+    assert!(matches!(refused, Some(Error::Cancelled)), "{refused:?}");
+    // About the server's key only once.
+    assert_eq!(asked[1..], ["Password for nobody"]);
+    assert_eq!(hung_up, 1);
+
+    // A server that only takes keys is not asked again.
+    let keys = "PasswordAuthentication no\nKbdInteractiveAuthentication no";
+    let (refused, asked, _) = sign_in(keys, "nobody").await.unwrap();
+    assert!(
+        matches!(refused, Some(Error::Refused { untried: 2, .. })),
+        "{refused:?}"
+    );
+    assert_eq!(asked.len(), 1);
+
+    // The password that is typed on the second connection signs in.
+    let Some((user, password)) = account() else {
+        return;
+    };
+    for settings in [
+        "",
+        "KbdInteractiveAuthentication no",
+        "KbdInteractiveAuthentication no\nMaxAuthTries 3",
+        "UsePAM yes\nPasswordAuthentication no",
+    ] {
+        let server = Server::start(settings).unwrap();
+        let mut host = server.host("key");
+        host.user = user.clone();
+        host.key_file.clear();
+        let person = Person::who_types(&[password]);
+        server.open(vec![host.clone()], &person).await.unwrap();
+        assert_eq!(person.asked().len(), 2, "{settings}");
+        // A wrong one can be the last failure of the first connection.
+        let person = Person::who_types(&["wrong", password]);
+        server.open(vec![host.clone()], &person).await.unwrap();
+        assert_eq!(person.asked().len(), 2, "{settings}");
+        // Also a kept one, unasked.
+        let mut person = Person::who_types(&[]);
+        person.keeps = Some((user.clone(), password));
+        server.open(vec![host.clone()], &person).await.unwrap();
+        assert_eq!(person.asked(), [""; 0], "{settings}");
+        // One that is wrong is sent once, and not again on the second connection.
+        let failures = || {
+            let log = fs::read_to_string(server.at("log")).unwrap();
+            log.matches("Failed password").count() + log.matches("Failed keyboard").count()
+        };
+        let before = failures();
+        let mut person = Person::who_types(&[password]);
+        person.keeps = Some((user.clone(), "wrong"));
+        server.open(vec![host], &person).await.unwrap();
+        assert_eq!(person.asked().len(), 1, "{settings}");
+        assert!(failures() <= before + 1, "{settings}");
+    }
+}
+
 #[tokio::test]
 async fn a_kept_password_is_tried_once_and_then_asked_for() {
     let Some((user, password)) = account() else {

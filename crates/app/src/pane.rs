@@ -214,6 +214,8 @@ fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -
         )
         .child(
             text(about)
+                .key(format!("pane-about-{}", id.0))
+                .help(pane.about_help())
                 .font(SMALL)
                 .color(l.muted)
                 .truncate()
@@ -533,7 +535,9 @@ fn scroll_bar(l: &Look, id: PaneId, screen: &Screen) -> Option<El> {
     if bar.total <= bar.len || screen.alternate {
         return None;
     }
-    let part = |rows: u64| rows as f32 / bar.total as f32;
+    // Rows above, in and below the thumb. It has a least height, which these give room to.
+    let part = |rows: u64| el().w_full().flex_basis(0.0).min_h(0.0).grow(rows as f32);
+    let below = bar.total.saturating_sub(bar.offset + bar.len);
     let ink = if bar.at_bottom() {
         l.text.alpha(0.0)
     } else {
@@ -553,13 +557,19 @@ fn scroll_bar(l: &Look, id: PaneId, screen: &Screen) -> Option<El> {
                 }
             })
             .child(
-                el().w_full()
-                    .radius(4.0)
-                    .fill(ink)
-                    .group_fill(l.text.alpha(0.35))
-                    .pin_frac(Some(0.0), Some(part(bar.offset)), Some(0.0), None)
-                    .h_frac(part(bar.len))
-                    .min_h(20.0),
+                col()
+                    .w_full()
+                    .h_full()
+                    .child(part(bar.offset))
+                    .child(
+                        part(bar.len)
+                            .key(format!("scroll-thumb-{}", id.0))
+                            .min_h(20.0)
+                            .radius(4.0)
+                            .fill(ink)
+                            .group_fill(l.text.alpha(0.35)),
+                    )
+                    .child(part(below)),
             ),
     )
 }

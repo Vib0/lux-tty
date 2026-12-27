@@ -78,11 +78,12 @@ pub struct Session {
 }
 
 impl Session {
-    /// `notify` is called on the session's thread, and must not block.
+    /// `scrollback` is in bytes. `notify` is called on the session's thread, and must not block.
     pub fn start(
         wire: Wire,
         size: Size,
         theme: &Theme,
+        scrollback: usize,
         notify: impl Fn(Update) + Send + 'static,
     ) -> io::Result<Session> {
         let (commands, commands_rx) = mpsc::unbounded_channel();
@@ -97,6 +98,7 @@ impl Session {
                     )));
                     return;
                 };
+                terminal.set_scrollback(scrollback);
                 let (width, height) = (size.cell_width.into(), size.cell_height.into());
                 terminal.resize(size.cols, size.rows, width, height);
                 let worker = Worker {

@@ -39,8 +39,24 @@ pub struct Login<'a> {
     pub sent: Arc<AtomicBool>,
     pub host: &'a Host,
     pub ask: &'a (dyn Fn(Ask) + Send + Sync),
+    /// Whether keys are tried. Not after a connection they used up.
+    pub keys: bool,
     /// Keys that were left out after [`MOST_KEYS`].
     pub untried: usize,
+    /// How many were refused on this connection.
+    pub refused: usize,
+    /// What to say with the first question, after a connection that ended with a wrong password.
+    pub note: &'static str,
+}
+
+pub enum Outcome {
+    SignedIn,
+    /// The server hung up, and refused keys had used up tries. It has other ways to sign in, for a
+    /// new connection without the keys.
+    UsedUp {
+        untried: usize,
+        note: &'static str,
+    },
 }
 
 /// What is left to do after one attempt.
@@ -49,6 +65,8 @@ enum Step {
     /// Accepted, and the server wants something more.
     More(MethodSet),
     No,
+    /// The server hung up. With what to say about a password it got.
+    HungUp(&'static str),
 }
 
 impl From<AuthResult> for Step {
@@ -59,6 +77,10 @@ impl From<AuthResult> for Step {
                 remaining_methods,
                 partial_success: true,
             } => Step::More(remaining_methods),
+            // What russh makes of a connection that ended.
+            AuthResult::Failure {
+                remaining_methods, ..
+            } if remaining_methods.is_empty() => Step::HungUp(""),
             AuthResult::Failure { .. } => Step::No,
         }
     }
@@ -90,31 +112,45 @@ pub async fn secrets(
 }
 
 impl Login<'_> {
-    pub async fn run(mut self) -> Result<(), Error> {
+    pub async fn run(mut self) -> Result<Outcome, Error> {
         let mut methods = match self.handle.authenticate_none(&self.user).await? {
-            AuthResult::Success => return Ok(()),
+            AuthResult::Success => return Ok(Outcome::SignedIn),
             AuthResult::Failure {
                 remaining_methods, ..
             } => remaining_methods,
         };
-        let mut keys_tried = false;
+        let mut keys_tried = !self.keys;
         // Each round is one factor. A server that wants more than a few is not a real one.
-        for _ in 0..4 {
+        for round in 0..4 {
             let mut step = Step::No;
+            // Whether only keys were tried on this connection, and all of them refused.
+            let mut only_keys = false;
             if methods.contains(&MethodKind::PublicKey) && !keys_tried {
                 keys_tried = true;
                 step = self.keys().await?;
+                let others = [MethodKind::KeyboardInteractive, MethodKind::Password];
+                let others = others.iter().any(|m| methods.contains(m));
+                only_keys = round == 0 && others && self.refused > 0;
             }
             if matches!(step, Step::No) && methods.contains(&MethodKind::KeyboardInteractive) {
-                step = self.questions().await?;
+                step = self.questions(only_keys).await?;
             }
             if matches!(step, Step::No) && methods.contains(&MethodKind::Password) {
-                step = self.password().await?;
+                step = self.password(only_keys).await?;
             }
             match step {
-                Step::Done => return Ok(()),
+                Step::Done => return Ok(Outcome::SignedIn),
                 Step::More(next) => methods = next,
                 Step::No => break,
+                Step::HungUp(note) if only_keys => {
+                    return Ok(Outcome::UsedUp {
+                        untried: self.untried,
+                        note,
+                    });
+                }
+                // A server that only takes keys.
+                Step::HungUp(_) if round == 0 && self.refused > 0 => break,
+                Step::HungUp(_) => return Err(Error::Ssh(russh::Error::Disconnect)),
             }
         }
         Err(self.refused())
@@ -205,7 +241,14 @@ impl Login<'_> {
                     }
                 };
                 match answer.map(Step::from) {
-                    Ok(Step::No) => refused.push(this),
+                    Ok(Step::No) => {
+                        self.refused += 1;
+                        refused.push(this);
+                    }
+                    Ok(Step::HungUp(_)) => {
+                        self.refused += 1;
+                        return Ok(Step::HungUp(""));
+                    }
                     Ok(step) => return Ok(step),
                     // It won't sign, such as for a locked key. The file may still do.
                     Err(_) => {}
@@ -235,7 +278,11 @@ impl Login<'_> {
                 }
                 failed += tries;
                 match self.key_file(&path, false).await? {
-                    Step::No => {}
+                    Step::No => self.refused += 1,
+                    Step::HungUp(_) => {
+                        self.refused += 1;
+                        return Ok(Step::HungUp(""));
+                    }
                     step => return Ok(step),
                 }
             }
@@ -336,14 +383,21 @@ impl Login<'_> {
     }
 
     /// Keyboard-interactive: the server asks what it likes, such as a one-time code.
-    async fn questions(&mut self) -> Result<Step, Error> {
+    ///
+    /// Without PAM, a server refuses this unasked, and counts it. After five keys that is one failure
+    /// too many, and it hangs up. `only_keys`: that is told apart from other errors.
+    async fn questions(&mut self, only_keys: bool) -> Result<Step, Error> {
         let (mut wrong, mut used) = (false, false);
         let mut asked = 0;
         for _ in 0..TRIES {
-            let mut reply = self
+            let start = self
                 .handle
                 .authenticate_keyboard_interactive_start(&self.user, None)
-                .await?;
+                .await;
+            let mut reply = match start {
+                Err(_) if only_keys && asked == 0 => return Ok(Step::HungUp("")),
+                reply => reply?,
+            };
             loop {
                 asked += 1;
                 if asked > MOST_QUESTIONS {
@@ -390,15 +444,20 @@ impl Login<'_> {
                         {
                             used = true;
                             self.sent.store(true, Ordering::Relaxed);
-                            reply = self
+                            let tried = self
                                 .handle
-                                .authenticate_keyboard_interactive_respond(vec![saved.to_string()])
-                                .await?;
+                                .authenticate_keyboard_interactive_respond(vec![saved.to_string()]);
+                            reply = match tried.await {
+                                Err(_) if only_keys => {
+                                    return Ok(Step::HungUp(saved_wrong(self.typed)));
+                                }
+                                reply => reply?,
+                            };
                             continue;
                         }
                         let mut note = printable(&format!("{name}\n{instructions}"));
                         if asked == 1 {
-                            note = format!("{}\n{note}", untried(self.untried));
+                            note = format!("{}\n{note}", self.opening());
                         }
                         if std::mem::take(&mut wrong) {
                             note = match std::mem::take(&mut used) {
@@ -415,10 +474,16 @@ impl Login<'_> {
                             secrets(self.ask, self.title(), note, fields.collect(), account)
                                 .await?;
                         let answers = answers.iter().map(|a| a.to_string()).collect();
-                        reply = self
+                        if only_keys && self.handle.is_closed() {
+                            return Ok(Step::HungUp(""));
+                        }
+                        let tried = self
                             .handle
-                            .authenticate_keyboard_interactive_respond(answers)
-                            .await?;
+                            .authenticate_keyboard_interactive_respond(answers);
+                        reply = match tried.await {
+                            Err(_) if only_keys => return Ok(Step::HungUp("Failed. Try again.")),
+                            reply => reply?,
+                        };
                     }
                 }
             }
@@ -426,15 +491,34 @@ impl Login<'_> {
         Err(self.refused())
     }
 
-    async fn password(&mut self) -> Result<Step, Error> {
-        let mut note = untried(self.untried);
+    /// What the first question says.
+    fn opening(&self) -> String {
+        match self.note {
+            "" => untried(self.untried),
+            note => note.into(),
+        }
+    }
+
+    /// After refused keys, a wrong password can be one failure too many. `only_keys`: a server that
+    /// hangs up then is told apart from other errors.
+    async fn password(&mut self, only_keys: bool) -> Result<Step, Error> {
+        if only_keys && self.handle.is_closed() {
+            return Ok(Step::HungUp(""));
+        }
+        let mut note = self.opening();
         if let Some(saved) = self.saved.take() {
             self.sent.store(true, Ordering::Relaxed);
             let tried = self
                 .handle
                 .authenticate_password(&self.user, saved.as_str());
-            match Step::from(tried.await?) {
-                Step::No => note = saved_wrong(self.typed).into(),
+            let wrong = saved_wrong(self.typed);
+            let result = match tried.await {
+                Err(_) if only_keys => return Ok(Step::HungUp(wrong)),
+                result => result?,
+            };
+            match Step::from(result) {
+                Step::No => note = wrong.into(),
+                Step::HungUp(_) => return Ok(Step::HungUp(wrong)),
                 step => return Ok(step),
             }
         }
@@ -444,12 +528,20 @@ impl Login<'_> {
                 visible: false,
             };
             let answer = secrets(self.ask, self.title(), note, vec![field], self.whose()).await?;
-            let result = self
+            // It may have waited too long, which says nothing about the password.
+            if only_keys && self.handle.is_closed() {
+                return Ok(Step::HungUp(""));
+            }
+            let tried = self
                 .handle
-                .authenticate_password(&self.user, answer[0].as_str())
-                .await?;
+                .authenticate_password(&self.user, answer[0].as_str());
+            let result = match tried.await {
+                Err(_) if only_keys => return Ok(Step::HungUp(TYPED_WRONG)),
+                result => result?,
+            };
             match Step::from(result) {
                 Step::No => note = TYPED_WRONG.into(),
+                Step::HungUp(_) => return Ok(Step::HungUp(TYPED_WRONG)),
                 step => return Ok(step),
             }
         }

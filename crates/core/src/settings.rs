@@ -163,6 +163,8 @@ pub struct Settings {
     pub font_size: f32,
     /// The terminal's font, by family name. Empty: the one that comes with the app.
     pub font: String,
+    /// What each terminal keeps of its output, in MB of memory.
+    pub scrollback: u32,
     pub sidebar_width: f32,
     pub sidebar_open: bool,
     /// The files of the host in use take the place of the host list.
@@ -234,6 +236,7 @@ impl Default for Settings {
             glass: Glass::default(),
             font_size: 14.0,
             font: String::new(),
+            scrollback: 24,
             sidebar_width: 248.0,
             sidebar_open: true,
             sidebar_files: true,
@@ -263,6 +266,13 @@ impl Default for Settings {
             shells_closed: false,
             hotkeys: BTreeMap::new(),
         }
+    }
+}
+
+impl Settings {
+    /// A number written by hand is kept to what a computer has room for.
+    pub fn scrollback_bytes(&self) -> usize {
+        (self.scrollback.clamp(1, 1024) as usize) << 20
     }
 }
 
