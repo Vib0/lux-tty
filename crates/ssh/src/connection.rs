@@ -19,7 +19,7 @@ use tty_core::Host;
 use tty_session::{End, FromProgram, OUTPUT_QUEUE, Size, ToProgram, Wire};
 use zeroize::Zeroizing;
 
-use crate::auth::{Login, printable, secrets};
+use crate::auth::{Login, Outcome, printable, secrets};
 use crate::files::Files;
 use crate::known_hosts::{Records, Verdict, learn};
 use crate::place::{Finder, Terminal};
@@ -296,6 +296,77 @@ impl Connection {
         gate: Option<Gate>,
         ask: &AskFn,
     ) -> Result<(), Error> {
+        let greet = || self.greet(host, last, known_hosts, gate.clone(), ask);
+        let (mut handle, mut shared) = greet().await?;
+
+        let (answer, answered) = oneshot::channel();
+        ask(Ask::Account {
+            host: Box::new(host.clone()),
+            answer,
+        });
+        let saved = answered.await.map_err(|_| Error::Cancelled)?;
+        let known = saved.as_ref().map(|s| s.user.as_str());
+        let known = known.filter(|u| !u.is_empty()).unwrap_or(&host.user);
+        let user = if known.is_empty() {
+            let field = Field {
+                label: "User name".into(),
+                visible: true,
+            };
+            let title = format!("Sign in to {}", host.title());
+            let whose = Whose {
+                host: host.clone(),
+                user: String::new(),
+            };
+            let whose = Some(Box::new(whose));
+            let answer = secrets(&**ask, title, String::new(), vec![field], whose).await?;
+            answer[0].trim().to_owned()
+        } else {
+            known.to_owned()
+        };
+        let (mut keys, mut untried, mut note) = (true, 0, "");
+        loop {
+            // A password that was refused is not sent again.
+            let unsent = saved
+                .as_ref()
+                .filter(|s| keys || !s.sent.load(Ordering::Relaxed));
+            let login = Login {
+                handle: &mut handle,
+                user: user.clone(),
+                typed: saved.as_ref().is_some_and(|s| s.typed),
+                sent: saved.as_ref().map(|s| s.sent.clone()).unwrap_or_default(),
+                saved: unsent.map(|s| s.password.clone()),
+                host,
+                ask: &**ask,
+                keys,
+                untried,
+                refused: 0,
+                note,
+            };
+            match login.run().await? {
+                Outcome::SignedIn => break,
+                // Only once, as no keys are tried then.
+                Outcome::UsedUp {
+                    untried: left,
+                    note: why,
+                } => (keys, untried, note) = (false, left, why),
+            }
+            (handle, shared) = greet().await?;
+        }
+        self.handles.push(handle);
+        self.notes = shared;
+        self.user = user;
+        Ok(())
+    }
+
+    /// Connects to `host` and checks its key, up to where signing in begins.
+    async fn greet(
+        &self,
+        host: &Host,
+        last: bool,
+        known_hosts: &Path,
+        gate: Option<Gate>,
+        ask: &AskFn,
+    ) -> Result<(Handle<Client>, Shared), Error> {
         let (address, port) = (host.address.clone(), host.port());
         let unreachable = |reason: String| Error::Unreachable {
             host: match last {
@@ -324,7 +395,7 @@ impl Connection {
             gate,
         };
 
-        let mut handle = match self.handles.last() {
+        let handle = match self.handles.last() {
             None => {
                 let connecting = async {
                     let places = tokio::net::lookup_host((address.as_str(), port)).await;
@@ -359,46 +430,7 @@ impl Connection {
                 greeted(GREET_TIME, greeting, &asking, silent).await?
             }
         };
-
-        let (answer, answered) = oneshot::channel();
-        ask(Ask::Account {
-            host: Box::new(host.clone()),
-            answer,
-        });
-        let saved = answered.await.map_err(|_| Error::Cancelled)?;
-        let known = saved.as_ref().map(|s| s.user.as_str());
-        let known = known.filter(|u| !u.is_empty()).unwrap_or(&host.user);
-        let user = if known.is_empty() {
-            let field = Field {
-                label: "User name".into(),
-                visible: true,
-            };
-            let title = format!("Sign in to {}", host.title());
-            let whose = Whose {
-                host: host.clone(),
-                user: String::new(),
-            };
-            let whose = Some(Box::new(whose));
-            let answer = secrets(&**ask, title, String::new(), vec![field], whose).await?;
-            answer[0].trim().to_owned()
-        } else {
-            known.to_owned()
-        };
-        let login = Login {
-            handle: &mut handle,
-            user: user.clone(),
-            typed: saved.as_ref().is_some_and(|s| s.typed),
-            sent: saved.as_ref().map(|s| s.sent.clone()).unwrap_or_default(),
-            saved: saved.map(|s| s.password),
-            host,
-            ask: &**ask,
-            untried: 0,
-        };
-        login.run().await?;
-        self.handles.push(handle);
-        self.notes = shared;
-        self.user = user;
-        Ok(())
+        Ok((handle, shared))
     }
 
     fn server(&self) -> &Handle<Client> {

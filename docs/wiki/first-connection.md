@@ -22,7 +22,7 @@ Lux tries, in this order:
 2. The host's key file, otherwise `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh`. Certificates (`-cert.pub`) and PuTTY `.ppk` files work.
 3. A password or other prompts from the server, such as a one-time code.
 
-At most five keys are offered, because servers hang up after about six failures. With more keys, set the key file for the host.
+At most five keys are offered, because servers hang up after about six failures. If a server hangs up after refusing keys, Lux connects once more without them. With more keys, set the key file for the host.
 
 At a password prompt, pick an identity from the [password safe](passwords.md) or type user and password. After a successful sign-in Lux offers to save them. "Never for this server" stops the offer.
 
