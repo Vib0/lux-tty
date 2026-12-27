@@ -2,7 +2,23 @@
 
 The Linux build is a preview.
 
-Each [release](https://github.com/Vib0/lux-tty/releases) has a `.deb` (Ubuntu 22.04, Debian 12 and newer) and a `.tar.gz` (glibc 2.35 or newer), both x86-64. Vulkan is required.
+Paste this into a terminal ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-linux.sh) first if you like):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-linux.sh | bash
+```
+
+It puts the latest release into `~/.local`, checks its checksum and adds Lux to the applications menu, without `sudo`. Run it again to update. x86-64, glibc 2.35 or newer and Vulkan are required.
+
+To remove it:
+
+```sh
+rm -r ~/.local/bin/lux-tty ~/.local/share/applications/lux-tty.desktop ~/.local/share/icons/hicolor/scalable/apps/lux-tty.svg ~/.local/share/doc/lux-tty
+```
+
+## By hand
+
+Each [release](https://github.com/Vib0/lux-tty/releases) has a `.deb` (Ubuntu 22.04, Debian 12 and newer) and a `.tar.gz`.
 
 ```sh
 sudo apt install ./lux-tty_*_amd64.deb
