@@ -10,7 +10,7 @@ Recommended, from Terminal ([read the script](https://github.com/Vib0/lux-tty/bl
 curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash
 ```
 
-The script downloads the latest release, checks its checksum and copies Lux to Applications. macOS then starts it without
+The script downloads Lux, checks its checksum and copies Lux to Applications. macOS then starts it without
 a warning ([what this checks](https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#on-a-mac)).
 
 ## With the .dmg
