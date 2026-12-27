@@ -214,6 +214,8 @@ fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -
         )
         .child(
             text(about)
+                .key(format!("pane-about-{}", id.0))
+                .help(pane.about_help())
                 .font(SMALL)
                 .color(l.muted)
                 .truncate()

@@ -187,6 +187,14 @@ pub struct Pane {
     pub pointer: crate::pane::Pointer,
 }
 
+/// The user in a title such as `root@web: ~`, which most shells set. Programs set others.
+fn user_in(title: &str) -> Option<&str> {
+    let (user, _) = title.split_once('@')?;
+    let user = user.trim();
+    let fits = |c: char| c.is_ascii_alphanumeric() || "-_.$".contains(c);
+    (!user.is_empty() && user.chars().all(fits)).then_some(user)
+}
+
 impl Pane {
     fn new(source: Source) -> Pane {
         Pane {
@@ -237,12 +245,22 @@ impl Pane {
             Source::Remote(host) if self.directory.is_empty() && self.title.is_empty() => {
                 host.target()
             }
-            Source::Guest(host, guest) if self.directory.is_empty() && self.title.is_empty() => {
-                format!("{}, on {}", crate::guests::describe(guest), host.title())
-            }
+            Source::Guest(host, _) => match user_in(&self.title) {
+                Some(user) if user != "root" => format!("{user} on {}", host.title()),
+                _ => format!("on {}", host.title()),
+            },
             Source::Desktop(host) => crate::desktop::describe(host),
             _ if !self.title.is_empty() => self.title.clone(),
             _ => self.directory.clone(),
+        }
+    }
+
+    /// More than [`Pane::about`] has room for.
+    pub fn about_help(&self) -> String {
+        match &self.source {
+            Source::Guest(_, guest) if self.title.is_empty() => crate::guests::describe(guest),
+            Source::Guest(..) => self.title.clone(),
+            _ => self.about(),
         }
     }
 
@@ -1721,7 +1739,7 @@ pub fn field(text: &str) -> TextEdit {
 
 #[cfg(test)]
 mod tests {
-    use super::directory;
+    use super::{directory, user_in};
 
     #[test]
     fn a_directory_report_is_a_url_or_a_path() {
@@ -1729,5 +1747,14 @@ mod tests {
         assert_eq!(directory("file:///srv/a%20b/%C3%A4"), "/srv/a b/ä");
         assert_eq!(directory("/plain/100%"), "/plain/100%");
         assert_eq!(directory("file:///odd%zz%"), "/odd%zz%");
+    }
+
+    #[test]
+    fn a_title_tells_the_user_only_where_it_has_one() {
+        assert_eq!(user_in("root@web: /srv"), Some("root"));
+        assert_eq!(user_in("www-data @ bash in html"), Some("www-data"));
+        for other in ["", "htop", "@web", "mail to me@web", "vim a.txt"] {
+            assert_eq!(user_in(other), None, "{other}");
+        }
     }
 }
