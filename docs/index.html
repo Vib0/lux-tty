@@ -67,13 +67,14 @@ h2{font-size:18px;line-height:1.6;font-weight:600;margin:0}
 section>div{max-width:39em}
 section>.cut{grid-column:1/-1;max-width:none;margin-top:26px}
 .cut img{border-radius:8px}
-pre{margin:0 0 1em;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+pre{margin:0 0 1em;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,var(--wall));border:1px solid var(--edge);border-radius:8px;padding:12px 14px}
 pre i{font-style:normal;color:var(--green);user-select:none}
 #mac{scroll-margin-top:24px}
 .copy{display:flex;gap:16px;align-items:flex-start}
 .copy code{min-width:0}
 .copy button{flex:none;white-space:nowrap;margin-left:auto;font-family:inherit;font-size:14px;line-height:1.7;color:var(--soft);background:transparent;border:0;box-shadow:inset 0 0 0 1px var(--soft);border-radius:6px;padding:1px 10px;cursor:pointer}
 .copy button:hover{color:var(--ink)}
+@media(max-width:600px){.copy{flex-direction:column-reverse;align-items:stretch;gap:8px}.copy button{align-self:flex-end}}
 footer{margin:96px 0 60px;padding-left:200px;color:var(--soft);font-size:15px}
 footer p{max-width:46em}
 
@@ -167,11 +168,11 @@ footer p{max-width:46em}
   <h2>Install</h2>
   <div>
     <p>Windows 10 or 11: <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe">installer</a> or <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe">portable</a>, no administrator rights needed. The Windows files are not code signed: at the first start choose “More info”, then “Run anyway”.</p>
-    <pre>scoop bucket add lux https://github.com/Vib0/scoop-lux
-scoop install lux-tty</pre>
+    <pre class="copy"><code>scoop bucket add lux https://github.com/Vib0/scoop-lux
+scoop install lux-tty</code><button type="button">Copy</button></pre>
     <p id="mac">macOS, recommended (<a href="https://github.com/Vib0/lux-tty/blob/main/scripts/install-mac.sh">read the script</a>):</p>
     <pre class="copy"><code>curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash</code><button type="button">Copy</button></pre>
-    <p>Or the .dmg for <a href="https://github.com/Vib0/lux-tty/releases/download/v0.1.0/Lux-mac-apple-silicon.dmg">Apple silicon</a> or <a href="https://github.com/Vib0/lux-tty/releases/download/v0.1.0/Lux-mac-intel.dmg">Intel</a>, where macOS asks for <a href="wiki/mac.html">“Open Anyway”</a> at the first start.</p>
+    <p>Or the .dmg for <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg">Apple silicon</a> or <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg">Intel</a>, where macOS asks for <a href="wiki/mac.html">“Open Anyway”</a> at the first start.</p>
     <p><a href="wiki/linux.html">Linux (preview)</a>. <a href="wiki/limits.html">Not supported</a></p>
   </div>
 </section>

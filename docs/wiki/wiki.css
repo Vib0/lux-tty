@@ -27,7 +27,7 @@ h3{font-size:17px;margin:24px 0 6px}
 p,ul,ol,table,pre{margin:0 0 1em}
 main li{margin-bottom:4px}
 code,pre{font:15px/1.7 Mono,Consolas,monospace}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--edge);border-radius:8px;padding:10px 14px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--edge);background:color-mix(in srgb,var(--ink) 7%,var(--wall));border-radius:8px;padding:10px 14px}
 table{border-collapse:collapse;width:100%;font-size:16px}
 th,td{text-align:left;vertical-align:top;padding:7px 14px 7px 0;border-bottom:1px solid var(--edge)}
 th:empty{border:0;padding:0}
