@@ -1,13 +1,13 @@
 #!/bin/bash
-# Installs Lux on a Mac:
+# Installs the latest Lux on a Mac:
 #   curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash
 #
-# Fetches the .dmg of 0.1.0, compares its checksum, and copies Lux.app into Applications, or into
+# Fetches the .dmg of the latest release, compares its checksum, and copies Lux.app into Applications, or into
 # the one in your own folder if you may not write there. No administrator rights, and nothing is switched off.
 # Lux updates itself afterwards.
 set -euo pipefail
 
-releases=https://github.com/Vib0/lux-tty/releases/download/v0.1.0
+releases=https://github.com/Vib0/lux-tty/releases/latest/download
 
 fail() {
     echo "Not installed. $1" >&2
