@@ -2153,6 +2153,39 @@ mod tests {
     }
 
     #[test]
+    fn tab_goes_from_a_new_password_to_its_repetition() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        run.update(|s, tx| {
+            s.dialog = Some(crate::safe::first_one());
+            tx.focus_when_shown(s.first(), false);
+        });
+        (0..30).for_each(|_| _ = run.frame(0.016));
+        let mut press = |keys: &[(Key, bool)]| {
+            for (key, shift) in keys {
+                let mods = rune::Mods {
+                    shift: *shift,
+                    ..Default::default()
+                };
+                let key = key.clone();
+                run.key(rune::KeyEvent { key, mods });
+                run.frame(0.016);
+            }
+            let Some(Dialog::Safe(form)) = &run.state.dialog else {
+                panic!("the dialog closed");
+            };
+            form.typed_new().map(str::to_owned)
+        };
+        let text = |text: &str| (Key::Text(text.into()), false);
+        let typed = press(&[text("seven"), (Key::Tab, false), text(" "), text("x")]);
+        assert_eq!(typed, ["seven", " x"]);
+        // The button is still there for the keyboard, one step back.
+        let typed = press(&[(Key::Tab, true), text(" ")]);
+        assert_ne!(typed[0], "seven");
+        assert!(typed[0].len() > 20 && typed[1].is_empty(), "{typed:?}");
+    }
+
+    #[test]
     fn a_narrow_pane_shows_its_whole_name() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         let mut run = with_tabs(&threads);

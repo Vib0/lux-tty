@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{El, Key, Mods, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
 use tokio::task::AbortHandle;
 use tty_core::{Host, HostId};
@@ -165,7 +165,16 @@ impl Twice {
                 .secure()
                 .build(&l.kit)
         };
-        let field = input(&self.first, label, |t| &mut t.first);
+        // Not to "Generate" between them: a space there would replace what was just typed.
+        let field = input(&self.first, label, |t| &mut t.first).on_key_preview(
+            |_: &mut Window, event, tx| {
+                let on = event.key == Key::Tab && event.mods == Mods::default();
+                if on {
+                    tx.focus(AGAIN, true);
+                }
+                on
+            },
+        );
         let field = match first {
             Some(key) => field.key(key),
             None => field,
@@ -230,6 +239,12 @@ pub enum Then {
 }
 
 impl SafeForm {
+    /// What is in the two fields of a new password.
+    #[cfg(all(test, feature = "demo"))]
+    pub fn typed_new(&self) -> [&str; 2] {
+        [&self.new.first.text, &self.new.again.text]
+    }
+
     pub fn keeps(&self) -> bool {
         matches!(self.then, Then::Keep(_))
     }
