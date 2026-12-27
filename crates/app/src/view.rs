@@ -27,6 +27,10 @@ const TAB_GAP: f32 = 3.0;
 const FIRST_LINES: f32 = 2.0 * BAR;
 pub const TABS: &str = "tabs";
 const TAB_MAX: f32 = 260.0;
+/// For names that need more than that.
+const TAB_LONG: f32 = 440.0;
+/// The end of a tab, with its key or the button to close it.
+const TAB_END: f32 = 22.0;
 /// Between the capsule and the tabs in it.
 const INSET: f32 = 2.0;
 /// For the button after the tabs, and a place to drag the window by.
@@ -175,7 +179,11 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
     };
     let roots = s.roots();
     let count = roots.len();
-    let (line, width) = tab_line(count, s.tab_room - 2.0 * INSET);
+    let faces = roots
+        .iter()
+        .filter_map(|t| Some(tab_need(s, t, s.face(t)?)));
+    let longest = faces.fold(0.0, f32::max);
+    let (line, width) = tab_line(count, s.tab_room - 2.0 * INSET, longest);
     let shown = s.tab().map(|t| s.root_of(t.id));
     let shown = roots.iter().position(|t| Some(t.id) == shown);
     let make = |(at, tab): (usize, &Tab)| tab_view(s, l, tab, width, at);
@@ -294,8 +302,9 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
 
 /// How many tabs go into the first line, and how wide each may be. The first line is filled before
 /// there is a second, and both get longer than the window only when both are full. Where not even
-/// two fit side by side, there is one line, with room for the tab in use.
-fn tab_line(tabs: usize, room: f32) -> (usize, f32) {
+/// two fit side by side, there is one line, with room for the tab in use. `longest` is what the
+/// longest name needs, which gets more than the usual width if there is room.
+fn tab_line(tabs: usize, room: f32, longest: f32) -> (usize, f32) {
     let fit = ((room + TAB_GAP) / (TAB_MIN + TAB_GAP)).floor().max(1.0) as usize;
     // Before the first layout.
     if room <= 0.0 {
@@ -310,7 +319,17 @@ fn tab_line(tabs: usize, room: f32) -> (usize, f32) {
     };
     let width = ((room + TAB_GAP) / line as f32 - TAB_GAP).floor();
     let least = if tabs <= fit { TAB_TINY } else { TAB_LEAST };
-    (line, width.clamp(least, TAB_MAX))
+    (line, width.clamp(least, longest.clamp(TAB_MAX, TAB_LONG)))
+}
+
+/// How wide a tab has to be for its whole name, with the same room on both sides of it.
+fn tab_need(s: &Window, tab: &Tab, pane: &Pane) -> f32 {
+    let name = rune::text::advance(pane.name(), MEDIUM).ceil();
+    let files = match attached::has_badge(s, tab) {
+        true => 30.0,
+        false => 0.0,
+    };
+    name + 2.0 * (8.0 + TAB_END + 6.0) + files
 }
 
 pub fn tab_key(id: u64) -> String {
@@ -436,7 +455,6 @@ pub fn glider(l: &Look, key: &str, width: f32, height: f32) -> El {
 /// A tab in a capsule: its name in the middle, and at its end the key for it, which gives way to
 /// the button to close it.
 fn tab_view(s: &Window, l: &'static Look, tab: &Tab, width: f32, at: usize) -> El {
-    const END: f32 = 22.0;
     let id = tab.id;
     let on = s.tab().is_some_and(|t| s.root_of(t.id) == id);
     let Some(pane) = s.face(tab) else {
@@ -453,8 +471,10 @@ fn tab_view(s: &Window, l: &'static Look, tab: &Tab, width: f32, at: usize) -> E
     let rest = if on && !MAC { 0.7 } else { 0.0 };
     // Its room goes to the name. Only the tab in use can be closed with the button then.
     let narrow = width < TAB_NARROW;
+    // A long name takes the room that would keep it in the middle.
+    let tight = narrow || width < tab_need(s, tab, pane);
     let end = el()
-        .size(if narrow { 18.0 } else { END }, 18.0)
+        .size(if tight { 18.0 } else { TAB_END }, 18.0)
         .center()
         .children(keys)
         .child(close_button(l, id, rest));
@@ -462,13 +482,13 @@ fn tab_view(s: &Window, l: &'static Look, tab: &Tab, width: f32, at: usize) -> E
     let base = tab_base(id, on, height)
         .w(width)
         .min_w(width)
-        .px(if narrow { 6.0 } else { 8.0 })
-        .gap(if narrow { 4.0 } else { 6.0 })
+        .px(if tight { 6.0 } else { 8.0 })
+        .gap(if tight { 4.0 } else { 6.0 })
         .radius(height / 2.0)
         // As wide as the end, so that the name is in the middle.
         .child(
             row()
-                .min_w(if narrow { 6.0 } else { END })
+                .min_w(if tight { 6.0 } else { TAB_END })
                 .child(tab_mark(s, l, tab, pane, on)),
         )
         .child(
@@ -683,19 +703,23 @@ mod tests {
     #[test]
     fn tabs_fill_two_lines_before_they_leave_the_window() {
         let room = 5.0 * TAB_MIN + 4.0 * TAB_GAP + 50.0;
-        assert_eq!(tab_line(0, room), (1, TAB_MAX));
-        assert_eq!(tab_line(4, room), (4, 213.0));
-        assert_eq!(tab_line(5, room), (5, TAB_MIN + 10.0));
-        assert_eq!(tab_line(6, room), (5, TAB_MIN + 10.0));
-        assert_eq!(tab_line(10, room), (5, TAB_MIN + 10.0));
-        assert_eq!(tab_line(11, room), (6, 141.0));
-        assert_eq!(tab_line(12, room), (6, 141.0));
+        assert_eq!(tab_line(0, room, 0.0), (1, TAB_MAX));
+        assert_eq!(tab_line(4, room, 0.0), (4, 213.0));
+        assert_eq!(tab_line(5, room, 0.0), (5, TAB_MIN + 10.0));
+        assert_eq!(tab_line(6, room, 0.0), (5, TAB_MIN + 10.0));
+        assert_eq!(tab_line(10, room, 0.0), (5, TAB_MIN + 10.0));
+        assert_eq!(tab_line(11, room, 0.0), (6, 141.0));
+        assert_eq!(tab_line(12, room, 0.0), (6, 141.0));
+        // Long names get more, but no more than there is.
+        assert_eq!(tab_line(1, room, 300.0), (1, 300.0));
+        assert_eq!(tab_line(1, room, 900.0), (1, TAB_LONG));
+        assert_eq!(tab_line(4, room, 300.0), (4, 213.0));
         // Before the first layout, and in a window without room.
-        assert_eq!(tab_line(3, 0.0), (3, TAB_MIN));
-        assert_eq!(tab_line(2, 20.0), (2, TAB_TINY));
+        assert_eq!(tab_line(3, 0.0, 0.0), (3, TAB_MIN));
+        assert_eq!(tab_line(2, 20.0, 0.0), (2, TAB_TINY));
         // Two lines while two fit side by side, and one where the tab in use fills what there is.
-        assert_eq!(tab_line(3, 210.0), (2, 103.0));
-        assert_eq!(tab_line(3, 90.0), (3, 90.0));
-        assert_eq!(tab_line(1, 90.0), (1, 90.0));
+        assert_eq!(tab_line(3, 210.0, 0.0), (2, 103.0));
+        assert_eq!(tab_line(3, 90.0, 0.0), (3, 90.0));
+        assert_eq!(tab_line(1, 90.0, 0.0), (1, 90.0));
     }
 }

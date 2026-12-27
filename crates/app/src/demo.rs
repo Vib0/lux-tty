@@ -85,6 +85,8 @@ pub const SCENES: &[Scene] = &[
     }),
     ("drag", dragged),
     ("many-tabs", |s| tabs(s, 40)),
+    ("long-names", long_names),
+    ("container", container),
     ("drag-light", |s| {
         s.dark = false;
         s.settings.appearance = Appearance::Light;
@@ -1007,6 +1009,49 @@ fn tabs(s: &mut Window, count: usize) {
     s.settings.sidebar_files = false;
     if let Some(id) = s.library.by_title("pi").map(|h| h.id) {
         s.sidebar.picks.only(crate::picks::Selected::Host(id));
+    }
+}
+
+/// Hosts with names that are longer than a tab usually is.
+fn long_names(s: &mut Window) {
+    work(s);
+    s.tabs.truncate(2);
+    s.active = 0;
+    for (name, address) in [
+        ("backup-frankfurt-nas-02", "192.0.2.20"),
+        ("monitoring.internal.example.com", "192.0.2.21"),
+    ] {
+        let host = Host {
+            name: name.into(),
+            address: address.into(),
+            ..Host::default()
+        };
+        let empty = screen(s, 80, 24, "", None);
+        s.open_picture(Source::Remote(Box::new(host)), empty, None);
+    }
+}
+
+/// Two containers side by side, one with a user of its own.
+fn container(s: &mut Window) {
+    guests(s);
+    s.tabs.clear();
+    s.panes.clear();
+    s.tab_room = tab_room();
+    let Some(host) = s.library.by_title("nas").cloned() else {
+        return;
+    };
+    let guests = s.finds.of(&host).map(|found| found.guests.clone());
+    let guests = guests.unwrap_or_default();
+    let running = guests.into_iter().filter(|g| g.name != "adguard");
+    let titles = ["root@homebridge: ~", "www-data@nextcloud: /var/www"];
+    for (at, (guest, title)) in running.zip(titles).enumerate() {
+        let prompt = format!("{title}$ ");
+        let shown = screen(s, 60, 30, &prompt, None);
+        let source = Source::Guest(Box::new(host.clone()), Box::new(guest));
+        let id = s.open_picture(source, shown, (at > 0).then_some(true));
+        if let Some(pane) = s.panes.get_mut(&id) {
+            pane.title = title.into();
+        }
     }
 }
 

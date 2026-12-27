@@ -342,12 +342,10 @@ pub fn with_peek(tab: El, s: &Window, root: u64, name: String) -> El {
 
 /// Says on a tab along the top that it has open files, and whether all are saved.
 pub fn badge(s: &Window, l: &Look, root: &Tab) -> Option<El> {
-    // One with files only is named after them.
-    let named = s.face(root).is_some_and(|p| p.editor.is_some());
-    let (all, unsaved) = s.files_of(root);
-    if all == 0 || named {
+    if !has_badge(s, root) {
         return None;
     }
+    let (all, unsaved) = s.files_of(root);
     let ink = if unsaved > 0 { l.accent } else { l.faint };
     let words = match (all, unsaved) {
         (1, 0) => "1 open file".to_owned(),
@@ -363,6 +361,12 @@ pub fn badge(s: &Window, l: &Look, root: &Tab) -> Option<El> {
         .child(icon(&icons::FILE, 12.0).color(ink))
         .children((unsaved > 0).then(|| dot(l)));
     Some(badge)
+}
+
+pub fn has_badge(s: &Window, root: &Tab) -> bool {
+    // One with files only is named after them.
+    let named = s.face(root).is_some_and(|p| p.editor.is_some());
+    s.files_of(root).0 > 0 && !named
 }
 
 fn dot(l: &Look) -> El {
