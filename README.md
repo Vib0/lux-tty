@@ -80,7 +80,7 @@ Built as an alternative to MobaXterm, and for admins with too many servers.
 | System | File |
 | --- | --- |
 | Windows | [`Lux-Setup.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe) or the portable [`Lux.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe) |
-| macOS | the Terminal line below, or the `.dmg` for [Apple silicon](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg) or [Intel](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg) |
+| macOS | the Terminal line below, or the `.dmg` for [Apple silicon](https://github.com/Vib0/lux-tty/releases/download/v0.1.0/Lux-mac-apple-silicon.dmg) or [Intel](https://github.com/Vib0/lux-tty/releases/download/v0.1.0/Lux-mac-intel.dmg) |
 | Linux, preview | [`.deb` or `.tar.gz`](https://github.com/Vib0/lux-tty/releases/latest), [how](docs/wiki/linux.md) |
 
 <a name="mac"></a>
