@@ -1,7 +1,7 @@
 //! Putting the new program in the place of the running one.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -71,14 +71,50 @@ pub fn install(update: &Update, new: &Path, program: &Path) -> Result<(), Error>
 
 /// Both are files, or both are folders.
 fn swap(new: &Path, program: &Path) -> Result<(), Error> {
+    swap_by(patient_rename, new, program)
+}
+
+fn swap_by(
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    new: &Path,
+    program: &Path,
+) -> Result<(), Error> {
     let old = beside(program, OLD);
-    fs::rename(program, &old).map_err(|e| folder(program, e))?;
-    if let Err(e) = fs::rename(new, program) {
+    // After an update that failed halfway, the old one has stepped aside already.
+    let aside = !program.exists() && old.exists();
+    if !aside {
+        rename(program, &old).map_err(|e| folder(program, e))?;
+    }
+    if let Err(e) = rename(new, program) {
         // Never leave the user without a program.
-        fs::rename(&old, program)?;
-        return Err(e.into());
+        return Err(match rename(&old, program) {
+            Ok(()) => e.into(),
+            Err(_) => Error::Stranded {
+                old,
+                program: program.to_owned(),
+            },
+        });
     }
     Ok(())
+}
+
+/// Virus scanners open a new file for a moment, and Windows does not rename it meanwhile.
+fn patient_rename(from: &Path, to: &Path) -> io::Result<()> {
+    const TRIES: u32 = 10;
+    let mut wait = Duration::from_millis(20);
+    for _ in 1..TRIES {
+        match fs::rename(from, to) {
+            Err(e) if is_in_use(&e) => std::thread::sleep(wait),
+            result => return result,
+        }
+        wait = (wait * 2).min(Duration::from_millis(500));
+    }
+    fs::rename(from, to)
+}
+
+fn is_in_use(e: &io::Error) -> bool {
+    // Access denied, sharing violation, lock violation.
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
 pub fn folder(program: &Path, e: std::io::Error) -> Error {
@@ -109,6 +145,10 @@ pub fn tidy(program: &Path) {
         return;
     };
     let Some(name) = name.to_str() else { return };
+    // Then the old one is all there is.
+    if !program.exists() {
+        return;
+    }
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let file = entry.file_name();
         let kind = file
@@ -180,6 +220,31 @@ mod tests {
         assert!(program.exists() && !beside(&program, OLD).exists());
     }
 
+    #[test]
+    fn an_update_that_failed_halfway_can_be_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("Lux.exe");
+        let old = beside(&program, OLD);
+        let new = fresh(&program);
+        fs::write(&program, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        let blocked = |from: &Path, to: &Path| match to == program {
+            true => Err(ErrorKind::PermissionDenied.into()),
+            false => fs::rename(from, to),
+        };
+        for _ in 0..2 {
+            let error = swap_by(blocked, &new, &program).unwrap_err();
+            assert!(matches!(&error, Error::Stranded { old: at, .. } if *at == old));
+            assert!(error.to_string().contains("to Lux.exe"), "{error}");
+            tidy(&program);
+            assert_eq!(fs::read(&old).unwrap(), b"old");
+        }
+        swap(&new, &program).unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"new");
+        tidy(&program);
+        assert!(!old.exists());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn an_app_is_known_by_its_folders() {
@@ -226,6 +291,28 @@ mod tests {
         ));
         assert_eq!(fs::read(&program).unwrap(), b"old");
         assert!(!new.exists());
+    }
+
+    /// As a virus scanner does, just after the download.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("Lux.exe");
+        let new = fresh(&program);
+        fs::write(&program, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        let mut alone = fs::OpenOptions::new();
+        let held = alone.read(true).share_mode(0).open(&new).unwrap();
+        assert!(is_in_use(&fs::rename(&new, &program).unwrap_err()));
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        swap(&new, &program).unwrap();
+        scan.join().unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"new");
     }
 
     /// Not a test: what [`a_running_program_is_replaced`] runs.

@@ -47,6 +47,11 @@ pub enum Error {
     Blocked,
     /// The new version is genuine, but does not run here. Nothing was changed.
     Unfit(String),
+    /// The new program could not take its place, and the old one could not go back.
+    Stranded {
+        old: PathBuf,
+        program: PathBuf,
+    },
     Io(std::io::Error),
 }
 
@@ -69,6 +74,13 @@ impl fmt::Display for Error {
                 "Blocked by macOS. Allow Lux in System Settings, Privacy & Security, App Management",
             ),
             Error::Unfit(e) => write!(f, "The new version does not run here. Not installed. {e}"),
+            Error::Stranded { old, program } => write!(
+                f,
+                "Update failed and the program was not restored. Update again before closing Lux, \
+                 or rename {} to {}",
+                old.display(),
+                program.file_name().unwrap_or_default().display()
+            ),
             Error::Io(e) => write!(f, "The update could not be saved. {e}"),
         }
     }
