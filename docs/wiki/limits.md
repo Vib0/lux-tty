@@ -6,5 +6,4 @@
 - Forwarding ports from the server back to your PC
 - Kerberos and SSH agent forwarding
 - Serial and Telnet
-- Changing the scrollback size
 - Editing files that are not UTF-8, or larger than 2 MB
