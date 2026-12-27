@@ -43,7 +43,7 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&status=success" \
             --jq '[.workflow_runs[] | select(.event != "pull_request")] | length')
           if [ "$passed" = 0 ]; then
-            echo "Check has not passed for $GITHUB_SHA. Wait for it, or start it by hand, and run this again"
+            echo "Tests have not passed for $GITHUB_SHA. Wait for it, or start it by hand, and run this again"
             exit 1
           fi
 

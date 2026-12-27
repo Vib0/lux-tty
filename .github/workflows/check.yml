@@ -1,5 +1,5 @@
 # Tests on Windows. The tests that need a Unix SSH server run in release.yml, and before each push.
-name: Check
+name: Tests
 
 on:
   push:
