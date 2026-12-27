@@ -673,7 +673,8 @@ fn start(s: &Window, l: &'static Look) -> El {
                 .child(line(Action::NewTerminal, &icons::TERMINAL))
                 .child(line(Action::NewHost, &icons::SERVER))
                 .child(line(Action::Import, &icons::IMPORT))
-                .child(line(Action::Palette, &icons::SEARCH)),
+                .child(line(Action::Palette, &icons::SEARCH))
+                .child(line(Action::Hotkeys, &icons::KEYBOARD)),
         )
 }
 
