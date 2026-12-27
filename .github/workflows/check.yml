@@ -61,6 +61,13 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build -p tty-app --locked
       - run: scripts/check-program.ps1 target/debug/tty-app.exe
+      # To try a change by hand. Unsigned, and without the X server.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untested-Lux-windows
+          path: target/debug/tty-app.exe
+          if-no-files-found: error
+          retention-days: 7
       # Before the tests, so that a failing one doesn't cost the whole build again.
       - if: steps.cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
