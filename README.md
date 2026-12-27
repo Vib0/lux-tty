@@ -10,10 +10,10 @@
 Fast and flexible. A session manager for all your servers.
 
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe"><img src="docs/art/download-windows.svg" height="52" alt="Download for Windows"></a>
-<a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
+<a href="#mac"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
 <a href="https://github.com/Vib0/lux-tty/releases/latest"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, preview"></a>
 
-[Intel Mac](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg) &nbsp;·&nbsp; [Website](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki](docs/wiki/index.md) &nbsp;·&nbsp; [Releases](https://github.com/Vib0/lux-tty/releases) &nbsp;·&nbsp; [Security](SECURITY.md)
+[Website](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki](docs/wiki/index.md) &nbsp;·&nbsp; [Releases](https://github.com/Vib0/lux-tty/releases) &nbsp;·&nbsp; [Security](SECURITY.md)
 
 [![Latest version](https://img.shields.io/github/v/release/Vib0/lux-tty?label=version&color=7fd1bd&labelColor=16191b)](https://github.com/Vib0/lux-tty/releases)
 [![Tests on Windows](https://img.shields.io/github/actions/workflow/status/Vib0/lux-tty/check.yml?branch=main&label=tests&labelColor=16191b)](https://github.com/Vib0/lux-tty/actions/workflows/check.yml)
@@ -80,9 +80,10 @@ Built as an alternative to MobaXterm, and for admins with too many servers.
 | System | File |
 | --- | --- |
 | Windows | [`Lux-Setup.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe) or the portable [`Lux.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe) |
-| macOS | the Terminal line below, or the [`.dmg`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg) ([Intel](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg)) |
+| macOS | the Terminal line below, or the `.dmg` for [Apple silicon](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg) or [Intel](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg) |
 | Linux, preview | [`.deb` or `.tar.gz`](https://github.com/Vib0/lux-tty/releases/latest), [how](docs/wiki/linux.md) |
 
+<a name="mac"></a>
 macOS, recommended ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-mac.sh) first if you like):
 
 ```sh
