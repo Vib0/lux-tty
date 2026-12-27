@@ -7,7 +7,7 @@
 
 **Modern SSH terminal with SFTP, RDP, VNC and X11 built in.**
 
-Fast and flexible.
+Fast and flexible. A session manager for all your servers.
 
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe"><img src="docs/art/download-windows.svg" height="52" alt="Download for Windows"></a>
 <a href="https://github.com/Vib0/lux-tty/releases/latest"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
