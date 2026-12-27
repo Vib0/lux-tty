@@ -4,6 +4,7 @@ Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host
 
 | Setting | Default |
 | --- | --- |
+| Scrollback (memory per new terminal) | 24 MB |
 | Select to copy | off |
 | Confirm multi-line paste (where the lines would run at once) | on |
 | Right click to copy and paste | off |

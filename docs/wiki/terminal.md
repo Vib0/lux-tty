@@ -5,7 +5,7 @@ The terminal uses Ghostty's engine.
 - Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, `$SHELL`.
 - Font: any installed font, including Nerd Fonts. Choose it under Settings, Terminal, "Font".
 - Text size: Ctrl and plus, minus or the mouse wheel. Ctrl+0 resets.
-- Find: Ctrl+Shift+F searches the scrollback (24 MB per terminal). Enter goes to older matches, Shift+Enter to newer ones.
+- Find: Ctrl+Shift+F searches the scrollback (24 MB per terminal, "Scrollback" in Settings). Enter goes to older matches, Shift+Enter to newer ones.
 - Links: hold Ctrl over a web address to see where it really goes, then click.
 - Saved commands: Ctrl+Shift+S. Lux types the command and you press Enter.
 - Clipboard: a program on the server can write to your clipboard, and Lux tells you. It can't read it.

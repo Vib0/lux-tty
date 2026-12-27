@@ -239,6 +239,19 @@ fn search(t: &mut Terminal, needle: &str) -> Found {
 }
 
 #[test]
+fn more_scrollback_keeps_more() {
+    let kept = |bytes: usize| {
+        let mut t = terminal(80, 24);
+        t.set_scrollback(bytes);
+        let some = "a line of output\r\n".repeat(1000);
+        (0..50).for_each(|_| t.write(some.as_bytes()));
+        t.screen().scrollbar.total
+    };
+    let (little, usual) = (kept(1 << 20), kept(24 << 20));
+    assert!(little > 500 && usual > 10 * little, "{little}, {usual}");
+}
+
+#[test]
 fn finds_text_in_the_scrollback_and_shows_it() {
     let mut t = terminal(20, 4);
     for n in 0..500 {

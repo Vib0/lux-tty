@@ -12,7 +12,7 @@ use crate::sys::{self, *};
 /// Most matches a search may have.
 const MATCHES: usize = 200_000;
 /// Scrollback budget. The engine compresses nothing here, so this is close to real memory.
-static SCROLLBACK_BYTES: usize = 24 << 20;
+const SCROLLBACK_BYTES: usize = 24 << 20;
 /// Largest clipboard text a program may offer through OSC 52.
 const CLIPBOARD_BYTES: usize = 1 << 20;
 /// Longest address a program may put behind text (OSC 8). Browsers take about as much.
@@ -280,13 +280,21 @@ impl Terminal {
                 GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                 on_clipboard as *const c_void,
             );
-            t.set(
-                GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-                (&raw const SCROLLBACK_BYTES).cast(),
-            );
         }
+        t.set_scrollback(SCROLLBACK_BYTES);
         t.set_theme(theme);
         Some(t)
+    }
+
+    /// How much of what went off the screen is kept. Less than before drops the oldest at once.
+    pub fn set_scrollback(&mut self, bytes: usize) {
+        // SAFETY: the option takes a `size_t`, which is only read during the call.
+        unsafe {
+            self.set(
+                GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+                (&raw const bytes).cast(),
+            );
+        }
     }
 
     /// # Safety

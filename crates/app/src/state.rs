@@ -1365,6 +1365,7 @@ impl Window {
     }
 
     fn attach(&mut self, id: PaneId, wire: Wire) {
+        let scrollback = self.settings.scrollback_bytes();
         let theme = &self.look().term;
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
@@ -1383,7 +1384,7 @@ impl Window {
                 session.again(wire, notify);
                 Ok(session)
             }
-            None => Session::start(wire, size, theme, notify),
+            None => Session::start(wire, size, theme, scrollback, notify),
         };
         match session {
             Ok(session) => {

@@ -1626,7 +1626,7 @@ impl Page {
 }
 
 /// Room for the longest page.
-const PAGE_HEIGHT: f32 = 330.0;
+const PAGE_HEIGHT: f32 = 354.0;
 
 fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
     let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
@@ -1720,6 +1720,16 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         )
         .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(l.muted))
         .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Font, tx));
+    let sizes = [8, 24, 100, 500];
+    let size_at = sizes.iter().position(|m| *m == s.settings.scrollback);
+    let scrollback = SegmentedControl::new(&["8 MB", "24 MB", "100 MB", "500 MB"], size_at)
+        .label("Scrollback")
+        .fit()
+        .on_pick(move |s: &mut Window, at, _| {
+            s.settings.scrollback = sizes[at];
+            s.save_settings();
+        })
+        .build(&l.kit);
     let switch = |on: bool, label: &str, set: fn(&mut Window)| {
         Switch::new(on)
             .label(label)
@@ -1907,6 +1917,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         Page::Terminal => {
             rows.push(line("Font", "", font));
             rows.push(line("Font size", "", size));
+            rows.push(line("Scrollback", "Memory per new terminal", scrollback));
             rows.push(line("Select to copy", "", copies));
             rows.push(line("Confirm multi-line paste", "", asks));
             rows.push(line(
