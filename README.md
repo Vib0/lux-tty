@@ -11,7 +11,7 @@ Fast and flexible. A session manager for all your servers.
 
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe"><img src="docs/art/download-windows.svg" height="52" alt="Download for Windows"></a>
 <a href="#mac"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
-<a href="https://github.com/Vib0/lux-tty/releases/latest"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, preview"></a>
+<a href="#linux"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, preview"></a>
 
 [Website](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki](docs/wiki/index.md) &nbsp;·&nbsp; [Releases](https://github.com/Vib0/lux-tty/releases) &nbsp;·&nbsp; [Security](SECURITY.md)
 
@@ -76,31 +76,41 @@ Built as an alternative to MobaXterm, and for admins with too many servers.
 - The host list is a text file. [Generate it from your inventory](docs/hosts/README.md) or keep it in git.
 - Saved passwords are encrypted on your PC (Argon2id, XChaCha20-Poly1305). The Windows SSH agent and Pageant work too.
 
-## Download
+## Install
 
-| System | File |
-| --- | --- |
-| Windows | [`Lux-Setup.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe) or the portable [`Lux.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe) |
-| macOS | the Terminal line below, or the `.dmg` for [Apple silicon](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg) or [Intel](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg) |
-| Linux, preview | [`.deb` or `.tar.gz`](https://github.com/Vib0/lux-tty/releases/latest), [how](docs/wiki/linux.md) |
+### Windows
 
-<a name="mac"></a>
-macOS, recommended ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-mac.sh) first if you like):
+Download [**Lux-Setup.exe**](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe), or the portable [**Lux.exe**](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe).
+The files are not code signed: at the first start choose "More info", then "Run anyway".
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash
-```
-
-With the `.dmg`, macOS stops the first start: press ["Open Anyway"](docs/wiki/mac.md) in Privacy & Security.
-
-Windows with Scoop:
+Or with Scoop:
 
 ```powershell
 scoop bucket add lux https://github.com/Vib0/scoop-lux
 scoop install lux-tty
 ```
 
-The Windows files are not code signed: at the first start choose "More info", then "Run anyway".
+<a name="mac"></a>
+### macOS
+
+Paste into Terminal ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-mac.sh)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash
+```
+
+Or download the `.dmg` for [Apple silicon](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg) or [Intel](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg), and press ["Open Anyway"](docs/wiki/mac.md) in Privacy & Security at the first start.
+
+<a name="linux"></a>
+### Linux (preview)
+
+Paste into a terminal ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-linux.sh)). Run it again to update:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-linux.sh | bash
+```
+
+Or take the [`.deb` or `.tar.gz`](https://github.com/Vib0/lux-tty/releases/latest) and see [how](docs/wiki/linux.md). x86-64 only.
 
 [Keyboard shortcuts](docs/wiki/shortcuts.md) &nbsp;·&nbsp; [Not supported](docs/wiki/limits.md)
 
