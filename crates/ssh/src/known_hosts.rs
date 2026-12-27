@@ -3,9 +3,11 @@
 //! Stricter than russh's own reader: it knows revoked keys, hashed names, wildcards and
 //! negation, and a key of a type not on record for a known host counts as changed.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use data_encoding::BASE64;
 use ring::hmac;
@@ -161,11 +163,43 @@ fn wildcard(pattern: &[u8], text: &[u8]) -> bool {
     pattern[p..].iter().all(|&c| c == b'*')
 }
 
+/// Keeps other windows and processes of Lux from changing the file until it is dropped. The file
+/// itself can't be locked, as [`forget`] puts a new one in its place.
+///
+/// Where locks don't work, such as on some network drives, or one is held for too long, it goes on
+/// without: a host that is asked about again is better than one that can't be used.
+fn lock(path: &Path) -> Option<File> {
+    const PATIENCE: Duration = Duration::from_secs(1);
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(beside(path, ".lock"))
+        .ok()?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(TryLockError::WouldBlock) if start.elapsed() < PATIENCE => {
+                sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(end);
+    name.into()
+}
+
 /// Adds a host's key to the file.
 pub fn learn(path: &Path, host: &str, port: u16, key: &PublicKey) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
     }
+    let _lock = lock(path);
     let old = match fs::read(path) {
         Ok(old) => old,
         Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
@@ -193,6 +227,7 @@ pub fn learn(path: &Path, host: &str, port: u16, key: &PublicKey) -> io::Result<
 /// Revoked keys stay. A line that is for several servers by a pattern is not touched, and is an
 /// error, as the others would lose their key too.
 pub fn forget(path: &Path, host: &str, port: u16) -> io::Result<()> {
+    let _lock = lock(path);
     let old = fs::read(path)?;
     let text = String::from_utf8_lossy(&old);
     let found = Records::parse(&text, host, port).0;
@@ -211,13 +246,8 @@ pub fn forget(path: &Path, host: &str, port: u16) -> io::Result<()> {
             return Err(io::Error::other(words));
         }
     }
-    let beside = |end: &str| {
-        let mut name = path.as_os_str().to_owned();
-        name.push(end);
-        name
-    };
-    fs::copy(path, beside(".old"))?;
-    let new = beside(".new");
+    fs::copy(path, beside(path, ".old"))?;
+    let new = beside(path, ".new");
     // A copy has the rights of the file, which its successor should keep.
     fs::copy(path, &new)?;
     let mut file = OpenOptions::new().write(true).truncate(true).open(&new)?;
@@ -298,6 +328,28 @@ mod tests {
         assert_eq!(verdict("one", 22, A), Verdict::Known);
         assert_eq!(verdict("two", 2200, B), Verdict::Known);
         assert_eq!(verdict("two", 22, B), Verdict::New);
+    }
+
+    #[test]
+    fn keys_saved_while_others_are_forgotten_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = &dir.path().join("known_hosts");
+        learn(path, "first", 22, &key(A)).unwrap();
+        std::thread::scope(|threads| {
+            for one in 0..4 {
+                threads.spawn(move || {
+                    for at in 0..25 {
+                        learn(path, &format!("kept-{one}-{at}"), 22, &key(A)).unwrap();
+                        let gone = format!("gone-{one}-{at}");
+                        learn(path, &gone, 22, &key(B)).unwrap();
+                        forget(path, &gone, 22).unwrap();
+                    }
+                });
+            }
+        });
+        let left = fs::read_to_string(path).unwrap();
+        assert_eq!(left.lines().count(), 101);
+        assert!(!left.contains("gone"));
     }
 
     #[test]
