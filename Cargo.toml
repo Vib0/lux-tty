@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/app", "crates/core", "crates/ghostty", "crates/rdp", "crates/release", "crates/safe", "crates/session", "crates/ssh", "crates/update", "crates/vnc", "crates/x11"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"

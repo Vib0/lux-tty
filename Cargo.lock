@@ -3429,7 +3429,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "tty-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "rune",
@@ -3450,7 +3450,7 @@ dependencies = [
 
 [[package]]
 name = "tty-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "directories",
  "roxmltree",
@@ -3462,11 +3462,11 @@ dependencies = [
 
 [[package]]
 name = "tty-ghostty"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "tty-rdp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows",
  "windows-core",
@@ -3475,7 +3475,7 @@ dependencies = [
 
 [[package]]
 name = "tty-release"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "tty-safe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "tty-session"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "portable-pty",
  "tempfile",
@@ -3514,7 +3514,7 @@ dependencies = [
 
 [[package]]
 name = "tty-ssh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-encoding",
  "futures-util",
@@ -3530,7 +3530,7 @@ dependencies = [
 
 [[package]]
 name = "tty-update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -3548,7 +3548,7 @@ dependencies = [
 
 [[package]]
 name = "tty-vnc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tokio",
  "vnc-rs",
@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "tty-x11"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "getrandom 0.4.4",
