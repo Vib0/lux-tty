@@ -4,6 +4,7 @@ Press Ctrl+Shift+P and choose "Import file…". Lux detects the format, asks bef
 
 | From | File |
 | --- | --- |
+| Lux | `hosts.toml`, or a [backup](moving.md) |
 | MobaXterm | "Export sessions from this folder" (right click the sessions folder), or `MobaXterm.ini`. SSH, Remote Desktop and VNC sessions |
 | PuTTY, KiTTY | "Import from PuTTY" (Windows), or a `.reg` export |
 | WinSCP | `WinSCP.ini` or a `.reg` export |
