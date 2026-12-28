@@ -215,7 +215,7 @@ mod tests {
                     ..theme.clone()
                 };
                 for clear in [false, true] {
-                    let l = look(&theme, grays, Through::Off, clear);
+                    let l = look(&theme, grays, Through::Off, false, clear);
                     for (_, logo) in LOGOS {
                         for under in Under::ALL {
                             let shown = l.brand(logo.color, under);
@@ -223,6 +223,29 @@ mod tests {
                             let name = logo.icon.name;
                             assert!(got >= 3.0, "{}, {name}, {under:?}: {got}", theme.name);
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn brand_colors_can_be_seen_over_an_image() {
+        use tty_core::{Grays, Theme, contrast, mix};
+
+        use crate::look::{Through, look};
+
+        for theme in Theme::built_in() {
+            let [plain, l] =
+                [false, true].map(|image| look(&theme, Grays::Neutral, Through::Off, image, true));
+            for end in [0xffffff, 0x000000, 0x808080, 0xc04020, 0x20c040, 0x2040c0] {
+                let most = l.most_in_lists([end; 2]);
+                for (_, logo) in LOGOS {
+                    for under in [Under::Row, Under::Picked] {
+                        let back = mix(plain.under(under), end, most);
+                        let got = contrast(number(l.brand(logo.color, under)), back);
+                        let name = logo.icon.name;
+                        assert!(got >= 2.9, "{}, {name}, {end:06x}: {got}", theme.name);
                     }
                 }
             }
@@ -239,7 +262,13 @@ mod tests {
 
         use crate::look::{Through, look};
 
-        let l = look(&Theme::default_dark(), Grays::Neutral, Through::Off, true);
+        let l = look(
+            &Theme::default_dark(),
+            Grays::Neutral,
+            Through::Off,
+            false,
+            true,
+        );
         assert_eq!(number(l.brand(UBUNTU.color, Under::Row)), UBUNTU.color);
         assert_eq!(number(l.brand(REDHAT.color, Under::Row)), REDHAT.color);
     }
@@ -250,7 +279,13 @@ mod tests {
 
         use crate::look::{Through, look};
 
-        let l = look(&Theme::default_dark(), Grays::Neutral, Through::Off, true);
+        let l = look(
+            &Theme::default_dark(),
+            Grays::Neutral,
+            Through::Off,
+            false,
+            true,
+        );
         let hue = |c: u32| {
             let [r, g, b] = [16, 8, 0].map(|shift| (c >> shift & 0xff) as f32);
             (1.732 * (g - b)).atan2(2.0 * r - g - b).to_degrees()

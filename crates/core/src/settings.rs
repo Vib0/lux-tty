@@ -24,6 +24,39 @@ pub enum Glass {
     Strong,
 }
 
+/// How blurred the background image is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blur {
+    #[default]
+    Off,
+    Light,
+    Strong,
+}
+
+/// What the background image is behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageArea {
+    /// The terminals. All else looks as it does without an image.
+    #[default]
+    Terminal,
+    Window,
+}
+
+/// How the background image takes up its area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFit {
+    /// All of the area, without what sticks out.
+    #[default]
+    Fill,
+    /// All of the image.
+    Fit,
+    /// Side by side, at its own size.
+    Tile,
+}
+
 /// The colour of what is chosen or in use, in the place of the theme's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -161,6 +194,13 @@ pub struct Settings {
     pub glass: Glass,
     /// The logo of a system in its brand's colour.
     pub colored_icons: bool,
+    /// The file of an image behind the terminals. Empty: none. It stays on this computer.
+    pub background_image: String,
+    pub background_area: ImageArea,
+    /// From 1 to 100, where the text on it can still be read.
+    pub background_opacity: u32,
+    pub background_blur: Blur,
+    pub background_fit: ImageFit,
     /// Terminal font size in points.
     pub font_size: f32,
     /// The terminal's font, by family name. Empty: the one that comes with the app.
@@ -239,6 +279,11 @@ impl Default for Settings {
             grays: Grays::Neutral,
             glass: Glass::default(),
             colored_icons: true,
+            background_image: String::new(),
+            background_area: ImageArea::Terminal,
+            background_opacity: 100,
+            background_blur: Blur::Off,
+            background_fit: ImageFit::Fill,
             font_size: 14.0,
             font: String::new(),
             scrollback: 24,
@@ -309,6 +354,17 @@ mod tests {
         let load = |text| toml::from_str::<Settings>(text).unwrap();
         assert!(load("font_size = 15.0").colored_icons);
         assert!(!load("colored_icons = false").colored_icons);
+    }
+
+    #[test]
+    fn older_settings_have_no_background_image() {
+        let old: Settings = toml::from_str("glass = \"strong\"\nfont_size = 12.0").unwrap();
+        let usual = Settings::default();
+        assert_eq!(old.background_image, "");
+        assert_eq!(old.background_area, ImageArea::Terminal);
+        assert_eq!(old.background_opacity, usual.background_opacity);
+        assert_eq!(old.background_blur, Blur::Off);
+        assert_eq!(old.background_fit, ImageFit::Fill);
     }
 
     #[test]

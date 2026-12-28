@@ -1920,6 +1920,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             rows.extend(grays.map(|grays| line("Tone", "", grays)));
             rows.push(line("Transparency", "", glass));
             rows.push(line("Coloured system icons", "", colors));
+            rows.extend(crate::background::settings(s, l));
         }
         Page::Terminal => {
             rows.push(line("Font", "", font));

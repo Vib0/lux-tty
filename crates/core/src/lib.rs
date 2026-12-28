@@ -18,7 +18,11 @@ pub use found::{Finds, Found, Guest, GuestKind, LOOK, hides, read_look};
 pub use hosts::{
     ContainerStart, Forward, Host, HostId, Library, Protocol, TreeRow, Tunnel, is_here,
 };
-pub use settings::{Accent, Appearance, EditorKeys, FileSort, Glass, Grays, OpenTabs, Settings};
+pub use import::is_elsewhere;
+pub use settings::{
+    Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit, OpenTabs,
+    Settings,
+};
 pub use store::{Paths, Shared, StoreError, load, save, write};
 pub use tags::{Tag, TagColor, clean_tag};
 pub use theme::{

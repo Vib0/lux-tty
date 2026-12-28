@@ -2,7 +2,7 @@
 
 use rune::PointerPress;
 use tty_core::usage::{Disk, Share, Usage};
-use tty_core::{Appearance, Host, Library, Protocol, Tag, TagColor};
+use tty_core::{Appearance, Blur, Host, ImageArea, Library, Protocol, Tag, TagColor};
 use tty_ghostty::{Point, Screen, Select, Terminal};
 use tty_safe::Safe;
 use tty_session::Shell;
@@ -143,6 +143,38 @@ pub const SCENES: &[Scene] = &[
         s.picture_theme_editor();
     }),
     ("split", split),
+    ("background", |s| background(s, true, Blur::Off, work)),
+    ("background-split", |s| {
+        background(s, true, Blur::Off, split)
+    }),
+    ("background-window", |s| {
+        s.settings.background_area = ImageArea::Window;
+        background(s, true, Blur::Off, split);
+    }),
+    ("background-light", |s| {
+        background(s, false, Blur::Off, work)
+    }),
+    ("background-blur", |s| {
+        background(s, true, Blur::Strong, work)
+    }),
+    ("background-blur-light", |s| {
+        background(s, false, Blur::Light, work)
+    }),
+    ("background-search", |s| {
+        background(s, true, Blur::Off, |s| {
+            work(s);
+            search(s, "app");
+        })
+    }),
+    ("background-start", |s| {
+        background(s, true, Blur::Off, hosts)
+    }),
+    ("background-settings", |s| {
+        background(s, true, Blur::Light, |s| {
+            work(s);
+            s.dialog = Some(Dialog::Settings);
+        })
+    }),
     ("page", page),
     ("page-together", |s| {
         page(s);
@@ -667,7 +699,7 @@ fn tags(s: &mut Window) {
 }
 
 fn screen(s: &Window, cols: u16, rows: u16, text: &str, select: Option<Select>) -> Screen {
-    let mut terminal = Terminal::new(cols, rows, &s.look().term).expect("a terminal");
+    let mut terminal = Terminal::new(cols, rows, &s.look_of_terminals().term).expect("a terminal");
     terminal.write(text.replace('\n', "\r\n").as_bytes());
     if let Some(select) = select {
         terminal.select(select);
@@ -1179,7 +1211,7 @@ fn vnc(s: &mut Window) {
 }
 
 fn search(s: &mut Window, needle: &str) {
-    let mut terminal = Terminal::new(70, 40, &s.look().term).expect("a terminal");
+    let mut terminal = Terminal::new(70, 40, &s.look_of_terminals().term).expect("a terminal");
     terminal.write(LOG.replace('\n', "\r\n").as_bytes());
     terminal.search(needle);
     while terminal.search_on() {}
@@ -1203,6 +1235,43 @@ fn links(s: &mut Window) {
                 \x1b]8;;https://b.example/other\x07https://a.example/\x1b]8;;\x07\n";
     let picture = screen(s, 80, 30, text, None);
     s.open_picture(remote(s, "web-01"), picture, None);
+}
+
+/// Hills behind hills in the evening, as a background image.
+fn background(s: &mut Window, dark: bool, blur: Blur, scene: fn(&mut Window)) {
+    let (width, height) = (1600, 1000);
+    // From the sky to the nearest hill.
+    let colors = match dark {
+        true => [0x23355c, 0xe59a6b, 0x8a5f7c, 0x55486f, 0x343559, 0x1a2140],
+        false => [0x9cc7e8, 0xfbe3c4, 0xb9cfd6, 0x8fb3b6, 0x5f918d, 0x3c6f68],
+    };
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
+            let hill = |at: usize| {
+                let n = at as f32;
+                let wave = |f: f32, by: f32| (x * f * (1.0 + n * 0.3) + n * 2.1).sin() * by;
+                0.42 + n * 0.13 - wave(5.0, 0.07) - wave(13.0, 0.025) - wave(31.0, 0.008)
+            };
+            let sky = tty_core::mix(colors[0], colors[1], (y / 0.55).min(1.0));
+            let sun = ((x - 0.68).powi(2) * 2.56 + (y - 0.3).powi(2)).sqrt();
+            let sky = tty_core::mix(sky, 0xfff3d6, ((0.075 - sun) * 400.0).clamp(0.0, 0.9));
+            let color = (0..4).rev().find(|at| y > hill(*at));
+            let color = color.map_or(sky, |at| colors[at + 2]);
+            let [_, r, g, b] = color.to_be_bytes();
+            rgba.extend([r, g, b, 255]);
+        }
+    }
+    s.dark = dark;
+    s.settings.appearance = match dark {
+        true => Appearance::Dark,
+        false => Appearance::Light,
+    };
+    s.settings.background_blur = blur;
+    let image = rune::Pixels::from_rgba(width as u32, height as u32, rgba);
+    s.picture_background(&image.to_png().unwrap_or_default());
+    scene(s);
 }
 
 fn split(s: &mut Window) {

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use rune::{Color, TextStyle};
 use rune_kit::{ButtonMetrics, Kit, PaletteFocus, PaletteSeed, SegmentedLook, SegmentedMetrics};
-use tty_core::{Grays, Tag, TagColor, Theme, contrast, mix};
+use tty_core::{Grays, Tag, TagColor, Theme, contrast, luminance, mix};
 use tty_ghostty::Rgb;
 
 use crate::keys::MAC;
@@ -70,6 +70,11 @@ impl Under {
     pub const ALL: [Under; 3] = [Under::Row, Under::Picked, Under::Card];
 }
 
+/// The least contrast over a background image, and what is kept of one that is lower without it:
+/// for the terminal's text, and for its other colours.
+const TEXT: (f32, f32) = (4.5, 0.85);
+const COLORS: (f32, f32) = (2.5, 0.7);
+
 /// A number on a filled circle. Neither lets anything through, so that it can always be read.
 #[derive(Clone, Copy)]
 pub struct Count {
@@ -119,6 +124,59 @@ impl Look {
     pub fn tag(&self, color: TagColor) -> Color {
         self.tags[color as usize]
     }
+
+    /// A colour of the lists with the lightest or the darkest that an image can make of it.
+    fn on_image(&self, color: u32, lightest: bool) -> u32 {
+        let shades = (0..=16).map(|step| (step * 255 / 16) * 0x010101);
+        let mixed = shades.map(|end| mix(color, end, self.most_in_lists([end; 2])));
+        mixed.fold(color, |most, other| {
+            match (luminance(other) > luminance(most)) == lightest {
+                true => other,
+                false => most,
+            }
+        })
+    }
+
+    /// The largest part that an image can have in the lists, where more covers it.
+    pub fn most_in_lists(&self, ends: [u32; 2]) -> f32 {
+        self.most_image(ends) * (1.0 - self.edge.a) / (1.0 - self.pane.a)
+    }
+
+    /// The largest part that a background image can have in what is behind the text of a terminal,
+    /// so that all of the theme's colours can still be read. `ends` are its lightest and its
+    /// darkest colour.
+    pub fn most_image(&self, ends: [u32; 2]) -> f32 {
+        let number = |Rgb(r, g, b): Rgb| u32::from_be_bytes([0, r, g, b]);
+        let term = &self.term;
+        let card = number(term.bg);
+        // What the system blurs is not known. It is tinted like the window, so it counts half.
+        let through = |image: f32| (1.0 - self.pane.a - image) * (1.0 - self.bg.a) / 2.0;
+        let inks = (term.ansi.iter().enumerate())
+            .filter(|(at, _)| !matches!(at, 0 | 7 | 15))
+            .map(|(_, ink)| (number(*ink), COLORS))
+            .chain([(number(term.fg), TEXT)]);
+        let mut most = 1.0 - self.pane.a;
+        for end in ends {
+            let ground = |image: f32| mix(card, end, image + through(image));
+            for (ink, (least, kept)) in inks.clone() {
+                let least = least.min(contrast(ink, card) * kept);
+                let fits = |image: f32| contrast(ink, ground(image)) >= least;
+                if fits(most) {
+                    continue;
+                }
+                let (mut low, mut high) = (0.0, most);
+                for _ in 0..7 {
+                    let half = (low + high) / 2.0;
+                    match fits(half) {
+                        true => low = half,
+                        false => high = half,
+                    }
+                }
+                most = low;
+            }
+        }
+        most
+    }
 }
 
 /// How much shows through, and what.
@@ -129,8 +187,9 @@ pub enum Through {
     Strong,
 }
 
-/// By the kind of gray, by what shows through, and by whether it is the clearer one.
-type Looks = [[[Option<&'static Look>; 2]; 5]; 4];
+/// By the kind of gray, by what shows through, by whether there is an image behind it, and by
+/// whether it is the clearer one.
+type Looks = [[[[Option<&'static Look>; 2]; 2]; 3]; 4];
 
 thread_local! {
     /// Every look that was needed so far. Each stays for good, so that views can hold on to it;
@@ -140,17 +199,25 @@ thread_local! {
 
 /// The look of a theme. The grays only count for the default one. `clear` is for lists that are
 /// read at a glance: stronger text, and on a Mac as much showing through as in the terminals.
-pub fn look(theme: &Theme, grays: Grays, through: Through, clear: bool) -> &'static Look {
+/// `image` is whether a background image is behind it.
+pub fn look(
+    theme: &Theme,
+    grays: Grays,
+    through: Through,
+    image: bool,
+    clear: bool,
+) -> &'static Look {
+    let at = [image, clear].map(usize::from);
     let find = |made: &HashMap<Theme, Looks>| {
-        made.get(theme)?[grays as usize][through as usize][usize::from(clear)]
+        made.get(theme)?[grays as usize][through as usize][at[0]][at[1]]
     };
     if let Some(look) = MADE.with_borrow(find) {
         return look;
     }
-    let look: &'static Look = Box::leak(Box::new(make(theme, grays, through, clear)));
+    let look: &'static Look = Box::leak(Box::new(make(theme, grays, through, image, clear)));
     MADE.with_borrow_mut(|made| {
         let looks = made.entry(theme.clone()).or_default();
-        looks[grays as usize][through as usize][usize::from(clear)] = Some(look);
+        looks[grays as usize][through as usize][at[0]][at[1]] = Some(look);
     });
     look
 }
@@ -285,7 +352,7 @@ pub fn with_grays(theme: &Theme, grays: Grays) -> Theme {
     theme
 }
 
-fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
+fn make(theme: &Theme, grays: Grays, through: Through, image: bool, clear: bool) -> Look {
     let mut a = around(theme);
     if is_default(theme) {
         for color in [
@@ -299,7 +366,7 @@ fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
         }
     }
     // Gray gets lost on a background that is not one colour.
-    let uneven = MAC && through != Through::Off;
+    let uneven = image || MAC && through != Through::Off;
     if uneven {
         (a.muted, a.faint) = (mix(a.muted, a.text, 0.2), mix(a.faint, a.text, 0.3));
     }
@@ -328,6 +395,13 @@ fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
     // The blur of a Mac is even enough for as much as in the terminals. Windows' keeps the shapes
     // of what is behind it.
     let edge = if clear && MAC { pane } else { edge };
+    // The image is under the panes and the bars, and twice as strong in the panes: it has shapes,
+    // which the names in the lists would get lost in.
+    // Less of the desktop comes through than without one, or the text could not be read on both.
+    let (behind, edge, pane) = match image {
+        true => ((1.0 + behind) / 2.0, 0.75, 0.5),
+        false => (behind, edge, pane),
+    };
     let [hover, active] = if clear { [0.08, 0.16] } else { [0.05, 0.09] };
     let kit = kit(theme.background, a.tint, accent, a.text);
     // As if nothing showed through.
@@ -336,7 +410,7 @@ fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
         mix(a.behind, accent, 0.24),
         mix(number(kit.c.layer_02), a.text, active),
     ];
-    Look {
+    let mut look = Look {
         kit,
         under,
         bg: Color::srgb(a.behind).alpha(behind),
@@ -363,7 +437,14 @@ fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
             cursor: Rgb::hex(theme.cursor),
             ansi: ansi.map(Rgb::hex),
         },
+    };
+    if image {
+        // The lists have it behind their logos too. The image that takes most from them counts.
+        let [row, picked, _] = look.under;
+        look.under[0] = look.on_image(row, theme.is_dark());
+        look.under[1] = look.on_image(picked, theme.is_dark());
     }
+    look
 }
 
 /// `color` with its strongest part full. The hue stays.
@@ -448,6 +529,39 @@ mod tests {
     }
 
     #[test]
+    fn text_can_be_read_on_every_background_image() {
+        let hex = |Rgb(r, g, b): Rgb| u32::from_be_bytes([0, r, g, b]);
+        for theme in Theme::built_in() {
+            for through in [Through::Off, Through::Light, Through::Strong] {
+                let look = make(&theme, Grays::Neutral, through, true, false);
+                let card = hex(look.term.bg);
+                for image in [0xffffff, 0x000000, 0x808080, 0xc04020, hex(look.term.fg)] {
+                    let most = look.most_image([image, image]);
+                    let name = format!("{}, {through:?}, {image:06x}: {most}", theme.name);
+                    assert!(most <= 1.0 - look.pane.a, "{name}");
+                    let ground = mix(card, image, most);
+                    let was = contrast(theme.foreground, card);
+                    let is = contrast(theme.foreground, ground);
+                    assert!(
+                        is >= TEXT.0.min(was * TEXT.1) - 0.01,
+                        "{name}: {is} of {was}"
+                    );
+                    for at in (1..=14).filter(|at| *at != 7) {
+                        let ink = hex(look.term.ansi[at]);
+                        let [was, is] = [card, ground].map(|ground| contrast(ink, ground));
+                        assert!(
+                            is >= COLORS.0.min(was * COLORS.1) - 0.01,
+                            "{name}, {at}: {is} of {was}"
+                        );
+                    }
+                }
+                // One that is much like the theme has all the room there is.
+                assert_eq!(look.most_image([card, card]), 1.0 - look.pane.a);
+            }
+        }
+    }
+
+    #[test]
     fn the_number_on_a_tab_can_always_be_read() {
         for theme in Theme::built_in() {
             for (accent, grays) in Accent::ALL
@@ -458,7 +572,7 @@ mod tests {
                     accent: accent.on(&theme),
                     ..theme.clone()
                 };
-                let look = make(&theme, grays, Through::Strong, true);
+                let look = make(&theme, grays, Through::Strong, true, true);
                 for (at, count) in look.counts.iter().enumerate() {
                     let [fill, ink] = [count.fill, count.ink].map(solid);
                     let got = contrast(fill, ink);

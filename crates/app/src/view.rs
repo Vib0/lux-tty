@@ -54,6 +54,9 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if glass != s.themes.glass {
         s.link.app.update(move |s, _| s.themes.glass = glass);
     }
+    if s.is_background_new() {
+        s.link.app.update(|s, _| s.load_background());
+    }
     if s.is_theme_new() {
         s.link.app.update(|s, _| s.draw_theme());
     }
@@ -117,6 +120,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         Some(behind) => window.children(behind),
         None => window.fill(l.bg),
     };
+    let window = window.children(crate::background::behind_window(s, l));
     let window = window.child(body);
     let window = match lowered > 0.0 && caption.top <= 0.0 {
         true => window.on_pointer_move_local(move |s: &mut Window, at, _| {
@@ -559,28 +563,42 @@ fn content(s: &Window, l: &'static Look) -> El {
                         .h_full()
                         .children(crate::together::bar(s, l))
                         .child(arrange::over_panes(
-                            row().w_full().grow(1.0).min_h(0.0).child(panes(
+                            crate::background::measured(
                                 s,
-                                l,
-                                &tab.layout,
-                                Vec::new(),
-                            )),
+                                row().w_full().grow(1.0).min_h(0.0).child(panes(
+                                    s,
+                                    l,
+                                    &tab.layout,
+                                    Vec::new(),
+                                    s.background.room,
+                                    [0.0; 4],
+                                )),
+                            ),
                             s,
                             l,
                         )),
                 ),
         ),
-        None => area.child(start(s, l)),
+        None => area.child(start(s)),
     }
 }
 
-fn panes(s: &Window, l: &'static Look, layout: &Layout, path: Vec<bool>) -> El {
+/// `room` is the size of these panes, and `beyond` how far the others go on past them.
+fn panes(
+    s: &Window,
+    l: &'static Look,
+    layout: &Layout,
+    path: Vec<bool>,
+    room: [f32; 2],
+    beyond: [f32; 4],
+) -> El {
     let split = match layout {
-        Layout::Pane(id) => return pane::view(s, l, *id),
+        Layout::Pane(id) => return pane::view(s, l, *id, beyond),
         Layout::Split(split) => split,
     };
     let step = |second| path.iter().copied().chain([second]).collect::<Vec<_>>();
     let [first, second] = &split.parts;
+    let (rooms, beyonds) = shares(split.across, split.ratio, room, beyond);
     let name: String = path.iter().map(|p| if *p { '1' } else { '0' }).collect();
     let part = |share: f32, inner: El| {
         let part = row()
@@ -640,13 +658,38 @@ fn panes(s: &Window, l: &'static Look, layout: &Layout, path: Vec<bool>) -> El {
         .min_h(0.0)
         .w_full()
         .h_full()
-        .child(part(split.ratio, panes(s, l, first, step(false))))
+        .child(part(
+            split.ratio,
+            panes(s, l, first, step(false), rooms[0], beyonds[0]),
+        ))
         .child(edge)
-        .child(part(1.0 - split.ratio, panes(s, l, second, step(true))))
+        .child(part(
+            1.0 - split.ratio,
+            panes(s, l, second, step(true), rooms[1], beyonds[1]),
+        ))
+}
+
+/// The sizes of both parts of a split, and how far the panes go on past each.
+fn shares(
+    across: bool,
+    ratio: f32,
+    room: [f32; 2],
+    beyond: [f32; 4],
+) -> ([[f32; 2]; 2], [[f32; 4]; 2]) {
+    let axis = usize::from(!across);
+    let first = ((room[axis] - GAP) * ratio).max(0.0);
+    let second = (room[axis] - GAP - first).max(0.0);
+    let (mut rooms, mut beyonds) = ([room; 2], [beyond; 2]);
+    (rooms[0][axis], rooms[1][axis]) = (first, second);
+    beyonds[0][axis + 2] += GAP + second;
+    beyonds[1][axis] += first + GAP;
+    (rooms, beyonds)
 }
 
 /// What shows while no tab is open.
-fn start(s: &Window, l: &'static Look) -> El {
+fn start(s: &Window) -> El {
+    let l = s.look_of_terminals();
+    let image = crate::background::behind_terminal(s, l, [0.0; 4]);
     let line = |action: Action, symbol: &'static Icon| {
         row()
             .key(action.name())
@@ -669,7 +712,12 @@ fn start(s: &Window, l: &'static Look) -> El {
         .h_full()
         .center()
         .radius(crate::look::RADIUS)
-        .fill(l.pane)
+        .fill(if image.is_some() {
+            l.pane.alpha(0.0)
+        } else {
+            l.pane
+        })
+        .children(image)
         .border(1.0, l.line)
         .children(pane::outside_corners(s))
         .child(
@@ -736,5 +784,25 @@ mod tests {
         assert_eq!(tab_line(3, 210.0, 0.0), (2, 103.0));
         assert_eq!(tab_line(3, 90.0, 0.0), (3, 90.0));
         assert_eq!(tab_line(1, 90.0, 0.0), (1, 90.0));
+    }
+
+    #[test]
+    fn an_image_goes_across_all_panes() {
+        // One on the left, and two on the right, one over the other.
+        let whole = [1000.0, 600.0];
+        let (rooms, beyonds) = shares(true, 0.4, whole, [0.0; 4]);
+        let (right, below) = shares(false, 0.25, rooms[1], beyonds[1]);
+        let panes = [
+            (rooms[0], beyonds[0]),
+            (right[0], below[0]),
+            (right[1], below[1]),
+        ];
+        for ([w, h], [left, up, on, down]) in panes {
+            assert!((left + w + on - whole[0]).abs() < 0.01);
+            assert!((up + h + down - whole[1]).abs() < 0.01);
+        }
+        assert_eq!(beyonds[0][..2], [0.0; 2]);
+        assert_eq!(below[1][0], rooms[0][0] + GAP);
+        assert_eq!(below[1][1], right[0][1] + GAP);
     }
 }

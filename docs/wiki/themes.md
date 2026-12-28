@@ -8,6 +8,18 @@ These are under Settings, Display:
 - Tone: neutral (default), green, cool or warm, for the default theme.
 - Transparency: off, light or strong. Uses blur on Windows 11 (while the window is in front) and on a Mac.
 - Coloured system icons: the logo of a host's system in its brand colour, on by default. Where it would be hard to see, it is lighter or darker.
+- Background image: off by default, see below.
+
+## Background image
+
+Choose a PNG or JPEG under Settings, Display. It works with every theme and with Transparency.
+
+- Image area: terminal (default) or window. Split terminals share one image.
+- Image opacity: 100 % (default) is the most at which text stays readable, so it depends on the image and the theme.
+- Image blur: off (default), light or strong.
+- Image fit: fill (default), fit or tile.
+
+Up to 32 MB and 50 megapixels. The image has to be on this computer: network paths such as `\\server\share` are not opened. If the file is gone, Settings says so. An [export](moving.md) does not include it.
 
 ## Ghostty themes
 
