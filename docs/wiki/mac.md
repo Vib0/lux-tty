@@ -23,7 +23,7 @@ it from there. Lux is not registered with Apple, so macOS blocks the first start
 3. Confirm with an administrator's password.
 
 A Mac that a company manages may not allow it. To check a download first, compare `shasum -a 256 Lux-mac-*.dmg` with
-the `.sha256` file of the same release.
+the `sha256` in the `.toml` file of the same name in the release.
 
 ## After installing
 

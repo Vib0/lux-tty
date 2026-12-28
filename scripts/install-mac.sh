@@ -15,13 +15,13 @@ fail() {
 }
 
 fetch() {
-    curl --proto '=https' --tlsv1.2 -fL "$@" || fail "The download failed. The files for Macs come up to two hours after a new release."
+    curl --proto '=https' --tlsv1.2 -fL "$@" || fail "The download failed. The file for Intel Macs can come later than the rest of a new release."
 }
 
 # Removes only what this script made. A disk that is still open keeps its folder.
 clean() {
     hdiutil detach -quiet -force "$work/disk" 2>/dev/null || true
-    rm -f "$work/$name.dmg" "$work/$name.dmg.sha256"
+    rm -f "$work/$name.dmg" "$work/$name.toml"
     rmdir "$work/disk" "$work" 2>/dev/null || true
     test -z "$new" || rm -rf "$new"
 }
@@ -56,8 +56,11 @@ main() {
     cd "$work"
     echo "Fetching $name.dmg"
     fetch --progress-bar -o "$name.dmg" "$releases/$name.dmg"
-    fetch -sS -o "$name.dmg.sha256" "$releases/$name.dmg.sha256"
-    shasum -a 256 -c "$name.dmg.sha256" >/dev/null || fail "The checksum does not match."
+    fetch -sS -o "$name.toml" "$releases/$name.toml"
+    local sha256
+    sha256=$(sed -n 's/^sha256 = "\([0-9a-f]\{64\}\)"$/\1/p' "$name.toml")
+    test -n "$sha256" || fail "The release has no checksum."
+    shasum -a 256 -c - <<<"$sha256  $name.dmg" >/dev/null || fail "The checksum does not match."
     hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$work/disk" "$name.dmg" ||
         fail "The disk image does not open."
     codesign --verify --strict "$work/disk/Lux.app" || fail "The app in it is damaged."

@@ -82,7 +82,7 @@ jobs:
           name: lux-x11-source
           path: C:\lux-x11-source
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
       - run: rustup toolchain install
       - name: Try it as Lux starts it
         shell: powershell

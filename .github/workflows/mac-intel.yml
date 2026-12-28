@@ -1,0 +1,80 @@
+# Signs Lux for Intel Macs, built earlier in the same run, and adds it to a release that is out.
+name: Add Intel Macs
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to add it to
+        type: string
+        required: true
+    secrets:
+      # Of the environment "release", which the job "sign" names.
+      UPDATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Gets the key, as in release.yml: this repository's scripts/sign.sh and Ubuntu's own OpenSSL.
+  # Not together with "publish", so that nothing has the key and may write to the repository.
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: built
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Lux-mac-intel
+          path: lux-mac
+      - if: steps.built.outcome != 'success'
+        run: |
+          echo "::error::Lux for Intel Macs was not built. $TAG is out without it. Press Re-run failed jobs to try again"
+          exit 1
+      # Lux refuses a release whose name and signed version differ.
+      - run: test "$(head -n 1 lux-mac/Lux-mac-intel.toml)" = "version = \"${TAG#v}\""
+      - run: scripts/sign.sh lux-mac Lux-mac-intel
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature-Lux-mac-intel
+          path: lux-mac/Lux-mac-intel.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  # May write to the repository. It runs nothing that was built.
+  publish:
+    needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Lux-mac-intel
+          path: lux-mac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature-Lux-mac-intel
+          path: lux-mac
+      - run: scripts/publish.sh intel lux-mac "$TAG"

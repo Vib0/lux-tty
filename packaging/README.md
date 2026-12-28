@@ -82,8 +82,8 @@ Remote Desktop works on Windows only. Updates inside Lux work on Windows and mac
 
 ## macOS
 
-`.github/workflows/mac.yml` builds a `.dmg` for each kind of Mac after a release is out, and adds them to it. It can be
-started again by hand, with the release's tag. `packaging/mac` has what goes into `Lux.app`.
+A release has a `.dmg` for each kind of Mac. The one for Apple silicon is there from the start, the one for Intel can come
+later (`.github/workflows/release.yml`, `mac-build.yml` and `mac-intel.yml`). `packaging/mac` has what goes into `Lux.app`.
 `packaging/mac/disk` has the look of the window that the `.dmg` opens; `make.py` there makes it anew after a change.
 `scripts/install-mac.sh` installs the latest release from a Terminal. macOS doesn't stop what `curl` fetched, only what a
 browser did.
