@@ -31,6 +31,7 @@ Fast and flexible. A session manager for all your servers.
 
 Lux is an SSH terminal and session manager, built as a faster and simpler alternative to MobaXterm. It's written in Rust, uses [libghostty](https://ghostty.org) for the terminal and stays quick with hundreds of servers.
 
+- Fast: a folder with 5,000 files loads in about 0.2 seconds over SSH
 - Files follow `cd` and open in a built-in editor, also as root through `sudo`
 - Finds Proxmox guests, Docker and Podman containers by itself
 - Broadcast: type into several servers at once
