@@ -159,6 +159,8 @@ pub struct Settings {
     pub accent: Accent,
     pub grays: Grays,
     pub glass: Glass,
+    /// The logo of a system in its brand's colour.
+    pub colored_icons: bool,
     /// Terminal font size in points.
     pub font_size: f32,
     /// The terminal's font, by family name. Empty: the one that comes with the app.
@@ -234,6 +236,7 @@ impl Default for Settings {
             accent: Accent::Theme,
             grays: Grays::Neutral,
             glass: Glass::default(),
+            colored_icons: true,
             font_size: 14.0,
             font: String::new(),
             scrollback: 24,
@@ -296,6 +299,13 @@ mod tests {
         let old = "mac_window = \"liquid\"\ntab_style = \"plain\"\nlist_style = \"details\"\n\
                    side_switch = \"icons\"\nrecent = [3]\nfont_size = 15.0\n";
         assert_eq!(toml::from_str::<Settings>(old).unwrap().font_size, 15.0);
+    }
+
+    #[test]
+    fn system_icons_are_colored_unless_switched_off() {
+        let load = |text| toml::from_str::<Settings>(text).unwrap();
+        assert!(load("font_size = 15.0").colored_icons);
+        assert!(!load("colored_icons = false").colored_icons);
     }
 
     #[test]

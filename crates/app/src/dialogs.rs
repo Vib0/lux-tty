@@ -16,7 +16,7 @@ use crate::icons;
 use crate::identity::{self, SignIn};
 use crate::keys::MAC;
 use crate::layout::PaneId;
-use crate::look::{BODY, Look, SMALL, STRONG};
+use crate::look::{BODY, Look, SMALL, STRONG, Under};
 use crate::offer::Offer;
 use crate::picks::Batch;
 use crate::ports::PortsForm;
@@ -1789,6 +1789,9 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         "Detect containers and VMs",
         |s| s.settings.look_for_guests = !s.settings.look_for_guests,
     );
+    let colors = switch(s.settings.colored_icons, "Coloured system icons", |s| {
+        s.settings.colored_icons = !s.settings.colored_icons;
+    });
     let usage = switch(s.settings.show_usage, "Monitoring", |s| {
         s.toggle_usage();
     });
@@ -1847,6 +1850,8 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         .children(s.shells.iter().map(|shell| {
             let on = used.as_ref() == Some(&shell.name);
             let name = shell.name.clone();
+            let mark = crate::shells::symbol(shell);
+            let plain = if on { l.accent } else { l.faint };
             row()
                 .key(format!("use-{name}"))
                 .w_full()
@@ -1859,11 +1864,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
                 .cursor(Cursor::Default)
                 .role("radio")
                 .checked(on)
-                .child(icon(crate::shells::symbol(shell), 14.0).color(if on {
-                    l.accent
-                } else {
-                    l.faint
-                }))
+                .child(icon(mark, 14.0).color(crate::logos::ink(s, mark, Under::Card, plain)))
                 .child(
                     text(name.as_str())
                         .font(BODY)
@@ -1913,6 +1914,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             rows.push(line("Accent colour", "", crate::themes::accents(s, l)));
             rows.extend(grays.map(|grays| line("Tone", "", grays)));
             rows.push(line("Transparency", "", glass));
+            rows.push(line("Coloured system icons", "", colors));
         }
         Page::Terminal => {
             rows.push(line("Font", "", font));

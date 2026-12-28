@@ -15,7 +15,7 @@ use crate::dialogs::Dialog;
 use crate::guests::{self, GuestId};
 use crate::icons;
 use crate::logos;
-use crate::look::{BAR, BODY, FOLDER, Look, MEDIUM, SMALL};
+use crate::look::{BAR, BODY, FOLDER, Look, MEDIUM, SMALL, Under};
 use crate::menus::{About, menu_under};
 use crate::peek::Card;
 use crate::picks::{Batch, Picks, Selected};
@@ -1112,14 +1112,20 @@ fn shell_row(s: &Window, l: &'static Look, shell: &Shell, lit: bool) -> El {
     } else {
         l.faint
     };
-    let label = marked(&name, &s.sidebar.filter.text, l.text, l)
+    let symbol = shells::symbol(shell);
+    let brand = brand(s, symbol, lit);
+    let name_ink = match brand.is_some() && ink == l.accent {
+        true => l.accent,
+        false => l.text,
+    };
+    let label = marked(&name, &s.sidebar.filter.text, name_ink, l)
         .font(MEDIUM)
         .truncate();
     let on = Selected::Shell(name.clone());
     let (pressed, asked, opened) = (on.clone(), on.clone(), shell.clone());
     tree_line(l, format!("shell-{name}"), 1, ROW, on, None, lit)
         .role("treeitem")
-        .child(icon(shells::symbol(shell), 14.0).color(ink))
+        .child(icon(symbol, 14.0).color(brand.unwrap_or(ink)))
         .child(label.grow(1.0).min_w(0.0))
         .on_press(move |s: &mut Window, tx: &mut Tx| {
             s.press_line(pressed.clone(), tx);
@@ -1168,6 +1174,9 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -
     let ink = if open { l.accent } else { l.faint };
     let found = s.found(id);
     let answers = reached(s, host, open);
+    let brand = (answers != Some(false))
+        .then(|| brand(s, symbol, lit))
+        .flatten();
     let unfold = found.filter(|f| !f.guests.is_empty()).map(|found| {
         let unfolded = !found.closed || !s.sidebar.filter.text.trim().is_empty();
         let turn = if unfolded {
@@ -1196,13 +1205,16 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -
     let line =
         tree_line(l, host_key(id), depth, height, Selected::Host(id), to, lit).role("treeitem");
     let line = line.on_hover_change(move |s: &mut Window, on, tx| s.rest_on_host(id, on, tx));
-    let line = line.children(unfold).child(icon(symbol, 14.0).color(ink));
-    let name = marked(host.title(), &s.sidebar.filter.text, l.text, l)
-        .color(if answers == Some(false) {
-            l.muted
-        } else {
-            l.text
-        })
+    let line = line
+        .children(unfold)
+        .child(icon(symbol, 14.0).color(brand.unwrap_or(ink)));
+    let name_ink = match answers {
+        Some(false) => l.muted,
+        // The logo keeps its colour, so the name says that it is open.
+        _ if open && brand.is_some() => l.accent,
+        _ => l.text,
+    };
+    let name = marked(host.title(), &s.sidebar.filter.text, name_ink, l)
         .font(MEDIUM)
         .truncate();
     let line = line.child(name.grow(1.0).min_w(0.0));
@@ -1281,12 +1293,15 @@ fn guest_row(
         (true, false) => ", stopped",
     };
     let help = format!("{}{state}", guests::describe(guest));
-    let name = marked(&guest.name, &s.sidebar.filter.text, l.text, l).font(MEDIUM);
-    let name = if fresh && !guest.running {
-        name.color(l.faint)
-    } else {
-        name
+    let stopped = fresh && !guest.running;
+    let symbol = guests::symbol(guest);
+    let brand = (!stopped).then(|| brand(s, symbol, lit)).flatten();
+    let name_ink = match stopped {
+        true => l.faint,
+        false if open && brand.is_some() => l.accent,
+        false => l.text,
     };
+    let name = marked(&guest.name, &s.sidebar.filter.text, name_ink, l).font(MEDIUM);
     let label = match guest.is_proxmox() {
         _ if !guest.node.is_empty() => guest.node.as_str(),
         true => guest.id(),
@@ -1305,7 +1320,7 @@ fn guest_row(
     )
     .role("treeitem")
     .help(help)
-    .child(icon(guests::symbol(guest), 14.0).color(if open { l.accent } else { l.faint }))
+    .child(icon(symbol, 14.0).color(brand.unwrap_or(if open { l.accent } else { l.faint })))
     // Containers of one project begin alike, and differ at the end.
     .child(name.truncate_middle().grow(1.0).min_w(0.0))
     .child(text(label).font(SMALL).color(l.faint))
@@ -1323,6 +1338,16 @@ fn guest_row(
     })
 }
 
+/// The colour of a logo on a line of the list, if it has one of its own.
+fn brand(s: &Window, symbol: &rune::Icon, selected: bool) -> Option<Color> {
+    let under = match selected {
+        true => Under::Picked,
+        false => Under::Row,
+    };
+    let color = logos::color_of(symbol).filter(|_| s.settings.colored_icons)?;
+    Some(s.look_of_lists().brand(color, under))
+}
+
 /// A name with the part that was searched for set off.
 fn marked(name: &str, filter: &str, ink: Color, l: &Look) -> El {
     let label = text(name).color(ink);
@@ -1330,7 +1355,8 @@ fn marked(name: &str, filter: &str, ink: Color, l: &Look) -> El {
     match name.to_lowercase().find(&filter) {
         // Lower case may differ in length; then the mark would be off.
         Some(at) if !filter.is_empty() && name.is_ascii() => {
-            label.spans([Span::new(at, at + filter.len()).color(l.accent)])
+            let set_off = if ink == l.accent { l.text } else { l.accent };
+            label.spans([Span::new(at, at + filter.len()).color(set_off)])
         }
         _ => label,
     }

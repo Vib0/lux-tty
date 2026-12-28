@@ -8,7 +8,7 @@ use tty_session::{Shell, can_be_admin, local_shells, open_as_admin};
 use crate::actions::Action;
 use crate::icons;
 use crate::logos;
-use crate::look::{BODY, Look, SMALL};
+use crate::look::{BODY, Look, SMALL, Under};
 use crate::state::Window;
 
 /// The logo of its Linux distribution, if it is in one.
@@ -122,13 +122,14 @@ pub fn choice(s: &Window, l: &'static Look) -> El {
             .hide_label()
             .on_toggle(move |s: &mut Window| s.list_shell(&name, !on))
             .build(&l.kit);
+        let mark = symbol(shell);
         row()
             .key(format!("list-{}", shell.name))
             .w_full()
             .h(32.0)
             .gap(9.0)
             .items_center()
-            .child(icon(symbol(shell), 14.0).color(l.muted))
+            .child(icon(mark, 14.0).color(logos::ink(s, mark, Under::Card, l.muted)))
             .child(text(shell.name.as_str()).font(BODY).color(l.text).grow(1.0))
             .child(switch)
     };
