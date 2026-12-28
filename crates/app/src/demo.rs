@@ -1915,6 +1915,13 @@ mod tests {
         run.update(|s, tx| s.act(crate::actions::Action::Files, tx));
         run.frame(0.016);
         assert_eq!(shows(&run), (true, false));
+        // A host search temporarily takes the place of the files.
+        run.update(|s, _| s.sidebar.filter = crate::state::field("web"));
+        run.frame(0.016);
+        assert_eq!(shows(&run), (true, true));
+        run.update(|s, _| s.sidebar.filter = crate::state::field(""));
+        run.frame(0.016);
+        assert_eq!(shows(&run), (true, false));
         run.update(|s, tx| s.act(crate::actions::Action::Files, tx));
         run.frame(0.016);
         assert_eq!(shows(&run), (false, true));

@@ -1,5 +1,6 @@
 //! The files of a server or a container, in the place of the host list.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -152,7 +153,7 @@ impl FilesPanel {
         self.before.clone()
     }
 
-    fn keep(&mut self, folder: RemotePath, entries: Vec<Entry>) {
+    fn keep(&mut self, folder: RemotePath, entries: Cow<'_, [Entry]>) {
         if entries.len() > LARGEST_SEEN {
             self.seen.remove(&folder);
             return;
@@ -160,12 +161,15 @@ impl FilesPanel {
         if self.seen.len() >= MOST_SEEN {
             self.seen.clear();
         }
-        self.seen.insert(folder, entries);
+        self.seen.insert(folder, entries.into_owned());
     }
 
-    /// Shows a folder's entries. True when it is another one than before.
+    /// Takes entries in name order, as returned by `Files::list` or prepared by `sort_by`.
+    /// True when this is another folder than before.
     fn show(&mut self, folder: &RemotePath, mut entries: Vec<Entry>) -> bool {
-        arrange(&mut entries, self.sort);
+        if self.sort != FileSort::Name {
+            arrange(&mut entries, self.sort);
+        }
         let moved = self.folder.as_ref() != Some(folder);
         let names: BTreeSet<_> = self.chosen().into_iter().map(|e| e.name).collect();
         if moved {
@@ -203,7 +207,7 @@ impl FilesPanel {
             .filter
             .as_ref()
             .map_or(String::new(), |f| f.text.to_lowercase());
-        let fits = |e: &&Entry| e.name.to_lowercase().contains(&wanted);
+        let fits = |e: &&Entry| wanted.is_empty() || e.name.to_lowercase().contains(&wanted);
         self.entries = self.all.iter().filter(fits).cloned().collect();
         let kept = self.entries.iter().enumerate();
         let kept = kept.filter(|(_, e)| names.contains(&e.name));
@@ -720,7 +724,7 @@ impl Window {
         match result {
             Ok(entries) => {
                 pane.kept = None;
-                panel.keep(folder.clone(), entries.clone());
+                panel.keep(folder.clone(), Cow::Borrowed(&entries));
                 if panel.show(&folder, entries) {
                     tx.scroll_to_instant(list_key(id), 0.0, 0.0);
                 }
@@ -767,7 +771,7 @@ impl Window {
                 return s.arrive(id, visit, folder, result, tx);
             }
             if let Ok(entries) = result {
-                panel.keep(folder, entries);
+                panel.keep(folder, Cow::Owned(entries));
             }
         });
     }
@@ -1884,6 +1888,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_folder_that_outgrows_the_cache_forgets_its_old_entries() {
+        let mut panel = FilesPanel::new(FileSort::Name);
+        let folder = RemotePath::absolute("/a").unwrap();
+        let entry = Entry {
+            path: RemotePath::absolute("/a/x").unwrap(),
+            name: "x".into(),
+            kind: Kind::File,
+            link: false,
+            size: 1,
+            modified: None,
+            mode: None,
+        };
+        let mut entries = vec![entry; LARGEST_SEEN];
+        panel.keep(folder.clone(), Cow::Borrowed(&entries));
+        assert_eq!(panel.seen[&folder], entries);
+        entries.push(entries[0].clone());
+        panel.keep(folder.clone(), Cow::Borrowed(&entries));
+        assert!(!panel.seen.contains_key(&folder));
+        entries.truncate(1);
+        panel.keep(folder.clone(), Cow::Owned(entries));
+        assert_eq!(panel.seen[&folder].len(), 1);
+    }
+
+    #[test]
     fn only_what_the_filter_leaves_in_sight_can_be_chosen() {
         let entry = |name: &str| Entry {
             path: RemotePath::absolute(&format!("/a/{name}")).unwrap(),
@@ -1940,14 +1968,21 @@ mod tests {
             entry("x", Kind::Folder, 1, 8),
             entry("c", Kind::File, 7, 2),
         ];
+        arrange(&mut all, FileSort::Name);
+        let mut panel = FilesPanel::new(FileSort::Name);
+        panel.show(&RemotePath::absolute("/").unwrap(), all.into());
         let mut by = |sort| {
-            arrange(&mut all, FileSort::Name);
-            arrange(&mut all, sort);
-            all.iter().map(|e| e.name.as_str()).collect::<String>()
+            panel.sort_by(sort);
+            panel
+                .entries
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<String>()
         };
         assert_eq!(by(FileSort::Name), "xzaBc");
         assert_eq!(by(FileSort::Date), "xzacB");
         assert_eq!(by(FileSort::Size), "xzcaB");
+        assert_eq!(by(FileSort::Name), "xzaBc");
     }
 
     #[test]
