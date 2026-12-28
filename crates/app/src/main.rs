@@ -166,6 +166,14 @@ fn main() {
         tty_lang::set_from_parent();
         return tty_rdp::run();
     }
+    // The same for each connection whose graphical programs get an X server of their own.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == tty_x11::ARGUMENT)
+    {
+        return tty_x11::run();
+    }
     // An update on a Mac asks the new version before it takes the place of this one.
     #[cfg(target_os = "macos")]
     if std::env::args_os().skip(1).eq(["--version"]) {

@@ -28,6 +28,8 @@ mkdir -p ~/.local && tar -xzf lux-tty-*-linux-x64.tar.gz -C ~/.local    # starts
 
 To check a download: `sha256sum -c --ignore-missing SHA256SUMS`.
 
-Not on Linux: [Remote Desktop](remote-desktop.md), [X11](x11.md), in-app updates and "Import from PuTTY" (`.reg` exports still import).
+Not on Linux: [Remote Desktop](remote-desktop.md), in-app updates and "Import from PuTTY" (`.reg` exports still import).
+
+[X11 forwarding](x11.md) needs the package `xwayland` on a Wayland desktop. Ubuntu's desktop has it, and the `.deb` brings it along.
 
 Lux keeps its files in `~/.config/lux`.

@@ -1254,8 +1254,8 @@ impl Window {
         self.refocus(tx);
     }
 
-    /// Where the graphical programs of a host show, if they may. Each connection gets its own X
-    /// server, so that no host sees the windows of another.
+    /// Where the graphical programs of a host show, if they may. Each connection gets a server of
+    /// its own, which keeps the windows of other hosts from them.
     pub fn display(&self, host: &Host) -> Option<Display> {
         if !host.x11 || !tty_x11::is_here() {
             return None;

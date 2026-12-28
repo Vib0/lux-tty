@@ -28,7 +28,7 @@ Architecture: amd64
 Maintainer: The Lux project <noreply@github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f 1)
 Depends: libc6 (>= $glibc), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libvulkan1, libfontconfig1
-Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal
+Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, xwayland
 Section: net
 Priority: optional
 Description: Terminals, files and remote desktops in one window

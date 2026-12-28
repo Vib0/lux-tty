@@ -1,6 +1,7 @@
 # Not supported
 
-- Remote Desktop and X11 forwarding on macOS and Linux
+- Remote Desktop on macOS and Linux
+- X11 forwarding on macOS
 - Updates in the app on Linux
 - Remote Desktop through an SSH host or an RD Gateway
 - Forwarding ports from the server back to your PC

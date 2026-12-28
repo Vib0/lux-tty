@@ -1,4 +1,4 @@
-//! The folder of one running X server, which takes it for the whole disk.
+//! The folder of one running X server. On Windows, the server takes it for the whole disk.
 //!
 //! Nothing in it but `tmp` can be changed by the server, and no other server gets the same one. A
 //! server that was taken over could turn its `tmp` into a link to somewhere else. So a folder is made
@@ -19,8 +19,8 @@ pub struct Place {
 }
 
 impl Place {
-    /// Makes one from the unpacked `files`. `name` must be hard to guess.
-    pub fn new(files: &Path, home: &Path, name: &str) -> io::Result<Place> {
+    /// Makes one from the unpacked `files`, if there are any. `name` must be hard to guess.
+    pub fn new(files: Option<&Path>, home: &Path, name: &str) -> io::Result<Place> {
         let all = home.join(RUNNING);
         fs::create_dir_all(&all)?;
         clean(&all);
@@ -34,7 +34,10 @@ impl Place {
             claim,
             lock: Some(lock),
         };
-        link(files, &place.root)?;
+        match files {
+            Some(files) => link(files, &place.root)?,
+            None => fs::create_dir(&place.root)?,
+        }
         fs::create_dir(place.root.join("tmp"))?;
         Ok(place)
     }
@@ -59,7 +62,7 @@ fn remove(root: &Path) -> bool {
 }
 
 /// Removes what a crash left behind.
-fn clean(all: &Path) {
+pub fn clean(all: &Path) {
     for claim in fs::read_dir(all).into_iter().flatten().flatten() {
         let claim = claim.path();
         if claim.extension().is_none_or(|e| e != "lock") {
@@ -118,13 +121,13 @@ mod tests {
         fs::create_dir(&precious).unwrap();
         fs::write(precious.join("file"), "keep").unwrap();
 
-        let one = Place::new(&files, &home, "one").unwrap();
-        let two = Place::new(&files, &home, "two").unwrap();
+        let one = Place::new(Some(&files), &home, "one").unwrap();
+        let two = Place::new(Some(&files), &home, "two").unwrap();
         assert_eq!(fs::read_to_string(one.root.join("bin/a")).unwrap(), "a");
         // The server makes its folder lead elsewhere. Neither the next one nor cleaning falls for it.
         fs::remove_dir(one.root.join("tmp")).unwrap();
         lead_to(&precious, &one.root.join("tmp"));
-        assert!(Place::new(&files, &home, "one").is_err());
+        assert!(Place::new(Some(&files), &home, "one").is_err());
         let left = one.root.clone();
         drop(one);
         assert!(!left.exists() && two.root.join("tmp").is_dir());
@@ -134,7 +137,7 @@ mod tests {
         let all = home.join(RUNNING);
         fs::create_dir_all(all.join("old/tmp")).unwrap();
         fs::write(all.join("old.lock"), "").unwrap();
-        let three = Place::new(&files, &home, "three").unwrap();
+        let three = Place::new(Some(&files), &home, "three").unwrap();
         assert!(!all.join("old").exists() && !all.join("old.lock").exists());
         assert!(two.root.exists());
         drop((two, three));

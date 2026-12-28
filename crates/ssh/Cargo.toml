@@ -21,3 +21,4 @@ zeroize = "1"
 
 [dev-dependencies]
 tempfile = "3"
+tty-x11 = { path = "../x11" }

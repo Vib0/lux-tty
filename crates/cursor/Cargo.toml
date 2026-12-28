@@ -1,0 +1,11 @@
+[package]
+name = "xcb-util-cursor"
+description = "The one cursor that xwayland-satellite asks for, without the system library that the crate of this name needs"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+xcb = "1"

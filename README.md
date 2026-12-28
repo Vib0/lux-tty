@@ -40,7 +40,7 @@ Lux is an SSH terminal and session manager, built as a faster and simpler altern
 
 Free and MIT licensed. No paid edition, no account, no telemetry.
 
-\* Windows only for now
+\* RDP is Windows only, X11 Windows and Linux.
 
 ## Files
 
@@ -85,12 +85,12 @@ Support for many customizable themes, transparency, custom background images, bl
 ## Also
 
 - RDP\* and VNC in tabs. VNC only through SSH.
-- X11\* programs from Linux servers, with an X server for each connection.
+- X11\* programs from Linux servers, kept apart from those of other servers.
 - Jump hosts, SSH certificates, port forwarding, SOCKS.
 - Signed updates inside the app on Windows and macOS.
 - Interface in English and [简体中文](README.zh-CN.md).
 
-\* RDP and X11 are Windows only for now.
+\* RDP is Windows only, X11 Windows and Linux.
 
 ## Coming from MobaXterm
 

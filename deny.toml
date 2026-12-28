@@ -10,6 +10,7 @@ yanked = "deny"
 allow = [
     "0BSD",
     "Apache-2.0",
+    "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
     "MIT",
@@ -20,6 +21,22 @@ allow = [
     "Zlib",
 ]
 
+# These two parts of xwayland-satellite don't name a licence themselves. They are under the one of its repository.
+# In wl_drm, the description of the protocol also has a notice of its own.
+[[licenses.clarify]]
+crate = "macros@0.1.0"
+expression = "MPL-2.0"
+license-files = [{ path = "../LICENSE", hash = 0x3b6981e6 }]
+
+[[licenses.clarify]]
+crate = "wl_drm@0.1.0"
+expression = "MPL-2.0 AND HPND-sell-variant"
+license-files = [{ path = "../LICENSE", hash = 0x3b6981e6 }, { path = "src/drm.xml", hash = 0x1eb577ef }]
+
+[[licenses.exceptions]]
+crate = "wl_drm@0.1.0"
+allow = ["HPND-sell-variant"]
+
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
@@ -28,4 +45,7 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/anomalyco/rune"]
+allow-git = [
+    "https://github.com/anomalyco/rune",
+    "https://github.com/Supreeeme/xwayland-satellite",
+]

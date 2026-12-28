@@ -20,7 +20,8 @@ The app's name is in `crates/core/src/name.rs` and in the documents, nowhere els
 | RDP | Windows' own control (`mstscax.dll`) in a tab, in a process of its own. `mstsc` as a choice for each host | Windows keeps it up to date, and it knows every way to sign in. What a server sends is read outside of Lux, so a crash there ends one tab |
 | VNC | `vnc-rs`, pinned to 0.6.1, in a tab. Only through SSH, except on this PC | Plain VNC can be read by anyone on the way. The library is on crates.io since 2022, runs over any stream and checks sizes. Its Tight encoding is not used, as it gives JPEG pictures to decode |
 | Secrets | A password safe in one encrypted file: Argon2id and XChaCha20-Poly1305 from RustCrypto, own plain format | KeePass's format would be nicer to share, but the Rust library calls writing it experimental. DPAPI alone opens to every program of the user, and ties the file to one PC. `SECURITY.md` has the rest |
-| X11 | X.Org's XWin, own small build for Cygwin, inside `Lux.exe` | VcXsrv had its last release in March 2025 and lacks the security fixes since. X410 costs money. yserver (Rust) is months old and lets programs watch each other. Cygwin's own package was a security release behind in December 2026 |
+| X11 on Windows | X.Org's XWin, own small build for Cygwin, inside `Lux.exe` | VcXsrv had its last release in March 2025 and lacks the security fixes since. X410 costs money. yserver (Rust) is months old and lets programs watch each other. Cygwin's own package was a security release behind in December 2026 |
+| X11 on Linux | The desktop's own display if it has the SECURITY extension. Else the system's Xwayland, one for each connection, with xwayland-satellite as a library, pinned to a commit | Windows like any other on both. GNOME's Xwayland lacks the extension. Xwayland alone shows all in one window, without a window manager |
 
 ## Where to change what
 
@@ -70,9 +71,10 @@ Paths are under `crates/`.
   `control.rs` (both with `unsafe`) the other one, `wire.rs` what they tell each other. `tests/windows.rs` tries
   Windows' control without a server. After an update without a restart, the old Lux starts the new file as the other
   process, so a change in `wire.rs` breaks desktops until Lux is restarted.
-- `x11`: the X server that comes with Lux. `bundle.rs` unpacks it, `place.rs` makes a folder for each
-  server, `start.rs` (with `unsafe`) starts it with few rights, `socket.rs` speaks to Cygwin's kind of Unix socket. One server for each connection. The gate that checks what a
+- `x11`: where graphical programs show. On Linux, `private.rs` starts an X server for a connection: Lux starts itself again, as for RDP, and that process is the server's window manager. `tests/wayland.rs` needs `Xwayland` and `weston` and is skipped without. On a display that can keep programs apart, `desktop.rs` asks the desktop's display for a password whose programs are not trusted, `sieve.rs` closes what that leaves open, `talk.rs` has the few requests Lux makes itself, and `address.rs` reads `DISPLAY` and `.Xauthority`. On Windows it is the X server that comes with Lux: `bundle.rs` unpacks it, `place.rs` makes a folder for each
+  server, `start.rs` (with `unsafe`) starts it with few rights, `socket.rs` speaks to Cygwin's kind of Unix socket. One server for each connection there. The gate that checks what a
   host's programs show is `x11.rs` in `ssh`.
+- `cursor`: takes the place of the crate `xcb-util-cursor` for xwayland-satellite, so that Lux needs no `libxcb-cursor`.
 - `update`: finding a newer release on GitHub, checking its signature, changing over. `keep.rs` has
   `unsafe` for Windows' data protection. Tested against a stand-in; `cargo test -p tty-update -- --ignored
   github` asks the real GitHub.

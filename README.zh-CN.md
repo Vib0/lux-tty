@@ -30,7 +30,7 @@ Lux 是 SSH 终端和会话管理器，可替代 MobaXterm，更快、更简单�
 
 免费，采用 MIT 许可证。没有付费版，无需账户，不收集遥测数据。
 
-\* 目前仅支持 Windows
+\* RDP 仅支持 Windows，X11 支持 Windows 和 Linux
 
 ## 安装
 

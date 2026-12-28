@@ -65,7 +65,7 @@ jobs:
       - name: Prepare an SSH server and an account to sign in with
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy openssh-server busybox-static xvfb xauth x11-apps x11-utils x11-xserver-utils libxkbcommon-dev libwayland-dev libxcb1-dev
+          sudo apt-get install -qy openssh-server busybox-static xvfb xauth x11-apps x11-utils x11-xserver-utils xwayland weston libxkbcommon-dev libwayland-dev libxcb1-dev
           password=$(openssl rand -hex 16)
           sudo useradd --create-home --shell /bin/bash luxtest
           echo "luxtest:$password" | sudo chpasswd

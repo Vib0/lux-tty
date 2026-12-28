@@ -1322,7 +1322,11 @@
 "Wrong password" = "密码错误"
 
 # x11/src/lib.rs
-"Graphical programs show on Windows only, for now" = "图形程序目前仅能在 Windows 上显示"
+"Graphical programs show on Windows and Linux only, for now" = "图形程序目前仅能在 Windows 和 Linux 上显示"
+"The display can't isolate programs (no SECURITY extension)" = "显示服务器无法隔离程序（没有 SECURITY 扩展）"
+"There is no local display" = "没有本地显示服务器"
+"Programs of another connection are open" = "另一个连接的程序正在运行"
+"The display does not isolate programs" = "显示服务器不隔离程序"
 "The X server did not start. {why}" = "X 服务器未启动。{why}"
 
 # x11/src/start.rs

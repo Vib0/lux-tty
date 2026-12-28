@@ -1,29 +1,57 @@
-//! The X server that comes with Lux, which shows the graphical programs of a server.
+//! Where the graphical programs of a server show.
 //!
-//! X.Org's own, built by `x11/build.sh`. A [`Server`] is for one connection: programs that share an
+//! On Linux that is the desktop's own display if it can keep programs apart, see `desktop.rs`, or else an
+//! X server that Lux starts, see `private.rs`. On Windows it is the X server that comes with Lux: X.Org's
+//! own, built by `x11/build.sh`. A [`Server`] is for one connection: programs that share an
 //! X server can watch each other's windows and keys, so those of two hosts never do. It starts with
 //! the first program and ends when it is dropped. `SECURITY.md` says what it is kept from.
 
+#[cfg(target_os = "linux")]
+mod address;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 mod bundle;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(target_os = "linux")]
+mod desktop;
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 mod place;
+#[cfg(target_os = "linux")]
+mod private;
+#[cfg(target_os = "linux")]
+mod sieve;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 mod socket;
 #[cfg(windows)]
 mod start;
+#[cfg(target_os = "linux")]
+mod talk;
 
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::io::Read;
+use std::path::Path;
+#[cfg(not(target_os = "linux"))]
+use std::{io, path::PathBuf, sync::Arc};
 
+#[cfg(target_os = "linux")]
+pub use desktop::Server;
+#[cfg(target_os = "linux")]
+pub use private::{ARGUMENT, run};
+#[cfg(not(target_os = "linux"))]
 use tokio::net::TcpStream;
 
 pub type Cookie = [u8; 16];
 
+/// Whether there is a local display to show programs on.
+#[cfg(target_os = "linux")]
+pub fn is_here() -> bool {
+    address::Address::from_env().is_some() || private::Desktop::from_env().is_some()
+}
+
 /// Whether this program was built with an X server, on a system that can run it.
+#[cfg(not(target_os = "linux"))]
 pub fn is_here() -> bool {
     cfg!(windows) && !bundle::BYTES.is_empty()
 }
 
+#[cfg(not(target_os = "linux"))]
 pub struct Server {
     /// The folder it is unpacked to.
     home: PathBuf,
@@ -32,6 +60,7 @@ pub struct Server {
     running: tokio::sync::Mutex<Option<Running>>,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Server {
     /// Starts nothing yet. Every window's title begins with the name of the `host`.
     pub fn new(home: PathBuf, host: &str) -> Arc<Server> {
@@ -58,6 +87,7 @@ impl Server {
 }
 
 /// An X server, until it is dropped.
+#[cfg(not(target_os = "linux"))]
 struct Running {
     socket: PathBuf,
     cookie: Cookie,
@@ -86,7 +116,7 @@ impl Running {
         getrandom::fill(&mut random).map_err(io::Error::other)?;
         let (cookie, name) = random.split_first_chunk().expect("it is longer");
         let name: String = name.iter().map(|b| format!("{b:02x}")).collect();
-        let place = place::Place::new(&files, home, &name)?;
+        let place = place::Place::new(Some(&files), home, &name)?;
         let tmp = place.root.join("tmp");
         start::let_low_write(&tmp)?;
         std::fs::write(tmp.join("auth"), authority(cookie))?;
@@ -104,7 +134,7 @@ impl Running {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Running {
     fn is_alive(&mut self) -> bool {
         false
@@ -112,7 +142,7 @@ impl Running {
 
     fn start(_: &Path, _: &str) -> io::Result<Running> {
         Err(io::Error::other(tty_lang::t(
-            "Graphical programs show on Windows only, for now",
+            "Graphical programs show on Windows and Linux only, for now",
         )))
     }
 }
@@ -131,7 +161,7 @@ fn complaint(log: &Path) -> Option<String> {
 }
 
 /// An `.Xauthority` file with one entry, for every address.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn authority(cookie: &Cookie) -> Vec<u8> {
     let mut out = vec![0xff, 0xff];
     for part in [&b""[..], b"", b"MIT-MAGIC-COOKIE-1", cookie] {

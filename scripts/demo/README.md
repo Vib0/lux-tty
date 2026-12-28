@@ -21,4 +21,4 @@ apt install --no-install-recommends xvfb openbox xdotool ffmpeg gifsicle openssh
   xdg-desktop-portal xdg-desktop-portal-gtk python3-pil tmux sudo xfwm4 xfdesktop4 mousepad dbus-x11 mesa-vulkan-drivers libxkbcommon-x11-0 python3
 ```
 
-Remote Desktop and graphical programs (X11) are not in it, because Lux has them on Windows only.
+Remote Desktop and graphical programs (X11) are not in it.

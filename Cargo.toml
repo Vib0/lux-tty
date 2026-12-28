@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/core", "crates/ghostty", "crates/lang", "crates/rdp", "crates/release", "crates/safe", "crates/session", "crates/ssh", "crates/update", "crates/vnc", "crates/x11"]
+members = ["crates/app", "crates/core", "crates/cursor", "crates/ghostty", "crates/lang", "crates/rdp", "crates/release", "crates/safe", "crates/session", "crates/ssh", "crates/update", "crates/vnc", "crates/x11"]
 
 [workspace.package]
 version = "0.1.2"
@@ -20,3 +20,7 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# For xwayland-satellite, see the crate.
+[patch.crates-io]
+xcb-util-cursor = { path = "crates/cursor" }

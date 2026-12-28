@@ -355,7 +355,10 @@ means all windows, of all servers. Lux narrows it down:
 - **It is off** until you switch it on for a host. A server that tries without that is refused, and so is
   every jump host on the way.
 - **The server never learns the real password** of the display. It gets a made-up one for this connection. Lux
-  compares it, refuses who doesn't have it, and puts the real one in its place.
+  compares it, refuses who doesn't have it, and puts one that the display takes in its place.
+
+On Windows:
+
 - **Every connection has an X server of its own.** Programs that share one can read each other's keys and
   windows. So a server can watch its own programs, which it can anyway, but not those of another server.
   It can't see your Windows programs.
@@ -376,16 +379,55 @@ means all windows, of all servers. Lux narrows it down:
   settings, control other programs, use the clipboard, or go on after Lux closes. Windows enforces this, not
   the X server.
 
+On Linux it depends on the desktop. Lux asks the desktop's X display whether it has the X SECURITY extension.
+
+With the extension, as Xorg in Ubuntu has it, programs show on the desktop's own display:
+
+- **They are untrusted there.** Lux asks the display for a password of the extension, as `ssh -X` does. With it a
+  program can't take pictures of your screen or other windows, hear keys typed into them, or type into them. Lux
+  checks that the display really treats it so, for every program. If it can't, nothing opens. Lux never uses the
+  display's real password for a server's program.
+- **Lux closes gaps of that extension.** By itself it lets such programs read your clipboard, and the titles of all windows.
+  Lux filters what they send: they have a clipboard of their own, get properties of their own windows and the
+  background only, and can't stop the display for everyone else.
+- **Only one connection shows programs at a time.** The extension does not keep the programs of two servers
+  apart. So Lux refuses those of a second one until the last program of the first has ended, and then takes the
+  password back, which ends all that is left of them. This holds for all windows of Lux, but not for `ssh -X` in a terminal.
+- **Local displays only.** Lux ignores a `DISPLAY` that leads over the network. The password that Lux
+  gets is in memory only, not in files, logs or command lines.
+
+Without the extension, as on Ubuntu's Wayland desktop, a program could watch all others on that display. So Lux never lets
+one on it, and starts an X server instead:
+
+- **Every connection has an X server of its own**, the system's Xwayland. A server's program sees the windows and keys of
+  programs from the same connection, and nothing of your other windows, not even where they are. Wayland keeps those apart.
+- **The clipboard is not shared**, in either direction, also not while a program's window is in front. The desktop would hand it over
+  then, but Lux gives programs another one, which is only theirs.
+- **Nothing listens on the network** or in `/tmp`. The X server has one socket, in a folder that only you can open, and takes
+  only who shows a random password. That is in a file in the same folder. Other programs that you run can read it.
+- **It can do less than usual.** Shared memory, OpenGL, the graphics driver, and recording or making up keys are off.
+- **It ends with the connection**, and also when Lux crashes. The folder goes with it.
+- **It runs with your rights.** Xwayland, and xwayland-satellite, the part of Lux that makes desktop windows of its
+  windows, are processes apart from Lux, but not locked in as on Windows. A hole in them would reach your files. Your system
+  updates Xwayland, Lux updates the other.
+
+If neither way works, nothing opens.
+
 What stays possible, so switch X11 on only for servers you would trust with it:
 
 - **A window can look like anything**, also like Lux or a Windows password prompt. A program can leave out the title
   and frame, as menus do, and fill the screen. Don't type a password into a window you didn't expect.
 - **A new window can come to the front** and get what you are typing.
-- **After a hole in the X server**, it could read files that you can read, use the network, and most likely take
+- **A program can hold the mouse pointer** in its window while you work in it.
+- **On Linux, titles don't say which host a window belongs to.**
+- **On the desktop's own X display, a program sees where your windows are**, how large they are, and where the mouse pointer
+  is. It can also take the whole keyboard for itself. Then nothing you type arrives elsewhere. A hole in the display's X server
+  would reach everything on that display.
+- **On Windows, after a hole in the X server**, it could read files that you can read, use the network, and most likely take
   pictures of the screen. The separation of servers from each other would not hold either: it keeps X11
   programs apart, not two X servers that were taken over or attack each other.
 
-The program starts when the first graphical program does, from `%LOCALAPPDATA%\Lux\cache\x11`. Its files are
+On Windows, the X server starts when the first graphical program does, from `%LOCALAPPDATA%\Lux\cache\x11`. Its files are
 part of `Lux.exe`, covered by the same signature, and compared with it at every start.
 
 ## Links in a terminal

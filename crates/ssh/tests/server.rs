@@ -1861,6 +1861,100 @@ async fn graphical_programs_reach_the_display_with_the_right_password_only() {
     until(&mut wire, "at==").await;
 }
 
+/// On a desktop's own display, which its other programs share.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn graphical_programs_stay_apart_on_a_shared_display() {
+    let Some(server) = Server::start("X11Forwarding yes\nX11DisplayOffset 60\nX11UseLocalhost yes")
+    else {
+        return;
+    };
+    let Some(screen) = Screen::start(server.dir.path()) else {
+        return;
+    };
+    let number = screen.socket.to_str().unwrap().rsplit('X').next().unwrap();
+    let number = format!(":{number}");
+    // For every address and every number.
+    let auth = server.at("desktop-auth");
+    let mut entry = b"\xff\xff\0\0\0\0\0\x12MIT-MAGIC-COOKIE-1\0\x10".to_vec();
+    entry.extend_from_slice(&COOKIE);
+    std::fs::write(&auth, entry).unwrap();
+    let desktop = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args).stderr(Stdio::null());
+        command.env("DISPLAY", &number).env("XAUTHORITY", &auth);
+        command
+    };
+    let mut own = desktop("xeyes", &["-title", "own-secret"]).spawn().unwrap();
+    let list = || {
+        let out = desktop("xwininfo", &["-root", "-tree"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let wait = async |title: &str, there: bool| {
+        for _ in 0..100 {
+            if list().contains(title) == there {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{title}: {}", list());
+    };
+    wait("own-secret", true).await;
+
+    let open = async || {
+        let shown = tty_x11::Server::at(&number, auth.clone(), server.at("x11"));
+        let display = Display::new(move || {
+            let shown = shown.clone();
+            async move {
+                let (stream, cookie) = shown.open().await?;
+                Ok((Box::new(stream) as Box<dyn Pipe>, cookie))
+            }
+        });
+        let route = vec![server.host("key")];
+        let ask = Person::default().ask();
+        let connection = Connection::open(route, server.at("known_hosts"), Some(display), ask);
+        let connection = Arc::new(connection.await.unwrap());
+        let wire = connection.shell(SIZE).await.unwrap();
+        (connection, wire)
+    };
+    let (one, mut first) = open().await;
+    let (_two, mut second) = open().await;
+
+    say(&first, "xeyes -title of-one & sleep 1; echo up=$?\r");
+    until(&mut first, "up=0").await;
+    wait("of-one", true).await;
+    // Its own window has a title there, and that of the desktop has none.
+    say(
+        &first,
+        "xwininfo -root -tree | grep -c of-one; echo own=$?\r",
+    );
+    until(&mut first, "1\r\nown=0").await;
+    say(
+        &first,
+        "xwininfo -root -tree | grep -c own-secret; echo other=$?\r",
+    );
+    until(&mut first, "0\r\nother=1").await;
+
+    // Another connection has to wait for the last program of this one.
+    say(&second, "xset q > /dev/null; echo tried=$?\r");
+    until(&mut second, "tried=1").await;
+    say(&first, "kill %1; wait; echo down=$?\r");
+    until(&mut first, "down=0").await;
+    say(
+        &second,
+        "xeyes -title of-two & sleep 1; xset q > /dev/null; echo tried=$?\r",
+    );
+    until(&mut second, "tried=0").await;
+    wait("of-two", true).await;
+    wait("of-one", false).await;
+    say(&first, "xset q > /dev/null; echo again=$?\r");
+    until(&mut first, "again=1").await;
+    drop((first, one));
+    assert!(list().contains("own-secret"));
+    let _ = own.kill();
+    let _ = own.wait();
+}
+
 #[tokio::test]
 async fn a_server_without_windows_says_so_and_still_works() {
     let Some(server) = Server::start("X11Forwarding no") else {
