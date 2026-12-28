@@ -10,6 +10,17 @@ These are under Settings, Display:
 - Coloured system icons: the logo of a host's system in its brand colour, on by default. Where it would be hard to see, it is lighter or darker.
 - Background image: off by default, see below.
 
+## Some examples
+
+![Four designs of Lux: Nord, Gruvbox Dark, Rosé Pine Dawn and Tokyo Night](../shots/looks.png)
+
+- Top left: Nord, with transparency.
+- Top right: Gruvbox Dark, with transparency. Broadcast and the editor are behind it.
+- Bottom left: Rosé Pine Dawn, a light theme, with transparency.
+- Bottom right: Tokyo Night, with a background image and light blur.
+
+All four themes are included.
+
 ## Background image
 
 Choose a PNG or JPEG under Settings, Display. It works with every theme and with Transparency.
