@@ -58,10 +58,20 @@ pub fn keys_button(id: PaneId) -> String {
     format!("keyboard-{}", id.0)
 }
 
-pub fn view(s: &Window, l: &'static Look, id: PaneId) -> El {
+/// `beyond` is how far the panes go on past this one: to the left, up, to the right and down.
+pub fn view(s: &Window, l: &'static Look, id: PaneId, beyond: [f32; 4]) -> El {
     let Some(pane) = s.panes.get(&id) else {
         return el();
     };
+    let terminal_only = pane.editor.is_none() && pane.desktop.is_none() && pane.remote.is_none();
+    let l = if terminal_only {
+        s.look_of_terminals()
+    } else {
+        l
+    };
+    let image = terminal_only
+        .then(|| crate::background::behind_terminal(s, l, beyond))
+        .flatten();
     let focused = s.focused() == Some(id);
     let alone = s.tab().is_some_and(|t| t.layout.panes().len() == 1);
     let typed = s
@@ -105,8 +115,13 @@ pub fn view(s: &Window, l: &'static Look, id: PaneId) -> El {
         .grow(1.0)
         .min_w(0.0)
         .radius(RADIUS)
-        .fill(l.pane)
+        .fill(if image.is_some() {
+            l.pane.alpha(0.0)
+        } else {
+            l.pane
+        })
         .clip_rounded(RADIUS)
+        .children(image)
         .child(arrange::by_pane(head, l, id))
         .child(inner);
     // While others are typed into, this one is not.

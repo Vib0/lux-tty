@@ -5,7 +5,9 @@ use rune::{
     SystemMaterial, TextEdit, Tx, WindowBackdrop, col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ColorPicker, Hsv, ScrollBar as _, TextInput};
-use tty_core::{Accent, Appearance, Glass, Grays, Settings, Theme, bad_theme_name, contrast};
+use tty_core::{
+    Accent, Appearance, Glass, Grays, ImageArea, Settings, Theme, bad_theme_name, contrast,
+};
 
 use crate::dialogs::{Dialog, cancel, labelled, primary};
 use crate::icons;
@@ -25,7 +27,7 @@ pub struct Themes {
     /// The system draws its blur behind the window at the moment.
     pub glass: bool,
     /// What the terminals were last drawn with.
-    drawn: Option<(Theme, Accent, Grays, Through)>,
+    drawn: Option<(Theme, Accent, Grays, Through, bool)>,
 }
 
 impl Default for Themes {
@@ -173,12 +175,17 @@ impl Window {
     }
 
     pub fn look(&self) -> &'static Look {
-        self.look_for(false)
+        self.look_for(false, self.is_image_behind(ImageArea::Window))
+    }
+
+    /// For what is in a terminal, which can have an image behind it that the rest has not.
+    pub fn look_of_terminals(&self) -> &'static Look {
+        self.look_for(false, self.background.is_shown())
     }
 
     /// For the hosts and the tabs, which are read at a glance.
     pub fn look_of_lists(&self) -> &'static Look {
-        self.look_for(true)
+        self.look_for(true, self.is_image_behind(ImageArea::Window))
     }
 
     /// What shows through now.
@@ -191,19 +198,19 @@ impl Window {
         }
     }
 
-    fn look_for(&self, clear: bool) -> &'static Look {
+    fn look_for(&self, clear: bool, image: bool) -> &'static Look {
         let theme = self.theme();
         let through = self.shows_through();
         let grays = self.settings.grays;
         let accent = self.accent().on(theme);
         if accent == theme.accent {
-            return look::look(theme, grays, through, clear);
+            return look::look(theme, grays, through, image, clear);
         }
         let theme = Theme {
             accent,
             ..theme.clone()
         };
-        look::look(&theme, grays, through, clear)
+        look::look(&theme, grays, through, image, clear)
     }
 
     /// The chosen accent colour. The editor shows its theme's own.
@@ -227,10 +234,11 @@ impl Window {
     /// Whether the terminals still have the colours of another theme.
     pub fn is_theme_new(&self) -> bool {
         let drawn = self.themes.drawn.as_ref();
-        drawn.is_none_or(|(theme, accent, grays, through)| {
+        drawn.is_none_or(|(theme, accent, grays, through, image)| {
             theme != self.theme()
                 || *accent != self.accent()
                 || *grays != self.settings.grays
+                || *image != self.background.is_shown()
                 || (MAC && *through != self.shows_through())
         })
     }
@@ -238,7 +246,8 @@ impl Window {
     pub fn draw_theme(&mut self) {
         let grays = self.settings.grays;
         let through = self.shows_through();
-        self.themes.drawn = Some((self.theme().clone(), self.accent(), grays, through));
+        let image = self.background.is_shown();
+        self.themes.drawn = Some((self.theme().clone(), self.accent(), grays, through, image));
         self.restyle();
     }
 

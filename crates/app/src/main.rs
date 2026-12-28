@@ -6,6 +6,7 @@
 mod actions;
 mod arrange;
 mod attached;
+mod background;
 mod boxes;
 mod cheatsheet;
 mod checks;

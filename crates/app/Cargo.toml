@@ -33,6 +33,7 @@ features = [
     "accessibility",
     "cpu-boot",
     "ico",
+    "jpeg",
     "layer-effects",
     "native-file-dialog",
     "png",

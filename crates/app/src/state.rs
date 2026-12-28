@@ -19,6 +19,7 @@ use tty_session::{End, Session, Shell, Size, Update, Wire, local_shells, spawn_l
 use tty_ssh::{Ask, Connection, Display, Error, Leftover, Pipe, RemotePath};
 
 use crate::actions::Action;
+use crate::background::Background;
 use crate::checks::Checks;
 use crate::desktop::Desktop;
 use crate::dialogs::{Dialog, Question};
@@ -433,6 +434,7 @@ pub struct Window {
     pub versions: Versions,
     pub dark: bool,
     pub themes: Themes,
+    pub background: Background,
     /// How many dialogs there were, to tell them apart.
     pub asked: u64,
     pub scale: f32,
@@ -496,6 +498,7 @@ impl Window {
             versions: Versions::default(),
             dark: true,
             themes: Themes::default(),
+            background: Background::default(),
             asked: 0,
             scale: 1.0,
             tabs: Vec::new(),
@@ -875,7 +878,8 @@ impl Window {
         pane.run = Run::Live;
         // It is not one that has just connected.
         pane.turns = false;
-        pane.rows.update(&screen, self.cell(), paint(self.look()));
+        pane.rows
+            .update(&screen, self.cell(), paint(self.look_of_terminals()));
         pane.screen = Some(screen);
         self.panes.insert(id, pane);
         if let (Some(across), Some(from)) = (beside, self.focused()) {
@@ -890,7 +894,7 @@ impl Window {
     /// Puts another made-up screen in a pane.
     #[cfg(feature = "demo")]
     pub fn show_picture(&mut self, id: PaneId, screen: Screen) {
-        let (cell, look) = (self.cell(), self.look());
+        let (cell, look) = (self.cell(), self.look_of_terminals());
         if let Some(pane) = self.panes.get_mut(&id) {
             pane.rows.update(&screen, cell, paint(look));
             pane.screen = Some(screen);
@@ -1404,7 +1408,7 @@ impl Window {
 
     pub fn attach(&mut self, id: PaneId, wire: Wire) {
         let scrollback = self.settings.scrollback_bytes();
-        let theme = &self.look().term;
+        let theme = &self.look_of_terminals().term;
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
@@ -1558,7 +1562,7 @@ impl Window {
     }
 
     pub fn take_screen(&mut self, id: PaneId) -> bool {
-        let (cell, look) = (self.cell(), self.look());
+        let (cell, look) = (self.cell(), self.look_of_terminals());
         let Some(pane) = self.panes.get_mut(&id) else {
             return false;
         };
@@ -1578,7 +1582,7 @@ impl Window {
 
     /// Draws every row again, after the font or the colours changed.
     pub fn restyle(&mut self) {
-        let (cell, look) = (self.cell(), self.look());
+        let (cell, look) = (self.cell(), self.look_of_terminals());
         for pane in self.panes.values_mut() {
             pane.rows.clear();
             if let Some(screen) = &pane.screen {

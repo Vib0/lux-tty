@@ -130,6 +130,8 @@ pub fn write(library: &Library, settings: &Settings, themes: &[Theme]) -> Result
             // The name of a program here, which may mean nothing elsewhere.
             shell: String::new(),
             hidden_shells: Vec::new(),
+            // A file here. On another computer it could lead anywhere.
+            background_image: String::new(),
             ..settings.clone()
         },
         theme: themes.iter().map(theme).collect(),
@@ -269,6 +271,7 @@ fn sane(mut settings: Settings) -> Settings {
     };
     settings.scrollback = settings.scrollback.clamp(1, 1024);
     settings.lock_after = settings.lock_after.clamp(1, 60);
+    settings.background_opacity = settings.background_opacity.clamp(1, 100);
     // A line end would run a command that is only to be typed.
     settings
         .commands
@@ -511,7 +514,8 @@ impl Setup {
     }
 
     /// The settings of the setup, but what belongs to this computer or this window stays: which
-    /// shell there is, above all, as that is a program to start. Commands are apart from these.
+    /// shell there is, above all, as that is a program to start, and which image to open. Commands
+    /// are apart from these.
     pub fn settings_for(&self, here: &Settings) -> Settings {
         if self.hosts_only {
             return here.clone();
@@ -520,6 +524,7 @@ impl Setup {
             shell: here.shell.clone(),
             hidden_shells: here.hidden_shells.clone(),
             shells_closed: here.shells_closed,
+            background_image: here.background_image.clone(),
             commands: here.commands.clone(),
             sidebar_width: here.sidebar_width,
             sidebar_open: here.sidebar_open,
@@ -629,6 +634,29 @@ mod tests {
         let web = list.by_title("web").unwrap();
         assert!(web.x11 && web.outdated && !web.safe);
         assert_eq!(web.ports.len(), 2);
+    }
+
+    #[test]
+    fn the_background_image_is_neither_exported_nor_imported() {
+        let mine = Settings {
+            background_image: "/pictures/hills.png".into(),
+            background_opacity: 40,
+            ..Settings::default()
+        };
+        let text = write(&Library::default(), &mine, &[]).unwrap();
+        assert!(!text.contains("hills"), "{text}");
+        // Windows would sign in to that server to open it.
+        let text = text.replace(
+            "background_image = \"\"",
+            r"background_image = '\\evil.example\share\x.png'",
+        );
+        assert!(text.contains("evil"), "{text}");
+        let setup = read(text.as_bytes()).unwrap();
+        for here in [&mine, &Settings::default()] {
+            let new = setup.settings_for(here);
+            assert_eq!(new.background_image, here.background_image);
+            assert_eq!(new.background_opacity, 40);
+        }
     }
 
     #[test]

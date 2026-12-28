@@ -52,7 +52,7 @@ impl Imported {
 
 /// Whether a path leads to another computer. Windows would sign in there to open it, and so give the
 /// user's password hash to whoever wrote the file.
-pub(crate) fn is_elsewhere(path: &str) -> bool {
+pub fn is_elsewhere(path: &str) -> bool {
     let path = path.trim_start_matches(|c: char| c == '~' || c == '"' || c.is_whitespace());
     let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
     let mut letters = path.chars();
