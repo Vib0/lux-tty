@@ -694,7 +694,7 @@ fn rows(s: &Window) -> Vec<Row> {
         rows.extend(shown.map(|guest| Row::Guest {
             id: GuestId::new(host.id, guest),
             guest: guest.clone(),
-            fresh: found.fresh,
+            fresh: s.is_fresh(host, found, guest),
             depth,
         }));
     }
@@ -1478,11 +1478,13 @@ fn guest_row(
         false => l.text,
     };
     let name = marked(&guest.name, &s.sidebar.filter.text, name_ink, l).font(MEDIUM);
-    let label = match guest.is_proxmox() {
-        _ if !guest.node.is_empty() => guest.node.as_str(),
-        true => guest.id(),
-        false if guest.kind == GuestKind::Podman => "Podman",
-        false => "Docker",
+    let label = match guest.kind {
+        _ if !guest.node.is_empty() => guest.node.clone(),
+        GuestKind::Lxc | GuestKind::Vm => guest.id().to_owned(),
+        GuestKind::Podman if guest.root => t("Podman, root").into(),
+        GuestKind::Docker if guest.root => t("Docker, root").into(),
+        GuestKind::Podman => "Podman".into(),
+        GuestKind::Docker => "Docker".into(),
     };
     let (selected, opened, asked) = (id.clone(), id.clone(), id.clone());
     tree_line(

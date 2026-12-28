@@ -157,6 +157,7 @@ pub const SCENES: &[Scene] = &[
         as_root(s, false);
     }),
     ("files-below", files_below),
+    ("files-root-below", root_below),
     ("select-menu", select_menu),
     ("select-beside", select_beside),
     ("files-below-folded", |s| {
@@ -1695,6 +1696,24 @@ fn files_below(s: &mut Window) {
     if let Some(pane) = s.focused().and_then(|id| s.panes.get_mut(&id)) {
         pane.files = Some(panel);
         pane.turns = false;
+    }
+}
+
+/// The same as root, whose containers are there too.
+fn root_below(s: &mut Window) {
+    files_below(s);
+    // So that all containers are in sight.
+    s.settings.sessions_closed = true;
+    let look = "==look 1\n==podman\n0123456789ba|proxy|caddy:2|Up 6 days\n\
+         0123456789bb|metrics|prom/prometheus|Up 6 days\n==end 0\n\
+         ==docker\n0123456789ab|shop-db|postgres:18|Up 3 days\n==end 0\n==done\n";
+    let host = s.library.by_title("web-01").cloned();
+    if let Some(host) = host {
+        s.finds.put_root(&host, Some(look));
+    }
+    let pane = s.focused().and_then(|id| s.panes.get_mut(&id));
+    if let Some(panel) = pane.and_then(|p| p.files.as_mut()) {
+        panel.picture_root();
     }
 }
 

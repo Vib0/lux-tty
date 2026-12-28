@@ -10,6 +10,7 @@ mod forward;
 mod knock;
 mod known_hosts;
 mod place;
+mod root;
 mod sftp;
 mod talk;
 mod watch;

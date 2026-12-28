@@ -1362,6 +1362,31 @@ async fn sudo_opens_files_as_root() {
             .is_err()
     );
     assert!(files.read(&shadow, 1 << 20).await.is_ok());
+
+    // The same sudo looks for containers, again and again, and also while files are copied.
+    for _ in 0..3 {
+        let (said, read) = tokio::join!(files.look_as_root(), files.read(&shadow, 1 << 20));
+        let said = said.unwrap().unwrap();
+        assert!(tty_core::read_look(&said).is_some(), "{said}");
+        assert!(read.is_ok());
+    }
+    // Some given up halfway are not mixed up with the next.
+    for _ in 0..2 {
+        let halfway = tokio::time::timeout(Duration::from_millis(1), files.look_as_root());
+        assert!(halfway.await.is_err());
+    }
+    assert!(files.can_look_as_root());
+    let said = files.look_as_root().await.unwrap().unwrap();
+    assert!(tty_core::read_look(&said).is_some(), "{said}");
+    // After some more in a row there is no other, and the files stay.
+    for _ in 0..3 {
+        let halfway = tokio::time::timeout(Duration::from_millis(1), files.look_as_root());
+        assert!(halfway.await.is_err());
+    }
+    assert!(!files.can_look_as_root() && files.look_as_root().await.is_err());
+    assert!(files.read(&shadow, 1 << 20).await.is_ok());
+    let own = connection.files().await.unwrap();
+    assert_eq!(own.look_as_root().await.unwrap(), None);
 }
 
 fn account() -> Option<(String, &'static str)> {

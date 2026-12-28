@@ -1123,4 +1123,94 @@ mod tests {
             }
         }
     }
+
+    /// `TTY_TEST_ROOT_CONTAINER` has the name of one that runs, and that only root sees.
+    #[test]
+    fn containers_of_root_show_while_its_files_do() {
+        let Ok(name) = std::env::var("TTY_TEST_ROOT_CONTAINER") else {
+            eprintln!("skipped: no container of root");
+            return;
+        };
+        let kind = std::env::var("TTY_TEST_SUDO").unwrap_or_default();
+        let Some(mut desk) = desk(&kind) else { return };
+        let first = desk.id;
+        let s = &mut desk.run.state;
+        s.settings.files_follow_sudo = false;
+        s.library.put(s.panes[&first].host().unwrap().clone());
+        let host = s.library.by_title("one").unwrap().clone();
+        s.panes.get_mut(&first).unwrap().source = Source::Remote(Box::new(host.clone()));
+        let of_root = |s: &Window| {
+            let found = s.finds.of(s.library.by_title("one")?)?;
+            let guest = found.guests.iter().find(|g| g.root && g.name == name)?;
+            Some((guest.clone(), s.is_fresh(&host, found, guest)))
+        };
+        let fresh = |s: &Window| of_root(s).map(|(_, fresh)| fresh);
+        let calls = |desk: &Desk| {
+            let calls = fs::read_to_string(desk.dir.path().join("calls")).unwrap();
+            calls.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        // The script has more than one line.
+        let sudos = |desk: &Desk| {
+            let calls = calls(desk);
+            let starts = |l: &&String| ["-n ", "-S ", "podman "].iter().any(|b| l.starts_with(b));
+            calls.iter().filter(starts).count()
+        };
+        s.look_after_sign_in(&host);
+        desk.until("a look", |s, _| s.finds.of(&host).is_some_and(|f| f.fresh));
+        assert_eq!((fresh(&desk.run.state), sudos(&desk)), (None, 0));
+
+        let asks = kind != "free";
+        if asks {
+            // Refused, root shows nothing.
+            desk.has("not it");
+            desk.press();
+            desk.until("the question", |s, _| s.dialog.is_some());
+            desk.run.state.dialog = None;
+            desk.wait(1500);
+            assert_eq!(fresh(&desk.run.state), None);
+            let password = desk.password.clone();
+            desk.has(&password);
+        }
+        desk.press();
+        desk.until("root's container", |s, _| fresh(s) == Some(true));
+        let once = sudos(&desk);
+        assert_eq!(once, if asks { 4 } else { 1 });
+        // Looked at again, with the same sudo.
+        for _ in 0..2 {
+            desk.run.state.finds.forget(host.id);
+            desk.run.state.look_with_root(first);
+            desk.until("root's container", |s, _| fresh(s) == Some(true));
+        }
+        assert_eq!(sudos(&desk), once);
+
+        let (guest, _) = of_root(&desk.run.state).unwrap();
+        let line = crate::picks::Selected::Guest(crate::guests::GuestId::new(host.id, &guest));
+        let app = desk.run.state.link.app.clone();
+        app.update(move |s, tx| s.open_line(&line, tx));
+        desk.wait(100);
+        desk.id = desk.run.state.focused().unwrap();
+        assert_ne!(desk.id, first);
+        if asks {
+            desk.sees("password for");
+            desk.wait(1000);
+            let password = desk.password.clone();
+            desk.line(&password);
+        }
+        desk.sees("built-in commands");
+        desk.line("echo $((40 + 2)) in $LUX_TERMINAL");
+        desk.sees("42 in ");
+        // No command goes there but the one that was asked for.
+        assert_eq!(sudos(&desk), once + 1);
+        let pane = &desk.run.state.panes[&desk.id];
+        assert!(!pane.gets_files() && shield(pane).is_none());
+
+        desk.id = first;
+        desk.press();
+        desk.until("the user's files", |s, id| root(s, id) == Some(false));
+        assert_eq!(fresh(&desk.run.state), Some(false));
+        desk.run.state.look_after_sign_in(&host);
+        desk.wait(3000);
+        assert_eq!(fresh(&desk.run.state), Some(false));
+        assert_eq!(sudos(&desk), once + 1);
+    }
 }

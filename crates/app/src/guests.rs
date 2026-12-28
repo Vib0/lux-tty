@@ -11,6 +11,7 @@ use tty_core::{
 use tty_lang::{t, tf};
 
 use crate::dialogs::Dialog;
+use crate::files::FilesPanel;
 use crate::icons;
 use crate::layout::PaneId;
 use crate::pace::{Lists, Look, Pace};
@@ -101,6 +102,8 @@ pub fn describe(guest: &Guest) -> String {
     let kind = match guest.kind {
         GuestKind::Lxc => tf!("Proxmox container {id}", id = guest.id()),
         GuestKind::Vm => tf!("Proxmox VM {id}", id = guest.id()),
+        GuestKind::Podman if guest.root => t("Podman container of root").into(),
+        GuestKind::Docker if guest.root => t("Docker container of root").into(),
         GuestKind::Podman => t("Podman container").into(),
         GuestKind::Docker => t("Docker container").into(),
     };
@@ -300,6 +303,61 @@ impl Window {
         self.look_when_due(id);
     }
 
+    /// The files of a host that are root's in its tabs.
+    fn root_of_host(&self, host: &Host) -> impl Iterator<Item = &FilesPanel> {
+        let same = |h: &Host| h.id == host.id && h.target() == host.target();
+        let panes = self.panes.values().filter(|p| !p.is_guest());
+        let panes = panes.filter(move |p| p.host().is_some_and(same));
+        panes
+            .filter_map(|p| p.files.as_ref())
+            .filter(|p| p.is_root())
+    }
+
+    /// Whether it is known if `guest` runs, or just whether it did.
+    pub fn is_fresh(&self, host: &Host, found: &Found, guest: &Guest) -> bool {
+        let root = || found.fresh_root && self.root_of_host(host).next().is_some();
+        found.fresh && (!guest.root || root())
+    }
+
+    /// The files of a host were opened as root, which shows root's containers too.
+    pub fn look_with_root(&mut self, id: PaneId) {
+        let pane = self.panes.get(&id).filter(|p| !p.is_guest());
+        let Some(host) = pane.and_then(|p| p.host()).cloned() else {
+            return;
+        };
+        // What was seen before they were closed may be long ago.
+        self.finds.put_root(&host, None);
+        if self.settings.look_for_guests {
+            self.look_now(host.id);
+        }
+    }
+
+    /// Asks root too, where its files are open. Nobody waits for that.
+    fn look_at_root(&mut self, host: &Host) {
+        let files = self.root_of_host(host).filter_map(|p| p.root_files());
+        let Some(files) = files.into_iter().find(|f| f.can_look_as_root()) else {
+            // What is known was seen by one that can't look any more, or not at all.
+            self.finds.put_root(host, None);
+            return;
+        };
+        let (work, host) = (async move { files.look_as_root().await }, host.clone());
+        self.link.run(work, move |s, said, _| {
+            let said = match said {
+                Ok(None) => return,
+                Ok(said) => said,
+                Err(_) => None,
+            };
+            let news = s.finds.put_root(&host, said.as_deref());
+            if s.finds.of(&host).is_some_and(|f| f.fresh_root && f.listed) {
+                s.paces.entry(host.id).or_default().saw_root();
+            }
+            if news {
+                s.drop_gone_picks();
+                s.save_finds();
+            }
+        });
+    }
+
     /// Looks again by itself at a host that is connected, not more often than [`Pace`] lets it.
     pub fn look_soon(&mut self, id: HostId, wait: Duration) {
         let host = self.library.host(id);
@@ -452,7 +510,9 @@ impl Window {
                 Ok(Some(found)) => {
                     let news = summary(title, &found);
                     s.keep_found(&host, found, &skipped);
-                    news
+                    s.look_at_root(&host);
+                    // With root's, as far as they are known.
+                    s.finds.of(&host).map_or(news, |f| summary(title, f))
                 }
                 Ok(None) => tf!("{title}: no container or VM list", title),
                 Err(e) => tf!("Check of {title} failed. {e}", title, e),

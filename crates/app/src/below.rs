@@ -62,7 +62,7 @@ fn rows(s: &Window, host: &Host) -> Vec<Row> {
     let guests = guests.into_iter().map(|guest| Row::Guest {
         id: GuestId::new(host.id, guest),
         guest: guest.clone(),
-        fresh: found.fresh,
+        fresh: s.is_fresh(host, found, guest),
         depth: 1,
     });
     let mut out = Vec::new();

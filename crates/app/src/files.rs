@@ -505,6 +505,9 @@ impl Window {
         panel.ahead.clear();
         self.go(id, folder);
         self.turn_sidebar(id);
+        if root {
+            self.look_with_root(id);
+        }
     }
 
     /// Shows the same folder as root, or as the user again.

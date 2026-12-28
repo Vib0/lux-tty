@@ -287,6 +287,19 @@ impl Files {
         }
     }
 
+    pub fn can_look_as_root(&self) -> bool {
+        matches!(&*self.way, Way::Sftp(sftp) if sftp.can_look_as_root())
+    }
+
+    /// Looks what runs on the server as root, if these are root's files through sudo. Nothing is
+    /// asked for that again. `None` while it is looking already. The answer is for [`tty_core::read_look`].
+    pub async fn look_as_root(&self) -> Result<Option<String>, Error> {
+        match &*self.way {
+            Way::Sftp(sftp) => sftp.look_as_root().await,
+            Way::Shell(_) => Ok(None),
+        }
+    }
+
     /// Where the user's shell starts.
     pub fn home(&self) -> &RemotePath {
         &self.home

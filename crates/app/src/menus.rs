@@ -188,8 +188,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let Some(guest) = s.guest(id) else {
                 return;
             };
-            // A VM's terminal asks for a name and password first, so nothing is typed there.
-            let (name, types) = (guest.name.clone(), guest.kind != GuestKind::Vm);
+            // A VM's terminal asks for a name and password first, and sudo may do so for a container
+            // of root, so nothing is typed there.
+            let types = guest.kind != GuestKind::Vm && !guest.root;
+            let name = guest.name.clone();
             let start = id.clone();
             let (host, id) = (id.host, id.clone());
             menu = menu

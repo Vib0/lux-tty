@@ -27,7 +27,7 @@ use crate::place::{Finder, Terminal};
 use crate::sftp::Sftp;
 use crate::way::{ShellWay, Way};
 use crate::x11::{Display, Gate, PROTOCOL};
-use crate::{Ask, Error, Field, RemotePath, Whose, unreached};
+use crate::{Ask, Error, Field, RemotePath, Whose, root, unreached};
 
 /// For a server to say who it is, once it was reached. Time a person takes to answer is not in it.
 const GREET_TIME: Duration = Duration::from_secs(30);
@@ -36,13 +36,8 @@ const LONGEST_BANNER: usize = 16 << 10;
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// How long a script may take, and how much it may say.
 const SCRIPT_TIME: Duration = Duration::from_secs(40);
-const SCRIPT_OUTPUT: usize = 4 << 20;
+pub(crate) const SCRIPT_OUTPUT: usize = 4 << 20;
 
-/// Starts the server's own SFTP program, which systems keep in different places. The word before
-/// it tells that sudo has let go of the input.
-const SFTP_SERVER: &str = "for f in /usr/libexec/openssh /usr/lib/openssh /usr/lib/ssh \
-    /usr/libexec /usr/lib/misc; do [ -x $f/sftp-server ] && { printf sftp-ready; exec \
-    $f/sftp-server; }; done; echo This server has no sftp-server program >&2; exit 1";
 const READY: &[u8] = b"sftp-ready";
 
 /// Said in the terminal, where the program would be started.
@@ -692,7 +687,7 @@ impl Connection {
     ) -> Result<Files, Error> {
         let mut channel = self.channel().await?;
         let how = if password.is_some() { "-S -p ''" } else { "-n" };
-        let command = format!("LC_ALL=C sudo {how} -- /bin/sh -c '{SFTP_SERVER}'");
+        let command = format!("LC_ALL=C sudo {how} -- {}", sh(&root::script()));
         channel.exec(true, sh(&command)).await?;
         if let Some(password) = password {
             let mut line = Zeroizing::new(Vec::with_capacity(password.len() + 1));
@@ -719,7 +714,10 @@ impl Connection {
         };
         let answered = timeout(SCRIPT_TIME, ready).await.is_ok();
         if out.ends_with(READY) {
-            return self.sftp(channel).await;
+            let (stream, looks) = root::split(channel);
+            let (sftp, home) = Sftp::new(stream).await?;
+            let way = Way::Sftp(sftp.with(looks));
+            return Ok(Files::new(self.clone(), way, home));
         }
         let _ = channel.close().await;
         let said = printable(&String::from_utf8_lossy(&said));
@@ -762,7 +760,7 @@ pub(crate) fn sh(command: &str) -> String {
     format!("/bin/sh -c '{}'", command.replace('\'', "'\\''"))
 }
 
-fn slow_answer() -> Error {
+pub(crate) fn slow_answer() -> Error {
     Error::Files(t("The server did not answer in time").into())
 }
 

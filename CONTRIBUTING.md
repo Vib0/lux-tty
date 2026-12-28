@@ -62,6 +62,7 @@ Paths are under `crates/`.
   ways to files: SFTP (also the server's own `sftp-server` under sudo), and shell commands for containers.
   `sftp.rs` speaks SFTP over russh-sftp's raw session, with many questions on their way at once: a folder takes
   2 or 3 trips to the server instead of one for every 100 names.
+  `root.rs` has root's files, and the look for root's containers beside them.
   `talk.rs` keeps a shell open there, so that not every folder or small file starts one. `place.rs` finds the folder of a
   terminal from outside. `forward.rs` has the forwarded ports. russh never closes a channel whose opening was given
   up, so that runs as a task of its own.
@@ -93,7 +94,7 @@ cargo run -p tty-app --features demo -- --scene work --snap work.png --size 1180
 
 The password tests need a local account with that name and password, and run as root. With
 `TTY_TEST_SUDO=1` they also open files with sudo, which that account must be allowed to use. With `TTY_TEST_SUDO=free`
-it must need no password for that. `cargo test -p tty-app --features demo` has more of these.
+it must need no password for that. `TTY_TEST_ROOT_CONTAINER` names a running container that only root sees. `cargo test -p tty-app --features demo` has more of these.
 
 `cargo test -p tty-ssh -- --ignored how_long --nocapture` prints how long files take over a slow line. Without
 a delay every way is fast, so measure with it before and after a change. `sleep 0.6` stands in for `pct exec`.

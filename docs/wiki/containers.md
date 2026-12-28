@@ -10,7 +10,7 @@ Select several with Ctrl or Shift, then press Enter for a tab each, or choose "C
 
 The same is below the files of a connected host, in the groups "Sessions" and "Containers". Press a group to fold it. This list has a selection of its own. Stopped containers show there while the list is short, and a low window hides it.
 
-To find them, Lux reads `/etc/os-release` and the Proxmox guest configuration and runs `pveversion`, `pvesh get /cluster/resources`, `podman ps -a`, `docker ps -a`, `tmux list-sessions`, `screen -ls` and `herdr session list`. It changes nothing of yours and never uses sudo, so your user needs the rights for these commands.
+To find them, Lux reads `/etc/os-release` and the Proxmox guest configuration and runs `pveversion`, `pvesh get /cluster/resources`, `podman ps -a`, `docker ps -a`, `tmux list-sessions`, `screen -ls` and `herdr session list`. It changes nothing of yours and uses no sudo, so your user needs the rights for these commands. For containers of root, see below.
 
 The list is kept for the next start. While a host is connected, Lux updates it by itself: after Enter or Ctrl+D in a terminal, when the list comes into sight, when the window comes to the front, and when a session's tab ends. Sessions are checked at most every 5 seconds, containers and VMs every 20 seconds. A command that was refused is tried again after 5 minutes, and a server that doesn't answer is left alone for a minute or longer. "Refresh" in the menu of an entry checks at once.
 
@@ -19,6 +19,17 @@ The list is kept for the next start. While a host is connected, Lux updates it b
 - "Save to hosts…" saves a guest as a host.
 
 With [Files follow sudo](files.md#files-follow-sudo), the files of a Podman or Docker container open as root once the shell in it is root. Proxmox containers always show them as root.
+
+## Containers of root
+
+Rootful Podman containers, and Docker containers your user may not list, show once the host's files are open as root: press the shield, or use [Files follow sudo](files.md#files-follow-sudo). They are marked "Podman, root" and "Docker, root". What your user can list too stays without the mark.
+
+- Lux runs only `podman ps -a` and `docker ps -a` as root, through the sudo that opened the files. The password is not sent again.
+- Double click one for a terminal. It runs `sudo podman exec` or `sudo docker exec`, and sudo asks there if it wants a password.
+- They have a terminal only: no list of files and no startup command.
+- Once the files are your own again, the entries stay as they were last seen, without the dot for running. They are updated the next time the files are root's.
+- Root's tmux, screen and herdr sessions and Proxmox guests are not listed this way. The server needs Linux and OpenSSH's `sftp-server`, and Podman its storage in `/var/lib/containers`.
+- After three failed tries in a row, root's list is not updated until you connect again.
 
 ## A serial console for a Proxmox VM
 
@@ -38,6 +49,6 @@ If the screen stays empty, press Enter. Ctrl+O ends `qm terminal`, so nano can't
 
 ## Startup commands
 
-"Startup command" (under "More…" in the host's settings) is one line that Lux types into each new terminal, such as `sudo -i`. For a container, right click it and choose "Startup command…". VMs don't have this.
+"Startup command" (under "More…" in the host's settings) is one line that Lux types into each new terminal, such as `sudo -i`. For a container, right click it and choose "Startup command…". VMs and containers of root don't have this.
 
 It is stored as plain text in `hosts.toml`, so don't put a password in it.

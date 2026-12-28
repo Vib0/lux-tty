@@ -1392,6 +1392,10 @@ impl Window {
         let (Source::Guest(_, guest), Some(session)) = (&pane.source, &pane.session) else {
             return;
         };
+        // For one of root, sudo may ask for a password first, and would take this for it.
+        if guest.root {
+            return;
+        }
         // As it is saved now, which may be newer than what the pane was opened with.
         let saved = self.library.host(host.id);
         let saved = saved.filter(|h| h.target() == host.target());

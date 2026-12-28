@@ -238,15 +238,25 @@ readable to everyone on the way. So Lux never speaks it over a network by itself
 
 "Detect containers and VMs" is on at first. It runs a fixed script with `/bin/sh` as your user, over the connection that
 is there, never with sudo and never over a new connection. It lists the system, Proxmox guests, containers, and the
-user's tmux, screen and herdr sessions. Lux keeps the answer in `found.toml` as readable text, also names and images.
+user's tmux, screen and herdr sessions. While files are open as root, root is asked for containers too, as below. Lux keeps the answer in `found.toml` as readable text, also names and images.
 
 - **When**: after signing in, after Enter or Ctrl+D in a terminal, when the list or the window comes into sight, and when
-  a terminal closes. One script at a time runs on a host: for sessions at most every 5 seconds, for everything at
+  a terminal closes. One look at a time runs on a host: for sessions at most every 5 seconds, for everything at
   most every 20, and that only if it has Proxmox, Podman or Docker. After a failure Lux waits a minute, then longer, up to
   16 minutes. What you type is not read for this.
 - **After the last tab of a host closes**, the connection can stay open some seconds for a last look, if a session's tab
   ended or something was just started.
-- **It writes nothing**, but `screen -ls` creates screen's own empty socket folder if there is none.
+- **Containers of root**: the sudo that opens a server's files as root also starts a shell of root beside its `sftp-server`.
+  While a list of files is root's, Lux sends it one fixed script at the times above: `podman ps -a`, `docker ps -a` and
+  `docker --version`, with a fixed `PATH` and nothing of your environment. No second sudo runs and no password is sent for
+  it. Only root can write to that shell. It ends with the files, and so does what it still runs. Nothing else is listed as
+  root. With "Detect containers and VMs" off it is only used when you choose that in a menu.
+- **Opening one of them** runs `sudo podman exec` or `sudo docker exec` in the new terminal. If sudo wants a password, it asks
+  there. Lux sends none and types nothing into that terminal. A server that lies can make up such an entry, and show a question for
+  a password that looks like sudo's, as it can in every terminal of that host. The mark "root" shows before you open it.
+- **It writes nothing itself**, but `screen -ls` creates screen's own empty socket folder if there is none, asking Docker
+  can start its service where that waits for a first question, and Podman keeps its own files up to date. Podman is not
+  asked for a user, or for root, who has no storage of it.
 - **Names are the server's text** and are cleaned before they show. Attaching uses the number of a tmux or screen session,
   and a herdr name only of letters, digits, `.`, `_` and `-`.
 
