@@ -262,6 +262,9 @@ impl Terminal {
             check(ghostty_key_event_new(ptr::null(), &mut t.key_event))?;
             check(ghostty_mouse_encoder_new(ptr::null(), &mut t.mouse_encoder))?;
             check(ghostty_mouse_event_new(ptr::null(), &mut t.mouse_event))?;
+            // A program hears of a move only when the pointer comes to another cell.
+            let (option, on) = (GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, true);
+            ghostty_mouse_encoder_set(t.mouse_encoder, option, (&raw const on).cast());
             check(ghostty_search_new(ptr::null(), &mut t.search, t.term))?;
 
             let user: *mut Effects = &mut *t.effects;

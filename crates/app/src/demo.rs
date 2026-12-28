@@ -1497,6 +1497,113 @@ mod tests {
         assert_eq!(s.panes[&id].kept, Some(folder("/srv/app")));
     }
 
+    /// A real program that asks for the mouse, and prints what it is sent.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_gets_every_button_and_the_pointer() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut s = Window::new(link, None);
+        let modes = "\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1006h";
+        let script = format!("stty raw -echo; printf '{modes}ready'; exec cat -v");
+        let id = s.add_pane(Source::Local(Shell {
+            args: vec!["-c".into(), script],
+            ..Shell::at("/bin/sh")
+        }));
+        let tab = s.new_tab(Layout::Pane(id), id);
+        s.tabs.push(tab);
+        let mut run = Runtime::new(s, crate::view::view, size, Env::default());
+        let until = |run: &mut Runtime<Window>, what: &str| {
+            let mut text = String::new();
+            for _ in 0..500 {
+                run.frame(0.016);
+                run.state.take_screen(id);
+                if let Some(screen) = &run.state.panes[&id].screen {
+                    text = screen.rows.iter().map(|r| r.text.trim_end()).collect();
+                }
+                if text.contains(what) {
+                    return text;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("no {what} in: {text}");
+        };
+        until(&mut run, "ready");
+        run.frame(0.016);
+        let ([left, top, ..], _) = run.presented(&crate::pane::term_key(id)).unwrap();
+        let cell = run.state.cell();
+        let pad = crate::look::TERM_PAD;
+        let at = |col: f32| (left + pad + (col - 0.5) * cell.w, top + pad + 4.5 * cell.h);
+
+        let (x, y) = at(3.0);
+        run.pointer_move(x, y);
+        until(&mut run, "^[[<35;3;5M");
+        run.pointer_down(x, y);
+        run.pointer_up(x, y);
+        until(&mut run, "^[[<0;3;5M^[[<0;3;5m");
+        run.button_down(x, y, rune::PointerButton::Middle);
+        run.button_up(x, y, rune::PointerButton::Middle);
+        until(&mut run, "^[[<1;3;5M^[[<1;3;5m");
+        run.secondary_down(x, y);
+        run.secondary_up(x, y);
+        until(&mut run, "^[[<2;3;5M^[[<2;3;5m");
+        assert!(run.state.menu.is_none());
+        // Dragged with the right button. No move without a button comes in between.
+        run.secondary_down(x, y);
+        let (x, y) = at(9.0);
+        run.pointer_move(x, y);
+        run.frame(0.016);
+        run.secondary_up(x, y);
+        until(&mut run, "^[[<2;3;5M^[[<34;9;5M^[[<2;9;5m");
+
+        // Set to copy and paste, the right button stays with Lux. A left click before it has the
+        // terminal built again, and one after it shows that nothing was sent in between.
+        run.state.settings.right_click_pastes = true;
+        run.pointer_down(x, y);
+        run.pointer_up(x, y);
+        until(&mut run, "^[[<0;9;5M^[[<0;9;5m");
+        run.frame(0.016);
+        run.secondary_down(x, y);
+        run.secondary_up(x, y);
+        run.pointer_down(x, y);
+        run.pointer_up(x, y);
+        until(&mut run, "^[[<0;9;5m^[[<0;9;5M^[[<0;9;5m");
+        assert!(run.state.menu.is_none());
+        run.state.settings.right_click_pastes = false;
+
+        // Shift keeps the mouse from the program, and the menu can be reached.
+        let shift = rune::Mods {
+            shift: true,
+            ..Default::default()
+        };
+        let before = until(&mut run, "ready");
+        run.physical_key_input_with_modifier(PhysicalInput::Modifiers(shift), None, None, None);
+        run.secondary_down(x, y);
+        run.secondary_up(x, y);
+        run.frame(0.016);
+        assert!(run.state.menu.is_some());
+        let none = PhysicalInput::Modifiers(Default::default());
+        run.physical_key_input_with_modifier(none, None, None, None);
+        run.frame(0.016);
+        // So does the end of the program.
+        run.state.panes.get_mut(&id).unwrap().run = crate::state::Run::Ended(String::new());
+        // A click beside the menu closes it.
+        run.pointer_down(x, y + 300.0);
+        run.pointer_up(x, y + 300.0);
+        (0..60).for_each(|_| _ = run.frame(0.016));
+        assert!(run.state.menu.is_none());
+        run.secondary_down(x, y);
+        run.secondary_up(x, y);
+        run.frame(0.016);
+        assert!(run.state.menu.is_some());
+        assert_eq!(until(&mut run, "ready"), before);
+    }
+
     #[test]
     fn ctrl_and_a_click_open_a_link() {
         let threads = tokio::runtime::Runtime::new().unwrap();

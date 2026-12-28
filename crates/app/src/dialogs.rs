@@ -1922,7 +1922,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             rows.push(line("Confirm multi-line paste", "", asks));
             rows.push(line(
                 "Right click to copy and paste",
-                "Shift+right click opens the menu",
+                "Overrides program mouse input. Shift+right click opens the menu",
                 right,
             ));
             rows.extend((!MAC).then(|| line("Force Ctrl+C copy", "And Ctrl+V paste", plain)));
