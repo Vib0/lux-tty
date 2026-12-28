@@ -1561,6 +1561,21 @@ mod tests {
         run.secondary_up(x, y);
         until(&mut run, "^[[<2;3;5M^[[<34;9;5M^[[<2;9;5m");
 
+        // Set to copy and paste, the right button stays with Lux. A left click before it has the
+        // terminal built again, and one after it shows that nothing was sent in between.
+        run.state.settings.right_click_pastes = true;
+        run.pointer_down(x, y);
+        run.pointer_up(x, y);
+        until(&mut run, "^[[<0;9;5M^[[<0;9;5m");
+        run.frame(0.016);
+        run.secondary_down(x, y);
+        run.secondary_up(x, y);
+        run.pointer_down(x, y);
+        run.pointer_up(x, y);
+        until(&mut run, "^[[<0;9;5m^[[<0;9;5M^[[<0;9;5m");
+        assert!(run.state.menu.is_none());
+        run.state.settings.right_click_pastes = false;
+
         // Shift keeps the mouse from the program, and the menu can be reached.
         let shift = rune::Mods {
             shift: true,

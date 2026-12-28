@@ -296,8 +296,9 @@ fn terminal(
             }
         })
         .pointer_buttons([PointerButton::Middle]);
-    // Where the program has the mouse, `term_drag` gets the right button too.
-    base = if has_mouse(pane) {
+    // Where the program has the mouse, `term_drag` gets the right button too, unless that
+    // button is set to copy and paste.
+    base = if has_mouse(pane) && !s.settings.right_click_pastes {
         base.pointer_buttons([PointerButton::Secondary])
     } else {
         base.on_secondary_press(move |s: &mut Window, at, tx| {
