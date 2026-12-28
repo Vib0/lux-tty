@@ -592,11 +592,7 @@ fn shown_width(s: &Window) -> f32 {
     s.settings.sidebar_width.max(NARROWEST)
 }
 
-/// `leading` is what the window's own buttons take of the top on the left, as on a Mac.
-pub fn view(s: &Window, leading: f32) -> El {
-    let l = s.look_of_lists();
-    let width = shown_width(s);
-    let filter = &s.sidebar.filter.text;
+fn host_list(s: &Window, l: &'static Look, filter: &str) -> El {
     let rows = rows(s);
     let list = if s.library.is_empty() && filter.is_empty() {
         col().w_full().child(arranged(s, rows)).child(empty(l))
@@ -611,7 +607,7 @@ pub fn view(s: &Window, leading: f32) -> El {
     } else {
         arranged(s, rows)
     };
-    let list = col()
+    col()
         .key(LIST)
         .label("Hosts")
         .grow(1.0)
@@ -631,7 +627,14 @@ pub fn view(s: &Window, leading: f32) -> El {
         // What is beside the lines belongs to no folder.
         .child(takes_drops(list, "").min_h_frac(1.0).animated_changes())
         .scroll(ScrollSpec::default())
-        .scroll_bar(&l.kit);
+        .scroll_bar(&l.kit)
+}
+
+/// `leading` is what the window's own buttons take of the top on the left, as on a Mac.
+pub fn view(s: &Window, leading: f32) -> El {
+    let l = s.look_of_lists();
+    let width = shown_width(s);
+    let filter = &s.sidebar.filter.text;
     // Looking for a host brings the list back for as long as it takes.
     let files = s.shown_files();
     let body = match files {
@@ -639,7 +642,7 @@ pub fn view(s: &Window, leading: f32) -> El {
             let shield = s.panes.get(&id).and_then(crate::root::shield);
             crate::files::view(l, id, panel, shield, width)
         }
-        _ => list,
+        _ => host_list(s, l, filter),
     };
     let edge = el()
         .key("sidebar-edge")
