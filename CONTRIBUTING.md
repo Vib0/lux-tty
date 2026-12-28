@@ -22,6 +22,30 @@ The app's name is in `crates/core/src/name.rs` and in the documents, nowhere els
 | Secrets | A password safe in one encrypted file: Argon2id and XChaCha20-Poly1305 from RustCrypto, own plain format | KeePass's format would be nicer to share, but the Rust library calls writing it experimental. DPAPI alone opens to every program of the user, and ties the file to one PC. `SECURITY.md` has the rest |
 | X11 | X.Org's XWin, own small build for Cygwin, inside `Lux.exe` | VcXsrv had its last release in March 2025 and lacks the security fixes since. X410 costs money. yserver (Rust) is months old and lets programs watch each other. Cygwin's own package was a security release behind in December 2026 |
 
+## Where to change what
+
+Paths are under `crates/`.
+
+| To change | Open |
+| --- | --- |
+| A setting | `core/src/settings.rs` (the value), `app/src/settings.rs` (its line in the dialog) |
+| A field of a host | `core/src/hosts.rs` (the value), `app/src/hostform.rs` (the dialog) |
+| A yes or no question, such as before deleting | `app/src/confirms.rs` |
+| The dialog for a name or the sudo password | `app/src/prompts.rs` |
+| What a connection asks: new server key, password | `app/src/signin.rs`, `app/src/offer.rs` (the password dialog) |
+| How signing in works | `ssh/src/auth.rs`, `app/src/identity.rs` (the choice for a host) |
+| A command and its name | `app/src/actions.rs` |
+| A hotkey | `app/src/hotkeys.rs` |
+| A right-click menu | `app/src/menus.rs` |
+| The host list | `app/src/sidebar.rs` |
+| The file browser | `app/src/files.rs`, `ssh/src/files.rs` (what the server is asked) |
+| The editor | `app/src/editor.rs`, `app/src/vim.rs`, `app/src/nano.rs` |
+| A terminal pane: header, keys, mouse | `app/src/pane.rs`, `app/src/term.rs` |
+| Colours, type and sizes | `app/src/look.rs`; built-in themes in `core/src/theme.rs` |
+| Importing hosts | `core/src/import/`, `app/src/imports.rs` |
+| A translation | `lang/src/zh.toml` |
+| An example picture | `app/src/demo.rs` |
+
 ## The crates
 
 - `ghostty`: safe wrapper around the engine. Its `unsafe` lives here.
@@ -54,7 +78,7 @@ The app's name is in `crates/core/src/name.rs` and in the documents, nowhere els
   github` asks the real GitHub.
 - `release`: the tool that makes `update.toml`, and signs on the owner's PC if GitHub can't. Not part of the app.
 - `app`: the window. `state.rs` has the state and what happens, `view.rs`, `sidebar.rs` (with `picks.rs`: what is selected, and `shells.rs`: local shells), `pane.rs`,
-  `files.rs`, `editor.rs`, `guests.rs`, `below.rs` (what runs on a host, below its files), `pace.rs` (when a host is asked again), `usage.rs`, `checks.rs` (which hosts answer, and looking at the chosen ones at the start), `safe.rs`, `identity.rs` (how a host signs in), `offer.rs` (who signs in to a host without an identity, and the offer to save what worked), `place.rs` (files that follow the terminal, and `lux name`), `root.rs` (files that follow the shell to root and back), `vim.rs` and `nano.rs` (their keys, tested without a window), `arrange.rs` (dragging tabs and panes; only layouts change, never the panes), `attached.rs` (the open files of a server, in a line under the tabs; which server a tab with files belongs to is worked out from where the file came from, never stored), `together.rs` (typing into several sessions, "Broadcast"), `find.rs` (searching a terminal), `replace.rs` (searching the editor, and replacing), `versions.rs` (what saves in the editor replaced, only in memory), `links.rs` (what counts as a link, and what a click may open), `ports.rs` (forwarded ports), `tags.rs` (the dialog for tags), `setup.rs` (exporting and importing the whole setup), `sessions.rs` (reopening tabs, connecting again, logs, replacing a changed key), `desktop.rs` (VNC), `rdp.rs` (Remote Desktop), `mark.rs` (the logo, and how it comes in at the start; `assets/icon.svg` has the same shape), `dialogs.rs`, `menus.rs`, `palette.rs` and `themes.rs` show it. `look.rs` mixes the window's colours from a theme. `background.rs` prepares the background image, and `most_image` in `look.rs` keeps text readable on it. All systems have the same shapes (tabs, choices and the switch between hosts and files in capsules, folders and buttons as pills; the kit's part is set in `look.rs`, `kit`). Behind them a Mac has a blur of the app's own, Windows has its Acrylic while the window is in front, and Linux nothing. `peek.rs` is the card with more about a host beside the list. `demo.rs` has example pictures.
+  `files.rs`, `editor.rs`, `guests.rs`, `below.rs` (what runs on a host, below its files), `pace.rs` (when a host is asked again), `usage.rs`, `checks.rs` (which hosts answer, and looking at the chosen ones at the start), `safe.rs`, `identity.rs` (how a host signs in), `offer.rs` (who signs in to a host without an identity, and the offer to save what worked), `place.rs` (files that follow the terminal, and `lux name`), `root.rs` (files that follow the shell to root and back), `vim.rs` and `nano.rs` (their keys, tested without a window), `arrange.rs` (dragging tabs and panes; only layouts change, never the panes), `attached.rs` (the open files of a server, in a line under the tabs; which server a tab with files belongs to is worked out from where the file came from, never stored), `together.rs` (typing into several sessions, "Broadcast"), `find.rs` (searching a terminal), `replace.rs` (searching the editor, and replacing), `versions.rs` (what saves in the editor replaced, only in memory), `links.rs` (what counts as a link, and what a click may open), `ports.rs` (forwarded ports), `tags.rs` (the dialog for tags), `setup.rs` (exporting and importing the whole setup), `sessions.rs` (reopening tabs, connecting again, logs, replacing a changed key), `desktop.rs` (VNC), `rdp.rs` (Remote Desktop), `mark.rs` (the logo, and how it comes in at the start; `assets/icon.svg` has the same shape), `dialogs.rs` (which dialogs there are and what they share; `settings.rs`, `hostform.rs`, `signin.rs`, `confirms.rs`, `prompts.rs` and `imports.rs` have the dialogs and what they do), `menus.rs`, `palette.rs` and `themes.rs` show it. `look.rs` mixes the window's colours from a theme. `background.rs` prepares the background image, and `most_image` in `look.rs` keeps text readable on it. All systems have the same shapes (tabs, choices and the switch between hosts and files in capsules, folders and buttons as pills; the kit's part is set in `look.rs`, `kit`). Behind them a Mac has a blur of the app's own, Windows has its Acrylic while the window is in front, and Linux nothing. `peek.rs` is the card with more about a host beside the list. `demo.rs` has example pictures.
 
 ## Checking a change
 

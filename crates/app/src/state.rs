@@ -24,7 +24,7 @@ use crate::actions::Action;
 use crate::background::Background;
 use crate::checks::Checks;
 use crate::desktop::Desktop;
-use crate::dialogs::{Dialog, Question};
+use crate::dialogs::Dialog;
 use crate::editor::Editor;
 use crate::files::FilesPanel;
 use crate::identity::Waiting;
@@ -36,6 +36,7 @@ use crate::place::Place;
 use crate::rdp::Remote;
 use crate::safe::Keeper;
 use crate::sidebar::Sidebar;
+use crate::signin::Question;
 use crate::term::{self, Rows};
 use crate::themes::{Themes, scheme};
 use crate::update::Updates;
@@ -467,7 +468,7 @@ pub struct Window {
     /// How wide the place for the tabs is. A guess until the first layout, as a picture has only one.
     pub tab_room: f32,
     /// Stays where it was until the window closes.
-    pub settings_page: crate::dialogs::Page,
+    pub settings_page: crate::settings::Page,
     /// A tab or pane that is being dragged.
     pub carry: Option<crate::arrange::Carry>,
     pub peek: crate::attached::Peek,

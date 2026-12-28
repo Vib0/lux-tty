@@ -9,12 +9,13 @@ use tty_session::Shell;
 use tty_ssh::{Ask, Entry, Field, Kind, RemotePath, Whose};
 
 use crate::desktop::Desktop;
-use crate::dialogs::{Dialog, Question};
+use crate::dialogs::Dialog;
 use crate::files::FilesPanel;
 use crate::layout::PaneId;
 use crate::menus::About;
 use crate::palette::Palette;
 use crate::picks::Selected;
+use crate::signin::Question;
 use crate::state::{Run, Source, Window};
 use crate::tags::TagsForm;
 use crate::usage::Monitor;
@@ -424,22 +425,22 @@ pub const SCENES: &[Scene] = &[
     ("settings-terminal", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
-        s.settings_page = crate::dialogs::Page::Terminal;
+        s.settings_page = crate::settings::Page::Terminal;
     }),
     ("settings-sessions", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
-        s.settings_page = crate::dialogs::Page::Sessions;
+        s.settings_page = crate::settings::Page::Sessions;
     }),
     ("settings-hosts", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
-        s.settings_page = crate::dialogs::Page::Hosts;
+        s.settings_page = crate::settings::Page::Hosts;
     }),
     ("settings-files", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
-        s.settings_page = crate::dialogs::Page::Files;
+        s.settings_page = crate::settings::Page::Files;
     }),
     ("hotkeys", |s| {
         work(s);
@@ -448,7 +449,7 @@ pub const SCENES: &[Scene] = &[
     ("settings-app", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
-        s.settings_page = crate::dialogs::Page::App;
+        s.settings_page = crate::settings::Page::App;
     }),
     ("updates-ready", |s| {
         work(s);
@@ -461,7 +462,7 @@ pub const SCENES: &[Scene] = &[
     ("updates-setting", |s| {
         work(s);
         s.picture_updates(0);
-        s.settings_page = crate::dialogs::Page::App;
+        s.settings_page = crate::settings::Page::App;
         s.dialog = Some(Dialog::Settings);
     }),
     ("search", |s| {

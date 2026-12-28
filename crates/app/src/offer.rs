@@ -12,11 +12,12 @@ use tty_core::{Host, Protocol};
 use tty_safe::{Account, AccountId};
 use tty_ssh::{Ask, Saved, Whose, Zeroizing};
 
-use crate::dialogs::{Act, Dialog, Question, buttons, cancel, labelled, paragraph, primary};
+use crate::dialogs::{Act, Dialog, buttons, cancel, labelled, paragraph, primary};
 use crate::icons;
 use crate::layout::PaneId;
 use crate::look::{BODY, Look, SMALL};
 use crate::safe::{Then, alert, called, place};
+use crate::signin::Question;
 use crate::state::{Window, field};
 
 pub const TAKEN: &str = later("Name already in use");
@@ -543,7 +544,7 @@ pub fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El
     if !note.trim().is_empty() {
         body = body.child(paragraph(l, note.trim()));
     }
-    body = body.children(crate::dialogs::said(l, question));
+    body = body.children(crate::signin::said(l, question));
     let known = account
         .as_ref()
         .and_then(|whose| identities(s, l, &whose.user));

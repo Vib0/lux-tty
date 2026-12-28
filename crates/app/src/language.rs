@@ -132,7 +132,8 @@ mod tests {
     use rune::{App, AppSpec, Env, Runtime};
 
     use super::*;
-    use crate::dialogs::{Dialog, Page};
+    use crate::dialogs::Dialog;
+    use crate::settings::Page;
     use crate::state::Link;
 
     #[test]

@@ -18,11 +18,12 @@ use tokio::task::AbortHandle;
 use tty_core::FileSort;
 use tty_ssh::{Entry, Error, Files, Kind, Leftover, Progress, RemotePath, Replace};
 
-use crate::dialogs::{Dialog, Then};
+use crate::dialogs::Dialog;
 use crate::icons;
 use crate::layout::PaneId;
 use crate::look::{BODY, Look, SMALL, TINY};
 use crate::menus::About;
+use crate::prompts::Then;
 use crate::root::Sudo;
 use crate::state::{Window, downloads, field};
 use crate::view::{icon_button, icon_inked};

@@ -10,11 +10,12 @@ use tty_core::{
 };
 use tty_lang::{t, tf};
 
-use crate::dialogs::{Dialog, Then};
+use crate::dialogs::Dialog;
 use crate::icons;
 use crate::layout::PaneId;
 use crate::pace::{Lists, Look, Pace};
 use crate::picks::Selected;
+use crate::prompts::Then;
 use crate::state::{Pane, Run, Source, Window};
 
 /// Until what a line does can be seen.

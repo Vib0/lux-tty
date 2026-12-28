@@ -11,12 +11,13 @@ use tty_core::{Host, HostId};
 use tty_safe::{AccountId, Error, Memory, Place, Safe};
 use tty_ssh::{Ask, Saved, Zeroizing};
 
-use crate::dialogs::{Act, Dialog, Question, buttons, cancel, labelled, paragraph, primary, quote};
+use crate::dialogs::{Act, Dialog, buttons, cancel, labelled, paragraph, primary, quote};
 use crate::icons;
 use crate::identity::{Waiting, Want};
 use crate::layout::PaneId;
 use crate::look::{BODY, Look};
 use crate::offer::{Given, Offer, TAKEN, person, pressable};
+use crate::signin::Question;
 use crate::state::{Window, field};
 
 /// How long a copied password stays in the clipboard.
