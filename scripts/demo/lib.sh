@@ -34,25 +34,7 @@ sidebar_width = 220.0
 look_for_updates = false
 files_follow_sudo = true
 END
-  # The picture for behind the terminal: soft waves, made here.
   mkdir -p $work/home
-  python3 - $HOME/waves.png $appearance <<'END'
-import math, sys
-from PIL import Image, ImageDraw, ImageFilter
-
-w, h = 1280, 800
-dark = sys.argv[2] == "dark"
-top, bottom = ((24, 38, 70), (92, 52, 98)) if dark else ((196, 222, 244), (250, 226, 208))
-picture = Image.new("RGB", (w, h))
-draw = ImageDraw.Draw(picture)
-for y in range(h):
-    draw.line((0, y, w, y), fill=tuple(round(a + (b - a) * y / h) for a, b in zip(top, bottom)))
-waves = [(64, 66, 120), (44, 92, 122), (32, 112, 108), (22, 70, 78)] if dark else [(188, 196, 232), (168, 208, 222), (150, 204, 190), (120, 178, 168)]
-for n, color in enumerate(waves):
-    crest = [(x, h * (0.42 + n * 0.14) + math.sin(x / (150 + n * 40) + n * 2) * 55) for x in range(0, w + 8, 8)]
-    draw.polygon(crest + [(w, h), (0, h)], fill=color)
-picture.filter(ImageFilter.GaussianBlur(3)).save(sys.argv[1])
-END
   cat >$work/config/hosts.toml <<'END'
 [[host]]
 name = "nas"
@@ -125,7 +107,7 @@ protocol = "ssh"
 address = "bastion.example"
 user = "deploy"
 END
-  # The dialog for the background image is the desktop portal's.
+  # File dialogs are the desktop portal's.
   eval "$(GDK_DPI_SCALE=1.5 GTK_THEME=Adwaita:${appearance/light/light} XDG_CURRENT_DESKTOP=openbox dbus-launch --sh-syntax)"
   "$lux" >$work/lux.log 2>&1 &
   program=$!
@@ -161,8 +143,8 @@ cut() { # cut <gif or mp4>...: ends the recording and makes these of it, at the 
     { at[NR] = $1 - began; $1 = ""; said[NR] = substr($0, 2) }
     END { at[NR + 1] = 9999
       for (i = 1; i <= NR; i++)
-        printf ",drawtext=fontfile=%s/Inter-SemiBold.ttf:fontsize=25:fontcolor=%s:x=24:y=h-46:text=%c%s%c:enable=%cbetween(t,%.2f,%.2f)%c",
-          font, ink, 39, said[i], 39, 39, at[i], at[i + 1] - 0.001, 39 }' "$film.txt")
+        printf ",drawtext=fontfile=%s/Inter-SemiBold.ttf:fontsize=25:fontcolor=%s:x=24:y=h-46:text=%c%s%c:enable=%cgte(t,%.2f)*lt(t,%.2f)%c",
+          font, ink, 39, said[i], 39, 39, at[i], at[i + 1], 39 }' "$film.txt")
   drawn="pad=iw:ih+66:0:0:$strip$text,drawtext=fontfile=$font/Inter-Regular.ttf:fontsize=21:fontcolor=$soft:x=w-tw-24:y=h-43:text='Real time, with servers 20 ms away'"
   # The cover is shown for a moment before the film starts.
   local cover=${COVER:-$here/../../docs/shots/cover.png} opened

@@ -70,17 +70,6 @@ press ctrl+shift+m
 sleep 0.5
 click 328 20 # back to the first terminal
 sleep 0.6
-say "A background image of your own"
-click 1057 21 # Settings
-sleep 0.9
-click 772 546 # Choose, for the background image
-sleep 1.6
-write "$HOME/waves.png"
-sleep 0.4
-press Return
-sleep 1.4
-press Escape
-sleep 2
 say "Desktops over VNC, always through SSH"
 click 35 25 # Hosts
 sleep 0.4

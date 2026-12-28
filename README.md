@@ -1,7 +1,5 @@
 <div align="center">
 
-[简体中文](README.zh-CN.md)
-
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/logo-on-dark.svg">
   <img src="docs/art/logo-on-light.svg" height="64" alt="Lux">
@@ -24,7 +22,7 @@ Fast and flexible. A session manager for all your servers.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/shots/demo-light.gif">
-  <img src="docs/shots/demo.gif" alt="Three Lux windows, then a recording: a terminal opens, its files follow, a file is edited, the files open as root after sudo, a tmux session is attached, four hosts are typed into at once, a background image is switched on and a desktop opens over VNC">
+  <img src="docs/shots/demo.gif" alt="Lux windows in several themes, then a recording: a terminal opens, its files follow, a file is edited, the files open as root after sudo, a tmux session is attached, four hosts are typed into at once, a background image is shown and a desktop opens over VNC">
 </picture>
 
 </div>
@@ -78,7 +76,9 @@ memory, disks and network. PowerShell, cmd, Git Bash and WSL are in the host lis
 
 ## Looks
 
-Dark and light themes, and a background image of your own, with optional blur. It is off by default.
+Support for many customizable themes, transparency, custom background images, blur and more
+
+[Take a look at some themes](docs/wiki/themes.md#some-examples)
 
 ![Three Lux windows: a Nord theme, a light theme, and a background image with blur](docs/shots/look.png)
 
@@ -88,6 +88,7 @@ Dark and light themes, and a background image of your own, with optional blur. I
 - X11\* programs from Linux servers, with an X server for each connection.
 - Jump hosts, SSH certificates, port forwarding, SOCKS.
 - Signed updates inside the app on Windows and macOS.
+- Interface in English and [简体中文](README.zh-CN.md).
 
 \* RDP and X11 are Windows only for now.
 

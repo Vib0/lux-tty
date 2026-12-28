@@ -8,7 +8,8 @@ cargo build --locked -p tty-app --features demo
 TTY_CONFIG_DIR=$(mktemp -d)
 export TTY_CONFIG_DIR
 whole=$(mktemp -d)
-snap() { "$target/debug/tty-app" --scene "readme-$1" --snap "$whole/${3:-$1}.png" --size "$2" --scale 2 --frames 60; }
+scene=readme-
+snap() { "$target/debug/tty-app" --scene "$scene$1" --snap "$whole/${3:-$1}.png" --size "$2" --scale 2 --frames 60; }
 join() { python3 scripts/demo/collage.py "$@"; }
 
 # Widths and places are in pixels of the result, which GitHub shows about 850 wide.
@@ -32,4 +33,15 @@ rsvg-convert -h 400 docs/art/logo-on-dark.svg -o "$whole/logo.png"
 for size in 2240x1488:docs/shots/cover.png 1600x900:${PACK:-$whole}/cover-1600x900.png 1200x630:${PACK:-$whole}/cover-1200x630.png; do
   python3 scripts/demo/cover.py "${size#*:}" "${size%:*}" "$whole"/{logo,left,left-low,front}.png
 done
+
+# The designs that follow the cover in the recording's opening: see montage.py.
+scene=
+for part in nord gruvbox light image; do snap montage-$part 920x640; done
+for part in nord-files image-files; do snap montage-$part 920x600; done
+snap montage-gruvbox-editor 860x580
+snap montage-gruvbox-tiles 940x620
+snap montage-light-editor 860x600
+python3 scripts/demo/montage.py designs "$whole" "$whole"
+# The same four in one picture, for the wiki.
+join docs/shots/looks.png 1180 "$whole/design-1.png:0:0" "$whole/design-2.png:1212:0" "$whole/design-3.png:0:816" "$whole/design-4.png:1212:816"
 echo "$whole"

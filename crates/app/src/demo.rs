@@ -58,6 +58,51 @@ pub const SCENES: &[Scene] = &[
         let shown = screen(s, 70, 40, &log, None);
         s.open_picture(remote(s, "web-01"), shown, None);
     }),
+    // The windows of the designs that open the README's recording.
+    ("montage-nord", |s| {
+        wear(s, "Nord");
+        bright(s, REQUESTS);
+    }),
+    ("montage-nord-files", |s| {
+        wear(s, "Nord");
+        work(s);
+        calm(s);
+    }),
+    ("montage-gruvbox", |s| {
+        wear(s, "Gruvbox Dark");
+        // Its bright colours: the others are hard to read where the sky shows through.
+        bright(s, &PODS.replace("\x1b[3", "\x1b[9"));
+    }),
+    ("montage-gruvbox-editor", |s| {
+        site_editor(s, "Gruvbox Dark");
+        s.settings.sidebar_open = false;
+    }),
+    ("montage-gruvbox-tiles", |s| {
+        site_tiles(s, "Gruvbox Dark");
+        s.settings.sidebar_open = false;
+        s.tab_room = 500.0;
+    }),
+    ("montage-light", |s| {
+        wear(s, "Ros\u{e9} Pine Dawn");
+        one(s);
+    }),
+    ("montage-light-editor", |s| {
+        site_editor(s, "Ros\u{e9} Pine Dawn");
+        s.settings.sidebar_open = false;
+    }),
+    ("montage-image", |s| {
+        wear(s, "Tokyo Night");
+        s.settings.background_area = ImageArea::Window;
+        s.settings.background_blur = Blur::Light;
+        aurora(s);
+        bright(s, REQUESTS);
+    }),
+    ("montage-image-files", |s| {
+        wear(s, "Tokyo Night");
+        work(s);
+        calm(s);
+        s.settings.sidebar_open = false;
+    }),
     ("readme-tiles", |s| {
         site_tiles(s, "Default dark");
         s.settings.sidebar_open = false;
@@ -1310,6 +1355,17 @@ fn one(s: &mut Window) {
     s.open_picture(remote(s, "web-01"), picture, None);
 }
 
+/// One terminal of `one`, with a gray that stays readable where something shows through.
+fn bright(s: &mut Window, text: &str) {
+    hosts(s);
+    s.library.toggle_folder("Work");
+    calm(s);
+    s.tab_room = tab_room();
+    let text = text.replace("\x1b[90m", "\x1b[38;5;249m");
+    let picture = screen(s, 70, 40, &text, None);
+    s.open_picture(remote(s, "web-01"), picture, None);
+}
+
 /// Hosts with their systems, and what runs on them.
 fn sessions(s: &mut Window) {
     s.library = Library::default();
@@ -1383,6 +1439,31 @@ fn dawn(s: &mut Window) {
             let hill = (0..4).rev().find(|n| y > crest(*n as f32));
             let sky = tty_core::mix(0x96c4e8, 0xfcdebc, (y / 0.65).min(1.0));
             let [_, r, g, b] = hill.map_or(sky, |n| hills[n]).to_be_bytes();
+            rgba.extend([r, g, b, 255]);
+        }
+    }
+    let image = rune::Pixels::from_rgba(width as u32, height as u32, rgba);
+    s.picture_background(&image.to_png().unwrap_or_default());
+}
+
+/// Ribbons of light in a night sky, as a background image: nothing with an edge that could pass for a smudge.
+fn aurora(s: &mut Window) {
+    let (width, height) = (1600, 1000);
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
+            let mut color = tty_core::mix(0x141a3a, 0x3a2058, y);
+            for (at, by, wide, light) in [
+                (0.25, 0.10, 0.11, 0x35e0b0),
+                (0.55, 0.13, 0.13, 0x4a8cff),
+                (0.85, 0.09, 0.14, 0xd860c0),
+            ] {
+                let ribbon = at + (x * 5.0 + at * 9.0).sin() * by - (x - 0.5) * 0.35;
+                let near = (-((y - ribbon) / wide).powi(2)).exp();
+                color = tty_core::mix(color, light, near * 0.9);
+            }
+            let [_, r, g, b] = color.to_be_bytes();
             rgba.extend([r, g, b, 255]);
         }
     }
