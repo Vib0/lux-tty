@@ -1,12 +1,17 @@
 //! Questions to the user: the host editor, names, confirmations, server keys and passwords.
 
-use rune::{Cursor, El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use std::ops::Range;
+
+use rune::{
+    Cursor, El, FileDialogOptions, Link as TextLink, Span, TextEdit, TextStyle, Tx, col, el, icon,
+    rich, row, text,
+};
 use rune_kit::ScrollBar as _;
 use rune_kit::{Button, ButtonVariant, Dialog as Frame, SegmentedControl, Switch, TextInput};
 use tty_core::{
     Appearance, EditorKeys, Forward, Glass, Grays, Host, HostId, NAME, Protocol, import,
 };
-use tty_ssh::{Ask, Entry, Kind, RemotePath, Replace, Zeroizing};
+use tty_ssh::{Ask, Entry, Kind, RemotePath, Replace, Said, Zeroizing};
 
 use crate::actions::Action;
 use crate::cheatsheet::Sheet;
@@ -225,12 +230,19 @@ pub struct Question {
     pub error: String,
     /// Who signs in, when the password of a user is asked for.
     pub user: Option<TextEdit>,
+    /// What the server wrote, and where web addresses are in it.
+    pub said: Option<(Said, Vec<Range<usize>>)>,
+}
+
+fn with_links(said: Said) -> (Said, Vec<Range<usize>>) {
+    let links = crate::links::in_text(&said.text);
+    (said, links)
 }
 
 impl Question {
     pub fn new(pane: PaneId, ask: Ask) -> Question {
         let fields = match &ask {
-            Ask::NewHost { .. } => Vec::new(),
+            Ask::NewHost { .. } | Ask::Notice { .. } | Ask::NoticeNow(_) => Vec::new(),
             Ask::Account { .. } => vec![field("").secure()],
             Ask::Secrets { fields, .. } => {
                 let edit = |f: &tty_ssh::Field| {
@@ -244,12 +256,18 @@ impl Question {
             }
         };
         let user = crate::offer::user_to_ask(&ask).map(field);
+        let said = match &ask {
+            Ask::Notice { said, .. } => Some(said.clone()),
+            Ask::Secrets { said, .. } => said.clone(),
+            _ => None,
+        };
         Question {
             pane,
             ask,
             fields,
             error: String::new(),
             user,
+            said: said.map(with_links),
         }
     }
 
@@ -501,6 +519,19 @@ impl Dialog {
         Dialog::Confirm(Box::new(Confirm {
             title: "Open this address?".into(),
             words: "Link text and target differ.".into(),
+            quote: url.into(),
+            button: "Open".into(),
+            danger: true,
+            choice: None,
+            sure: Sure::Visit(url.into()),
+        }))
+    }
+
+    /// Before an address opens that a server wrote.
+    pub fn servers_link(url: &str) -> Dialog {
+        Dialog::Confirm(Box::new(Confirm {
+            title: "Open this address?".into(),
+            words: format!("From the server. Opens {}", crate::links::host(url)),
             quote: url.into(),
             button: "Open".into(),
             danger: true,
@@ -1029,6 +1060,9 @@ impl Window {
         let Some(question) = self.questions.pop_front() else {
             return;
         };
+        if yes && let Some(pane) = self.panes.get_mut(&question.pane) {
+            pane.unattended = false;
+        }
         let hidden = matches!(&question.ask, Ask::Secrets { fields, .. } if fields.iter().all(|f| !f.visible));
         match question.ask {
             Ask::NewHost { answer, .. } => {
@@ -1056,9 +1090,26 @@ impl Window {
                 let _ = answer.send(typed);
             }
             // Without an answer, the connection is given up.
-            Ask::Secrets { .. } | Ask::Account { .. } => {}
+            _ => {}
         }
         self.next_question(tx);
+    }
+
+    /// Shows what the notice of a pane says now, or takes it away. One that the user has closed does
+    /// not come back.
+    pub fn renew_notice(&mut self, pane: PaneId, said: Option<Said>, tx: &mut Tx) {
+        let notice = |q: &Question| q.pane == pane && matches!(q.ask, Ask::Notice { .. });
+        let Some(at) = self.questions.iter().position(notice) else {
+            return;
+        };
+        if let Some(said) = said {
+            self.questions[at].said = Some(with_links(said));
+            return;
+        }
+        self.questions.remove(at);
+        if at == 0 && self.dialog.is_none() {
+            self.next_question(tx);
+        }
     }
 
     pub fn next_question(&mut self, tx: &mut Tx) {
@@ -1213,7 +1264,9 @@ pub fn primary(l: &Look, label: &str, danger: bool, act: Act) -> El {
 }
 
 pub fn paragraph(l: &Look, words: &str) -> El {
-    text(words).font(BODY).color(l.muted).wrap().w_full()
+    let words = text(words).font(BODY).color(l.muted);
+    // The name of a server can be longer than a line.
+    words.wrap_anywhere().w_full()
 }
 
 /// Words, and below them something as it is. Either can be empty.
@@ -1226,19 +1279,33 @@ fn said_with(l: &Look, words: &str, said: &str) -> El {
 }
 
 pub fn quote(l: &Look, words: &str) -> El {
+    quote_with(l, words, &[])
+}
+
+/// The same, with web addresses in it to press.
+pub fn quote_with(l: &Look, words: &str, links: &[Range<usize>]) -> El {
+    let mono = TextStyle::new(12.0, 400.0).mono();
+    let spans = links.iter().map(|at| {
+        let span = Span::new(at.start, at.end);
+        span.color(l.accent).underline(l.accent)
+    });
+    let mut said = rich(words, spans.collect())
+        .font(mono)
+        .color(l.text)
+        .wrap_anywhere()
+        .selectable(true);
+    for at in links {
+        said = said.link(TextLink::new(at.clone(), &words[at.clone()]));
+    }
     col()
         .w_full()
         .max_h(180.0)
         .padding(10.0)
         .radius(7.0)
         .fill(l.hover)
-        .child(
-            text(words)
-                .font(TextStyle::new(12.0, 400.0).mono())
-                .color(l.text)
-                .wrap_anywhere()
-                .selectable(true),
-        )
+        .child(said.on_link(|s: &mut Window, url: &str, tx| {
+            s.show(Dialog::servers_link(url), tx);
+        }))
         .key("quote")
         .scroll(rune::ScrollSpec::default())
         .scroll_bar(&l.kit)
@@ -1569,7 +1636,35 @@ fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El>) {
         }
         Ask::Account { host, .. } => crate::safe::ask_unlock(s, l, question, host, layer),
         Ask::Secrets { .. } => crate::offer::ask(s, l, question, layer),
+        Ask::Notice { title, .. } => {
+            let body = col()
+                .w_full()
+                .gap(14.0)
+                .child(paragraph(l, "Waiting for the server."))
+                .children(said(l, question));
+            s.frame(title, 460.0, no)
+                .child(body)
+                .footer(buttons(vec![cancel(l, no).key(s.first())]))
+                .build(&l.kit, layer);
+        }
+        Ask::NoticeNow(_) => {}
     }
+}
+
+/// What the server wrote, told apart from what the app says. It can show the true page of someone
+/// else with a code of its own, which would let it in there.
+pub fn said(l: &Look, question: &Question) -> Option<El> {
+    let (said, links) = question.said.as_ref()?;
+    let from = format!("Message from {}", said.host);
+    let risky = matches!(question.ask, Ask::Notice { .. }) || said.text.contains('/');
+    let warning = "Written by the server and not verified. Signing in on a page it names, or entering its code there, can give it access to that account.";
+    Some(
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(labelled(l, &from, quote_with(l, &said.text, links)))
+            .children(risky.then(|| text(warning).font(SMALL).color(l.muted).wrap().w_full())),
+    )
 }
 
 /// A line with a name, what it is about, and what to set it with.
@@ -2006,4 +2101,235 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         .body_scrollable(true)
         .child(body)
         .build(&l.kit, layer);
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App, AppSpec, Env, Runtime};
+    use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
+
+    use super::*;
+    use crate::layout::Layout;
+    use crate::state::{Link, Run, Source};
+
+    const SIZE: (f32, f32) = (900.0, 700.0);
+    const PAGE: &str = "https://login.example.com/device?code=AB-12";
+
+    struct Desk {
+        run: Runtime<Window>,
+        /// Two panes that wait for their servers.
+        panes: [PaneId; 2],
+        _threads: tokio::runtime::Runtime,
+    }
+
+    fn notice(text: &str) -> (Ask, Receiver<()>) {
+        let (answer, cancelled) = oneshot::channel();
+        let title = "Sign in to one".into();
+        let said = said_by(text);
+        let ask = Ask::Notice {
+            title,
+            said,
+            answer,
+        };
+        (ask, cancelled)
+    }
+
+    fn said_by(text: &str) -> Said {
+        Said {
+            host: "one.example".into(),
+            text: text.into(),
+        }
+    }
+
+    impl Desk {
+        fn new() -> Desk {
+            let threads = tokio::runtime::Runtime::new().unwrap();
+            let app = App::new(AppSpec::without_init(NAME, SIZE, crate::view::view));
+            let link = Link {
+                app: app.handle(),
+                runtime: threads.handle().clone(),
+            };
+            let mut s = Window::new(link, None);
+            let panes = ["one", "two"].map(|name| {
+                let host = Host {
+                    address: format!("{name}.example"),
+                    ..Host::default()
+                };
+                let id = s.add_pane(Source::Remote(Box::new(host)));
+                let tab = s.new_tab(Layout::Pane(id), id);
+                s.tabs.push(tab);
+                // Neither window nor network: the test says what the server does.
+                s.run_connecting(id, std::future::pending::<Result<(), ()>>(), |_, _, _| {});
+                id
+            });
+            let run = app.with_state(s).headless_runtime(SIZE, Env::default());
+            Desk {
+                run,
+                panes,
+                _threads: threads,
+            }
+        }
+
+        /// What the connection of a pane says or asks.
+        fn ask(&mut self, pane: usize, ask: Ask) {
+            let id = self.panes[pane];
+            let s = &self.run.state;
+            s.asker(id, s.panes[&id].start_count())(ask);
+            self.wait();
+        }
+
+        fn wait(&mut self) {
+            for _ in 0..30 {
+                self.run.frame(0.016);
+            }
+        }
+
+        fn click(&mut self, x: f32, y: f32) {
+            self.run.pointer_move(x, y);
+            self.run.pointer_down(x, y);
+            self.run.pointer_up(x, y);
+            self.run.frame(0.016);
+        }
+
+        /// Clicks all over what the server wrote, and says about which addresses it is asked.
+        fn click_text(&mut self) -> Vec<String> {
+            let ([left, top, w, h], _) = self.run.presented("quote").unwrap();
+            let mut opened = Vec::new();
+            for y in 0..(h / 6.0) as usize {
+                for x in 0..(w / 12.0) as usize {
+                    self.click(left + x as f32 * 12.0, top + y as f32 * 6.0);
+                    assert_eq!(self.run.take_url_requests(), [""; 0]);
+                    match self.run.state.dialog.take() {
+                        Some(Dialog::Confirm(confirm)) => match confirm.sure {
+                            Sure::Visit(url) => opened.push(url),
+                            other => panic!("{other:?}"),
+                        },
+                        Some(_) => panic!("another dialog"),
+                        None => continue,
+                    }
+                    self.run.invalidate();
+                    self.wait();
+                }
+            }
+            opened.sort();
+            opened.dedup();
+            opened
+        }
+
+        fn cancel(&mut self) {
+            let key = self.run.state.first();
+            let ([left, top, w, h], _) = self.run.presented(&key).unwrap();
+            self.click(left + w / 2.0, top + h / 2.0);
+            self.wait();
+        }
+
+        fn shows(&self) -> Option<&str> {
+            let said = self.run.state.questions.front()?.said.as_ref()?;
+            Some(&said.0.text)
+        }
+    }
+
+    #[test]
+    fn an_address_from_a_server_opens_on_a_click_and_as_it_is_shown() {
+        let mut desk = Desk::new();
+        let text = format!("Go to {PAGE}. Not file:///etc/passwd or https://a.example@b.example/");
+        let (ask, mut cancelled) = notice(&text);
+        desk.ask(0, ask);
+        assert_eq!(desk.shows(), Some(text.as_str()));
+        assert_eq!(desk.run.take_url_requests(), [""; 0]);
+        assert_eq!(desk.click_text(), [PAGE]);
+        let ([left, top, ..], _) = desk.run.presented("quote").unwrap();
+        // The address is on the first line.
+        desk.click(left + 100.0, top + 18.0);
+        desk.wait();
+        // Beside "Cancel".
+        let key = desk.run.state.first();
+        let ([left, top, w, h], _) = desk.run.presented(&key).unwrap();
+        desk.click(left + w + 30.0, top + h / 2.0);
+        assert_eq!(desk.run.take_url_requests(), [PAGE]);
+        // It is still there afterwards, and nothing was cancelled.
+        assert!(desk.shows().is_some());
+        assert_eq!(cancelled.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn a_question_has_what_the_server_wrote_with_it() {
+        let mut desk = Desk::new();
+        let (answer, _answers) = oneshot::channel();
+        let field = tty_ssh::Field {
+            label: "Press Enter when done".into(),
+            visible: true,
+        };
+        let ask = Ask::Secrets {
+            title: "Sign in to one".into(),
+            note: String::new(),
+            said: Some(said_by(PAGE)),
+            fields: vec![field],
+            account: None,
+            answer,
+        };
+        desk.ask(0, ask);
+        assert_eq!(desk.click_text(), [PAGE]);
+    }
+
+    #[test]
+    fn a_cancelled_notice_does_not_come_back() {
+        let mut desk = Desk::new();
+        let (ask, mut cancelled) = notice(PAGE);
+        desk.ask(0, ask);
+        desk.ask(0, Ask::NoticeNow(Some(said_by("Still waiting"))));
+        assert_eq!(desk.shows(), Some("Still waiting"));
+        desk.cancel();
+        assert_eq!(cancelled.try_recv(), Err(TryRecvError::Closed));
+        desk.ask(0, Ask::NoticeNow(Some(said_by("Once more"))));
+        assert!(desk.run.state.questions.is_empty());
+    }
+
+    #[test]
+    fn a_notice_goes_when_it_is_over_and_only_its_own() {
+        let mut desk = Desk::new();
+        let ((one, _one), (two, mut two_cancelled)) = (notice("one"), notice("two"));
+        desk.ask(0, one);
+        desk.ask(1, two);
+        assert_eq!(desk.shows(), Some("one"));
+        desk.ask(0, Ask::NoticeNow(None));
+        assert_eq!(desk.shows(), Some("two"));
+        desk.ask(0, Ask::NoticeNow(None));
+        assert_eq!(desk.shows(), Some("two"));
+        assert_eq!(two_cancelled.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn a_connection_that_began_by_itself_opens_no_notice() {
+        let mut desk = Desk::new();
+        let id = desk.panes[0];
+        desk.run.state.panes.get_mut(&id).unwrap().unattended = true;
+        let (ask, mut cancelled) = notice(PAGE);
+        desk.ask(0, ask);
+        assert!(desk.run.state.questions.is_empty());
+        assert_eq!(cancelled.try_recv(), Err(TryRecvError::Closed));
+        let run = &desk.run.state.panes[&id].run;
+        assert!(matches!(run, Run::Failed { title, .. } if title == "Not reconnected"));
+    }
+
+    /// Without a text of the server, it asks for a password as ever.
+    #[test]
+    fn a_connection_that_began_by_itself_shows_no_text_with_a_question() {
+        for (said, asks) in [(Some(said_by(PAGE)), 0), (None, 1)] {
+            let mut desk = Desk::new();
+            let id = desk.panes[0];
+            desk.run.state.panes.get_mut(&id).unwrap().unattended = true;
+            let (answer, _answers) = oneshot::channel();
+            let ask = Ask::Secrets {
+                title: "Sign in to one".into(),
+                note: String::new(),
+                said,
+                fields: Vec::new(),
+                account: None,
+                answer,
+            };
+            desk.ask(0, ask);
+            assert_eq!(desk.run.state.questions.len(), asks);
+        }
+    }
 }

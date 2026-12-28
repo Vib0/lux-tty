@@ -68,6 +68,7 @@
 <li>The host's key file, otherwise <code>id_ed25519</code>, <code>id_ecdsa</code> and <code>id_rsa</code> in <code>~/.ssh</code>. Certificates (<code>-cert.pub</code>) and PuTTY <code>.ppk</code> files work.</li>
 <li>A password or other prompts from the server, such as a one-time code.</li>
 </ol>
+<p>Some servers send a link to sign in with a browser. Lux shows the message while it waits. Click the link and confirm the address to open it, or press Cancel to stop. Only sign in there if you expected it from this server.</p>
 <p>At most five keys are offered, because servers hang up after about six failures. If a server hangs up after refusing keys, Lux connects once more without them. With more keys, set the key file for the host.</p>
 <p>At a password prompt, pick an identity from the <a href="passwords.html">password safe</a> or type user and password. After a successful sign-in Lux offers to save them. "Never for this server" stops the offer.</p>
 <h2 id="going-through-another-host">Going through another host</h2>

@@ -14,7 +14,7 @@ mod written;
 include!("name.rs");
 
 use found::clean;
-pub use found::{Finds, Found, Guest, GuestKind, LOOK, hides, read_look};
+pub use found::{Finds, Found, Guest, GuestKind, LOOK, hides, hides_at_sign_in, read_look};
 pub use hosts::{
     ContainerStart, Forward, Host, HostId, Library, Protocol, TreeRow, Tunnel, is_here,
 };

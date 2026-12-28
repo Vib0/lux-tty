@@ -55,13 +55,32 @@ pub enum Ask {
     /// Passwords, passphrases and one-time codes, and the user name when the host has none.
     Secrets {
         title: String,
-        /// What the server wrote about it, if anything.
+        /// What went wrong before, or what else to know.
         note: String,
+        /// What the server wrote about it, if anything.
+        said: Option<Said>,
         fields: Vec<Field>,
         /// Set when it is the password of an account, which can be kept for next time.
         account: Option<Box<Whose>>,
         answer: oneshot::Sender<Vec<Zeroizing<String>>>,
     },
+    /// The server wrote something and asks nothing, such as where to sign in with a browser. The
+    /// connection goes on by itself, so there is nothing to answer.
+    Notice {
+        title: String,
+        said: Said,
+        answer: oneshot::Sender<()>,
+    },
+    /// What the last notice says now. `None` once it is over.
+    NoticeNow(Option<Said>),
+}
+
+/// Text from a server, without what could hide or turn it around. Nothing in it is proven.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    /// The address of the server that wrote it.
+    pub host: String,
+    pub text: String,
 }
 
 impl Ask {

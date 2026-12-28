@@ -27,6 +27,7 @@ const LONGEST: Duration = Duration::from_secs(90);
 const NEW_KEY: &str = "Unknown host key. Connect once first";
 const WANTS_MORE: &str = "Prompted for input. Assign an identity";
 const WANTS_ELSE: &str = "Needs more than the stored password";
+const ELSEWHERE: &str = "Needs an interactive sign-in";
 const WRONG: &str = "Stored password rejected";
 
 /// What came up while a connection had nobody to ask.
@@ -257,6 +258,8 @@ impl Window {
                 Ask::NewHost { .. } => noted.question.set(NEW_KEY),
                 Ask::Secrets { .. } if ask.is_after_saved() => noted.question.set(WRONG),
                 Ask::Secrets { .. } => noted.question.set(WANTS_MORE),
+                Ask::Notice { .. } => noted.question.set(ELSEWHERE),
+                Ask::NoticeNow(_) => Ok(()),
                 Ask::Account { .. } => {
                     let noted = noted.clone();
                     app.update(move |s, _| {
@@ -400,5 +403,41 @@ fn ago(time: Duration) -> String {
         n @ 2..60 => format!("{n} minutes ago"),
         n if n < 120 => "an hour ago".into(),
         n => format!("{} hours ago", n / 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App, AppSpec};
+    use tokio::sync::oneshot::{self, error::TryRecvError};
+    use tty_core::NAME;
+    use tty_ssh::Said;
+
+    use super::*;
+    use crate::state::Link;
+
+    #[test]
+    fn a_check_ends_where_a_server_wants_a_sign_in_elsewhere() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let spec = AppSpec::without_init(NAME, (400.0, 300.0), crate::view::view);
+        let app = App::new(spec);
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let window = Window::new(link, None);
+        let (ask, quiet) = window.quiet_asker();
+        let (answer, mut cancelled) = oneshot::channel();
+        ask(Ask::Notice {
+            title: "Sign in to one".into(),
+            said: Said {
+                host: "one.example".into(),
+                text: "https://login.example.com/".into(),
+            },
+            answer,
+        });
+        assert_eq!(cancelled.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(quiet.question(), Some(ELSEWHERE));
+        assert!(window.questions.is_empty());
     }
 }

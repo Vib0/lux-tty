@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse as Reply};
 use russh::keys::agent::AgentIdentity;
@@ -13,11 +13,12 @@ use russh::keys::{
 };
 use russh::{MethodKind, MethodSet};
 use tokio::sync::oneshot;
-use tty_core::{Host, hides};
+use tokio::time::{Instant, sleep, sleep_until};
+use tty_core::{Host, hides_at_sign_in};
 use zeroize::Zeroizing;
 
 use crate::connection::Client;
-use crate::{Ask, Error, Field, Whose};
+use crate::{Ask, Error, Field, Said, Whose};
 
 /// How often a password or passphrase may be wrong.
 const TRIES: usize = 3;
@@ -25,6 +26,20 @@ pub const SAVED_WRONG: &str = "Stored password rejected.";
 pub const TYPED_WRONG: &str = "Wrong password.";
 /// A server that goes on asking never lets anyone in.
 const MOST_QUESTIONS: usize = 50;
+/// Text without a question can come for as long as someone signs in elsewhere, so it has no such
+/// end. After this many messages, each answer waits for [`PAUSE`].
+const MOST_AT_ONCE: usize = 50;
+const PAUSE: Duration = Duration::from_secs(1);
+/// Text without a question shows after this. A mere greeting is over by then.
+const SHOW_AFTER: Duration = Duration::from_secs(1);
+const ENDED: &str = "The server ended the sign-in, or the connection was lost";
+/// For a server that sends message after message with nothing in it.
+const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);
+const SILENT: &str = "The server asked and said nothing for 15 minutes";
+/// How many different texts are kept, in how many bytes, and how many characters of each.
+const MOST_TEXTS: usize = 6;
+const MOST_TEXT: usize = 8 << 10;
+const LONGEST_TEXT: usize = 4096;
 /// Servers hang up after about six failures. The last one is left for a password.
 const MOST_KEYS: usize = 5;
 
@@ -47,6 +62,8 @@ pub struct Login<'a> {
     pub refused: usize,
     /// What to say with the first question, after a connection that ended with a wrong password.
     pub note: &'static str,
+    /// A text of the server was shown on this connection while waiting.
+    pub told: bool,
 }
 
 pub enum Outcome {
@@ -91,6 +108,7 @@ pub async fn secrets(
     ask: &(dyn Fn(Ask) + Send + Sync),
     title: String,
     note: String,
+    said: Option<Said>,
     fields: Vec<Field>,
     account: Option<Box<Whose>>,
 ) -> Result<Vec<Zeroizing<String>>, Error> {
@@ -99,6 +117,7 @@ pub async fn secrets(
     ask(Ask::Secrets {
         title,
         note,
+        said,
         fields,
         account,
         answer,
@@ -108,6 +127,46 @@ pub async fn secrets(
         Ok(answers)
     } else {
         Err(Error::Cancelled)
+    }
+}
+
+/// What a server wrote without a question to it.
+#[derive(Default)]
+struct Heard {
+    texts: Vec<String>,
+    /// How many messages there were.
+    count: usize,
+    /// Since when there was nothing else.
+    since: Option<Instant>,
+    /// Ends when the user closes the window that shows it.
+    window: Option<oneshot::Receiver<()>>,
+    /// When that last got something to show, and whether there is more by now.
+    shown_at: Option<Instant>,
+    stale: bool,
+}
+
+impl Heard {
+    /// Keeps a text. False if there is nothing new in it.
+    fn keep(&mut self, text: String) -> bool {
+        if text.is_empty() || self.texts.contains(&text) {
+            return false;
+        }
+        let size = |texts: &[String]| texts.iter().map(String::len).sum::<usize>();
+        while self.texts.len() == MOST_TEXTS
+            || !self.texts.is_empty() && size(&self.texts) + text.len() > MOST_TEXT
+        {
+            // An address is still needed after many reports of progress.
+            let plain = self.texts.iter().position(|t| !t.contains("://"));
+            self.texts.remove(plain.unwrap_or(0));
+        }
+        self.texts.push(text);
+        true
+    }
+
+    /// Whether there was nothing to show for so long that nothing will come.
+    fn is_silent(&self, now: Instant) -> bool {
+        let since = self.since.filter(|_| self.window.is_none());
+        since.is_some_and(|since| now - since > LONGEST_SILENCE)
     }
 }
 
@@ -142,7 +201,8 @@ impl Login<'_> {
                 Step::Done => return Ok(Outcome::SignedIn),
                 Step::More(next) => methods = next,
                 Step::No => break,
-                Step::HungUp(note) if only_keys => {
+                // Another connection would come with another address to sign in at.
+                Step::HungUp(note) if only_keys && !self.told => {
                     return Ok(Outcome::UsedUp {
                         untried: self.untried,
                         note,
@@ -370,7 +430,7 @@ impl Login<'_> {
                 label: format!("Passphrase for {name}"),
                 visible: false,
             };
-            let answer = secrets(self.ask, self.title(), note, vec![field], None).await?;
+            let answer = secrets(self.ask, self.title(), note, None, vec![field], None).await?;
             if let Ok(key) = load_secret_key(path, Some(answer[0].as_str())) {
                 return Ok(key);
             }
@@ -386,10 +446,12 @@ impl Login<'_> {
     ///
     /// Without PAM, a server refuses this unasked, and counts it. After five keys that is one failure
     /// too many, and it hangs up. `only_keys`: that is told apart from other errors.
-    async fn questions(&mut self, only_keys: bool) -> Result<Step, Error> {
+    async fn questions(&mut self, mut only_keys: bool) -> Result<Step, Error> {
         let (mut wrong, mut used) = (false, false);
         let mut asked = 0;
+        let mut heard = Heard::default();
         for _ in 0..TRIES {
+            let before = asked;
             let start = self
                 .handle
                 .authenticate_keyboard_interactive_start(&self.user, None)
@@ -399,6 +461,24 @@ impl Login<'_> {
                 reply => reply?,
             };
             loop {
+                if let Reply::InfoRequest {
+                    name,
+                    instructions,
+                    prompts,
+                } = &reply
+                    && prompts.is_empty()
+                {
+                    heard.stale |= heard.keep(readable(name, instructions));
+                    reply = self.wait(&mut heard).await?;
+                    // Someone may be signing in elsewhere, for this connection and no other.
+                    only_keys &= !self.told;
+                    continue;
+                }
+                let waited = heard.since.take().is_some();
+                let shown = heard.window.take().is_some();
+                if shown {
+                    (self.ask)(Ask::NoticeNow(None));
+                }
                 asked += 1;
                 if asked > MOST_QUESTIONS {
                     return Ok(Step::No);
@@ -416,19 +496,19 @@ impl Login<'_> {
                     } => {
                         // Without a question, there is nothing behind it, such as in a server
                         // without PAM. The password may still do.
-                        let nothing = asked == 1;
+                        let nothing = asked == 1 && heard.count == 0;
                         if nothing || !remaining_methods.contains(&MethodKind::KeyboardInteractive)
                         {
                             return Ok(Step::No);
                         }
+                        // The next try would come with another address to sign in at. That is
+                        // for the user to begin. A stored password that was wrong is asked for.
+                        let unasked = asked == before + 1 && !heard.texts.is_empty();
+                        if waited && (unasked || shown && !used) {
+                            return Err(self.refused());
+                        }
                         wrong = true;
                         break;
-                    }
-                    Reply::InfoRequest { prompts, .. } if prompts.is_empty() => {
-                        reply = self
-                            .handle
-                            .authenticate_keyboard_interactive_respond(Vec::new())
-                            .await?;
                     }
                     Reply::InfoRequest {
                         name,
@@ -455,24 +535,20 @@ impl Login<'_> {
                             };
                             continue;
                         }
-                        let mut note = printable(&format!("{name}\n{instructions}"));
-                        if asked == 1 {
-                            note = format!("{}\n{note}", self.opening());
-                        }
-                        if std::mem::take(&mut wrong) {
-                            note = match std::mem::take(&mut used) {
-                                true => format!("{}\n{note}", saved_wrong(self.typed)),
-                                false => format!("Failed. Try again.\n{note}"),
-                            };
-                        }
+                        heard.keep(readable(&name, &instructions));
+                        let said = self.said(&std::mem::take(&mut heard.texts));
+                        let note = match std::mem::take(&mut wrong) {
+                            true if std::mem::take(&mut used) => saved_wrong(self.typed).into(),
+                            true => "Failed. Try again.".into(),
+                            false if asked == 1 => self.opening(),
+                            false => String::new(),
+                        };
                         let fields = prompts.iter().map(|p| Field {
                             label: printable(&p.prompt).trim().trim_end_matches(':').to_owned(),
                             visible: p.echo,
                         });
-                        let note = note.trim().to_owned();
-                        let answers =
-                            secrets(self.ask, self.title(), note, fields.collect(), account)
-                                .await?;
+                        let (title, fields) = (self.title(), fields.collect());
+                        let answers = secrets(self.ask, title, note, said, fields, account).await?;
                         let answers = answers.iter().map(|a| a.to_string()).collect();
                         if only_keys && self.handle.is_closed() {
                             return Ok(Step::HungUp(""));
@@ -489,6 +565,70 @@ impl Login<'_> {
             }
         }
         Err(self.refused())
+    }
+
+    /// Answers a message without a question, and waits for what comes next. Only when that takes
+    /// long is the text shown. Closing its window ends the wait at once.
+    async fn wait(&mut self, heard: &mut Heard) -> Result<Reply, Error> {
+        heard.count += 1;
+        let slow = heard.count > MOST_AT_ONCE;
+        let since = *heard.since.get_or_insert_with(Instant::now);
+        if heard.is_silent(Instant::now()) {
+            return Err(Error::Files(SILENT.into()));
+        }
+        let said = self.said(&heard.texts);
+        let (ask, title) = (self.ask, self.title());
+        let handle = &mut *self.handle;
+        let answer = async {
+            if slow {
+                sleep(PAUSE).await;
+            }
+            let answer = handle.authenticate_keyboard_interactive_respond(Vec::new());
+            answer.await
+        };
+        let mut answer = std::pin::pin!(answer);
+        loop {
+            // A server that goes on writing gets the window drawn once in that time.
+            let (show, show_at) = match heard.window {
+                None => (said.is_some(), since + SHOW_AFTER),
+                Some(_) => (heard.stale, heard.shown_at.unwrap_or(since) + SHOW_AFTER),
+            };
+            let closed = async {
+                match &mut heard.window {
+                    Some(window) => _ = window.await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                () = closed => return Err(Error::Cancelled),
+                reply = &mut answer => return match reply {
+                    // Some servers hang up when it was refused elsewhere, or took too long.
+                    Err(_) if self.told => Err(Error::Files(ENDED.into())),
+                    reply => Ok(reply?),
+                },
+                () = sleep_until(show_at), if show => {
+                    (heard.shown_at, heard.stale) = (Some(Instant::now()), false);
+                    match said.clone() {
+                        Some(said) if heard.window.is_none() => {
+                            let (answer, window) = oneshot::channel();
+                            heard.window = Some(window);
+                            self.told = true;
+                            let title = title.clone();
+                            ask(Ask::Notice { title, said, answer });
+                        }
+                        said => ask(Ask::NoticeNow(said)),
+                    }
+                }
+            }
+        }
+    }
+
+    fn said(&self, texts: &[String]) -> Option<Said> {
+        (!texts.is_empty()).then(|| Said {
+            host: self.host.address.clone(),
+            text: texts.join("\n"),
+        })
     }
 
     /// What the first question says.
@@ -527,7 +667,8 @@ impl Login<'_> {
                 label: format!("Password for {}", self.user),
                 visible: false,
             };
-            let answer = secrets(self.ask, self.title(), note, vec![field], self.whose()).await?;
+            let whose = self.whose();
+            let answer = secrets(self.ask, self.title(), note, None, vec![field], whose).await?;
             // It may have waited too long, which says nothing about the password.
             if only_keys && self.handle.is_closed() {
                 return Ok(Step::HungUp(""));
@@ -673,10 +814,59 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// What a server wrote in a message, to be read by a person. What stood apart stays apart, so that
+/// nothing sticks to an address, and one that is cut off ends with a sign that shows it.
+fn readable(name: &str, instructions: &str) -> String {
+    let both = [name.trim(), instructions.trim()].join("\n");
+    let mut chars = both.trim().chars().filter_map(|c| match c {
+        '\n' | '\u{2028}' | '\u{2029}' => Some('\n'),
+        '\r' => None,
+        _ if c.is_control() => Some(' '),
+        _ => (!hides_at_sign_in(c)).then_some(c),
+    });
+    let mut text: String = chars.by_ref().take(LONGEST_TEXT).collect();
+    if chars.next().is_some() {
+        text.push('…');
+    }
+    text.trim().to_owned()
+}
+
 /// Text from a server that has not proven anything yet, without what could hide or turn it around.
 pub fn printable(text: &str) -> String {
     text.chars()
-        .filter(|&c| c == '\n' || !hides(c))
+        .filter(|&c| c == '\n' || !hides_at_sign_in(c))
         .take(4096)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn little_is_kept_and_an_address_longest() {
+        let mut heard = Heard::default();
+        assert!(heard.keep("https://a.example/".into()));
+        for at in 0..50 {
+            assert!(heard.keep(format!("{at} {}", "x".repeat(3000))));
+            assert!(heard.texts.iter().map(String::len).sum::<usize>() <= MOST_TEXT);
+        }
+        assert_eq!(heard.texts[0], "https://a.example/");
+        assert_eq!(heard.texts.len(), 3);
+    }
+
+    #[test]
+    fn a_server_with_nothing_to_say_is_not_waited_for_without_end() {
+        let start = Instant::now();
+        let mut heard = Heard {
+            since: Some(start),
+            ..Heard::default()
+        };
+        assert!(!heard.is_silent(start + LONGEST_SILENCE));
+        let late = start + LONGEST_SILENCE + PAUSE;
+        assert!(heard.is_silent(late));
+        // With a window, the user sees what it waits for and can end it.
+        heard.window = Some(oneshot::channel().1);
+        assert!(!heard.is_silent(late));
+    }
 }

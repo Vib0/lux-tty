@@ -318,7 +318,7 @@ impl Connection {
                 user: String::new(),
             };
             let whose = Some(Box::new(whose));
-            let answer = secrets(&**ask, title, String::new(), vec![field], whose).await?;
+            let answer = secrets(&**ask, title, String::new(), None, vec![field], whose).await?;
             answer[0].trim().to_owned()
         } else {
             known.to_owned()
@@ -341,6 +341,7 @@ impl Connection {
                 untried,
                 refused: 0,
                 note,
+                told: false,
             };
             match login.run().await? {
                 Outcome::SignedIn => break,

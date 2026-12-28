@@ -4,6 +4,8 @@
 //! web pages count, of a plain form that no program could read as something else, and nothing
 //! opens without a click. Text that hides another address behind it is asked about first.
 
+use std::ops::Range;
+
 use tty_ghostty::{Point, Screen};
 
 /// Longest address that counts as one.
@@ -91,6 +93,36 @@ fn around(text: &[char], at: usize) -> Option<(usize, usize)> {
         to -= 1;
     }
     (at < to).then_some((from, to))
+}
+
+/// The server that a web address leads to.
+pub fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// Where in a text web addresses are, in bytes. Of what hangs together, only the first counts.
+/// One with another in it has no plain end, and a line of it could pass for the other.
+pub fn in_text(text: &str) -> Vec<Range<usize>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut bytes: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+    bytes.push(text.len());
+    let mut found = Vec::new();
+    let mut at = 0;
+    for part in chars.split(|c| !is_part(*c)) {
+        let word: String = part.iter().collect::<String>().to_ascii_lowercase();
+        let starts = ["https://", "http://"].iter().filter_map(|s| word.find(s));
+        if let Some(start) = starts.min()
+            && let Some((from, to)) = around(&chars, at + start)
+            && let address = &text[bytes[from]..bytes[to]]
+            && is_web(address)
+            && address.matches("://").count() == 1
+        {
+            found.push(bytes[from]..bytes[to]);
+        }
+        at += part.len() + 1;
+    }
+    found
 }
 
 /// The web address under a cell.
@@ -239,6 +271,39 @@ mod tests {
             "https://a.example/{}",
             "x".repeat(LONGEST)
         )));
+    }
+
+    #[test]
+    fn finds_the_addresses_in_a_text() {
+        let found = |text: &str| -> Vec<String> {
+            let found = in_text(text).into_iter();
+            found.map(|at| text[at].to_owned()).collect()
+        };
+        assert_eq!(
+            found(
+                "Grüße! Go to https://a.example/x?c=1.\n(HTTP://b.example/) or <https://c.example>"
+            ),
+            [
+                "https://a.example/x?c=1",
+                "HTTP://b.example/",
+                "https://c.example"
+            ]
+        );
+        for text in [
+            "",
+            "a.example/x",
+            "file:///etc/passwd",
+            "https://bank.example@evil.example/",
+            "https://ex\u{430}mple.org/",
+            "https://a.example/é",
+            "https://evil.example/---https://login.example.com/device",
+            // Cut off.
+            "https://a.exam…",
+        ] {
+            assert_eq!(found(text), [""; 0], "{text}");
+        }
+        let long = "http://".repeat(5000);
+        assert_eq!(found(&long), [""; 0]);
     }
 
     #[test]
