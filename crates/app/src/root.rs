@@ -416,7 +416,7 @@ mod tests {
         let ask = |ask| match ask {
             Ask::NewHost { answer, .. } => _ = answer.send(true),
             Ask::Account { answer, .. } => _ = answer.send(None),
-            Ask::Secrets { .. } => {}
+            Ask::Secrets { .. } | Ask::Notice { .. } | Ask::NoticeNow(_) => {}
         };
         let opening = Connection::open(vec![host.clone()], known.into(), None, ask);
         Arc::new(threads.block_on(opening).unwrap())

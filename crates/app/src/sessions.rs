@@ -63,6 +63,9 @@ impl Window {
             }
             if back {
                 s.start(id, tx);
+                if let Some(pane) = s.panes.get_mut(&id) {
+                    pane.unattended = true;
+                }
             } else {
                 pane.run = Run::Ended("Server unreachable".into());
             }

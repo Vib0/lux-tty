@@ -178,6 +178,7 @@ impl<A: Fn(Ask) + Clone + Send + Sync + 'static> Call<A> {
         (self.ask)(Ask::Secrets {
             title: title.to_owned(),
             note,
+            said: None,
             fields: vec![field],
             account,
             answer,

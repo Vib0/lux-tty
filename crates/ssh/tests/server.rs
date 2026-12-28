@@ -180,6 +180,7 @@ impl Person {
                 }
                 let _ = answer.send(typed);
             }
+            Ask::Notice { .. } | Ask::NoticeNow(_) => panic!("{ask:?}"),
         }
     }
 

@@ -431,3 +431,36 @@ pub fn hides(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
+
+/// The same for what a server writes at the sign-in, with characters that names of hosts and tags may
+/// have, as in some flags and Japanese names.
+pub fn hides_at_sign_in(c: char) -> bool {
+    hides(c)
+        || matches!(
+            c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        )
+        || matches!(
+            c,
+            '\u{180b}'..='\u{180f}' | '\u{2028}' | '\u{2029}' | '\u{3164}' | '\u{ffa0}'
+        )
+        || matches!(c, '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hides, hides_at_sign_in};
+
+    #[test]
+    fn what_hides_or_turns_text_is_told_from_what_shows() {
+        for c in "\u{202e}\u{200b}\u{2066}".chars() {
+            assert!(hides(c) && hides_at_sign_in(c), "{c:?}");
+        }
+        for c in "\u{61c}\u{ad}\u{34f}\u{115f}\u{3164}\u{180e}\u{2028}\u{fff9}\u{e0041}".chars() {
+            assert!(!hides(c) && hides_at_sign_in(c), "{c:?}");
+        }
+        for c in "aé中שلوم한😀❤\u{fe0f} ".chars() {
+            assert!(!hides_at_sign_in(c), "{c:?}");
+        }
+    }
+}

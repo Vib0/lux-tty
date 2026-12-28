@@ -185,6 +185,8 @@ pub struct Pane {
     /// There was no way to its host, as opposed to one that answered and said no.
     pub unreached: bool,
     connecting: Option<AbortHandle>,
+    /// It was started by itself, and nobody has answered it a question since.
+    pub unattended: bool,
     pub pointer: crate::pane::Pointer,
 }
 
@@ -227,6 +229,7 @@ impl Pane {
             lost: false,
             unreached: false,
             connecting: None,
+            unattended: false,
             pointer: Default::default(),
         }
     }
@@ -1197,6 +1200,7 @@ impl Window {
             waiting.abort();
         }
         pane.start += 1;
+        pane.unattended = false;
         pane.connection = None;
         pane.let_go_of_files();
         pane.monitor = Monitor::default();
@@ -1367,6 +1371,15 @@ impl Window {
             app.update(move |s, tx| {
                 // Letting go of a question nobody waits for cancels it.
                 if s.panes.get(&id).is_some_and(|p| p.start == start) {
+                    let ask = match ask {
+                        Ask::NoticeNow(said) => return s.renew_notice(id, said, tx),
+                        Ask::Notice { .. } | Ask::Secrets { said: Some(_), .. }
+                            if s.panes[&id].unattended =>
+                        {
+                            return s.leave_sign_in(id, tx);
+                        }
+                        ask => ask,
+                    };
                     let Some(ask) = s.answer_ready(id, ask) else {
                         return;
                     };
@@ -1380,6 +1393,17 @@ impl Window {
                 }
             });
         }
+    }
+
+    /// Ends a connection that began by itself and needs someone to sign in elsewhere. That is for
+    /// the user to begin, not for a window that comes up unasked.
+    fn leave_sign_in(&mut self, id: PaneId, tx: &mut Tx) {
+        if let Some(task) = self.panes.get_mut(&id).and_then(|p| p.connecting.take()) {
+            task.abort();
+        }
+        self.settle_typed(id, false, tx);
+        let why = "The server needs an interactive sign-in. Connect again to start it.";
+        self.fail(id, "Not reconnected".into(), why.into());
     }
 
     /// Connects a pane, unless it is closed or started again meanwhile.

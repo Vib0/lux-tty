@@ -447,8 +447,23 @@ pub const SCENES: &[Scene] = &[
         let ask = Ask::Secrets {
             title,
             note: String::new(),
+            said: None,
             fields: vec![field],
             account: None,
+            answer,
+        };
+        s.questions.push_back(Question::new(PaneId(1), ask));
+    }),
+    ("sign-in-notice", |s| {
+        work(s);
+        let (answer, _) = tokio::sync::oneshot::channel();
+        let text = "Open the following URL in your browser to login: https://login.example.com/device?user_code=KQXV-7RTM";
+        let ask = Ask::Notice {
+            title: "Sign in to web-01".into(),
+            said: tty_ssh::Said {
+                host: "web-01.example.com".into(),
+                text: text.into(),
+            },
             answer,
         };
         s.questions.push_back(Question::new(PaneId(1), ask));
@@ -1177,6 +1192,7 @@ fn ask_password(s: &mut Window) {
     let ask = Ask::Secrets {
         title: "Sign in to web-01".into(),
         note: String::new(),
+        said: None,
         fields: vec![field],
         account: Some(Box::new(Whose {
             host,

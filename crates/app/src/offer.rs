@@ -530,6 +530,7 @@ pub fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El
     if !note.trim().is_empty() {
         body = body.child(paragraph(l, note.trim()));
     }
+    body = body.children(crate::dialogs::said(l, question));
     let known = account
         .as_ref()
         .and_then(|whose| identities(s, l, &whose.user));

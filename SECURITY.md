@@ -198,6 +198,12 @@ readable to everyone on the way. So Lux never speaks it over a network by itself
 
 - **SSH certificates** are used where they lie beside a key (`-cert.pub`) or in the agent. Certificates of servers
   are not: Lux goes by the key on record.
+- **A message from the server during sign-in**, such as a link to a login page, is shown with the server's address
+  while Lux waits. Lux can't tell whether it is honest: a hostile server can show the real login page of a company with a
+  code of its own, and whoever signs in there lets that server in. So nothing opens by itself. Only plain `http` and
+  `https` addresses can be clicked, and Lux shows the whole address and its host again and asks before it opens. Invisible
+  characters that hide text or turn it around are taken out. "Detect at every start" and automatic reconnecting end there
+  and show no such message. A tab reopened at the start can show it, as it can ask for a password.
 - **"Allow outdated encryption"** on a host lets in what OpenSSH has given up (SHA-1 signatures and key exchange, CBC
   ciphers), for old equipment that has nothing else. Someone on the way could break it. It is off, per host, and
   Lux still offers the modern kind first. An import from another program never turns it on. One of a whole Lux setup

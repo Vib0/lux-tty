@@ -198,6 +198,7 @@ impl<A: Fn(Ask) + Clone + Send + Sync + 'static> Call<A> {
             ask(Ask::Secrets {
                 title: format!("Sign in to {}", host.title()),
                 note,
+                said: None,
                 fields: vec![field],
                 account: Some(Box::new(Whose {
                     host,
