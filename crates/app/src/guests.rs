@@ -14,6 +14,7 @@ use crate::dialogs::{Dialog, Then};
 use crate::icons;
 use crate::layout::PaneId;
 use crate::pace::{Lists, Look, Pace};
+use crate::picks::Selected;
 use crate::state::{Pane, Run, Source, Window};
 
 /// Until what a line does can be seen.
@@ -160,16 +161,66 @@ impl Window {
         panes.find(|(_, p)| is_it(p)).map(|(id, _)| *id)
     }
 
-    /// Attaches to a session in a new tab, or goes to the one that is.
-    pub fn open_mux_session(&mut self, id: &MuxId, tx: &mut Tx) {
-        if let Some(pane) = self.attached_to(id) {
-            return self.focus_pane(pane, tx);
-        }
-        let (Some(host), Some(session)) = (self.library.host(id.host), self.mux_session(id)) else {
-            return;
+    /// What a terminal for a line of the sidebar runs in. The error says why there is none, for the
+    /// user, and is empty for a line that has gone.
+    pub fn source_of(&self, one: &Selected) -> Result<Source, String> {
+        let host = |id: HostId| self.library.host(id).cloned().map(Box::new);
+        let source = match one {
+            Selected::Host(id) => host(*id).map(Source::Remote),
+            Selected::Guest(id) => match host(id.host).zip(self.guest(id)) {
+                Some((host, guest)) => {
+                    guest.command("")?;
+                    Some(Source::Guest(host, Box::new(guest.clone())))
+                }
+                None => None,
+            },
+            Selected::Mux(id) => {
+                let found = host(id.host).zip(self.mux_session(id));
+                found.map(|(host, session)| Source::Mux(host, Box::new(session.clone())))
+            }
+            Selected::Shell(name) => {
+                let shell = self.shells.iter().find(|s| s.name == *name);
+                shell.cloned().map(Source::Local)
+            }
+            Selected::Folder(_) | Selected::Shells | Selected::Part(_) => None,
         };
-        let source = Source::Mux(Box::new(host.clone()), Box::new(session.clone()));
-        self.open_tab(source, tx);
+        source.ok_or_else(String::new)
+    }
+
+    /// Opens a line of the sidebar in a new tab, or goes to the one that is attached to a session.
+    /// The error is as with [`Window::source_of`].
+    pub fn try_line(&mut self, one: &Selected, tx: &mut Tx) -> Result<(), String> {
+        match one {
+            Selected::Host(id) => self.open_host(*id, tx),
+            Selected::Mux(id) if let Some(pane) = self.attached_to(id) => {
+                self.focus_pane(pane, tx);
+            }
+            one => {
+                let source = self.source_of(one)?;
+                self.open_tab(source, tx);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn open_line(&mut self, one: &Selected, tx: &mut Tx) {
+        if let Err(reason) = self.try_line(one, tx) {
+            self.say_refused(vec![reason]);
+        }
+    }
+
+    /// Says why some of what was selected did not open, in one notice.
+    pub fn say_refused(&mut self, mut reasons: Vec<String>) {
+        reasons.retain(|reason| !reason.is_empty());
+        match reasons.as_slice() {
+            [] => {}
+            [reason] => self.say(reason),
+            [reason, ..] => self.say(tf!("{n} not opened. {reason}", n = reasons.len(), reason)),
+        }
+    }
+
+    pub fn open_mux_session(&mut self, id: &MuxId, tx: &mut Tx) {
+        self.open_line(&Selected::Mux(id.clone()), tx);
     }
 
     /// Guests with all the words in them, with their hosts.
@@ -188,16 +239,7 @@ impl Window {
     }
 
     pub fn open_guest(&mut self, id: &GuestId, tx: &mut Tx) {
-        let (Some(host), Some(guest)) = (self.library.host(id.host), self.guest(id)) else {
-            return;
-        };
-        match guest.command("") {
-            Ok(_) => {
-                let source = Source::Guest(Box::new(host.clone()), Box::new(guest.clone()));
-                self.open_tab(source, tx);
-            }
-            Err(reason) => self.say(reason),
-        }
+        self.open_line(&Selected::Guest(id.clone()), tx);
     }
 
     pub fn ask_container_start(&mut self, id: &GuestId, tx: &mut Tx) {
@@ -375,6 +417,7 @@ impl Window {
                         if s.library.host(id).is_some_and(same)
                             && s.finds.put_sessions(&host, sessions)
                         {
+                            s.drop_gone_picks();
                             s.save_finds();
                         }
                     }
@@ -424,6 +467,7 @@ impl Window {
     pub fn keep_found(&mut self, host: &Host, found: Found, skipped: &[String]) {
         // It may have been deleted meanwhile. If it was changed, this shows with its old address.
         if self.library.host(host.id).is_some() && self.finds.put(host, found, skipped) {
+            self.drop_gone_picks();
             self.save_finds();
         }
     }

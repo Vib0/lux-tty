@@ -4,6 +4,8 @@
 
 Folders in the sidebar hold the hosts, and the search above finds them. Select several with Ctrl or Shift to drag them to a folder, connect, move, tag or delete them. Ctrl+Z undoes a move or delete.
 
+Containers, VMs, sessions and local shells can be selected with them, or by themselves. Enter opens all, up to 16. Moving, tagging and deleting are only offered while hosts and folders alone are selected.
+
 Right click a host for "Connect", "Edit…", "Duplicate…", "Move to…", "Identity…", "Tag" and "Copy address". Rest the pointer on it to see address, tag and system.
 
 "Identity…" on a folder applies to the hosts in it now, not to ones added later.

@@ -346,6 +346,8 @@ async fn a_short_script_gives_its_channel_back() {
     // With all channels in use it is refused, and what is open goes on.
     let _second = terminal().await.unwrap().0;
     assert!(connection.short_script("echo a\n", time).await.is_err());
+    let watch = connection.watch(None, "read -r x").await;
+    assert!(watch.is_err_and(|e| e.is_no_room()));
     say(&wire, "echo still$((40 + 2))\r");
     until(&mut wire, "still42").await;
 }

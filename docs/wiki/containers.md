@@ -6,7 +6,9 @@ After you connect, Proxmox containers and VMs and Podman and Docker containers a
 
 Running tmux, GNU screen and herdr sessions of your user are listed there too. Double click one to attach to it in a new tab, or to go to the tab that already is; others stay attached. The tab's files are the host's.
 
-The same is below the files of a connected host, in the groups "Sessions" and "Containers". Press a group to fold it. Stopped containers show there while the list is short, and a low window hides it.
+Select several with Ctrl or Shift, then press Enter for a tab each, or choose "Connect side by side" in the menu for [one tab](split.md#several-side-by-side). From one container to another, Shift leaves out the hosts between them.
+
+The same is below the files of a connected host, in the groups "Sessions" and "Containers". Press a group to fold it. This list has a selection of its own. Stopped containers show there while the list is short, and a low window hides it.
 
 To find them, Lux reads `/etc/os-release` and the Proxmox guest configuration and runs `pveversion`, `pvesh get /cluster/resources`, `podman ps -a`, `docker ps -a`, `tmux list-sessions`, `screen -ls` and `herdr session list`. It changes nothing of yours and never uses sudo, so your user needs the rights for these commands.
 

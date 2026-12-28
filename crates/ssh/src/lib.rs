@@ -186,6 +186,14 @@ pub enum Error {
     Ssh(russh::Error),
 }
 
+impl Error {
+    /// The server lets no more run over this connection, as with `MaxSessions` of sshd. Later there
+    /// may be room again.
+    pub fn is_no_room(&self) -> bool {
+        matches!(self, Error::Ssh(russh::Error::ChannelOpenFailure(_)))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -7,9 +7,9 @@
 - Escape cancels a drag.
 - A tab with several sessions shows their number.
 
-## Several hosts side by side
+## Several side by side
 
-Select up to 16 hosts and choose "Connect side by side". "Tile all sessions" (Ctrl+Shift+P) does the same with open tabs.
+Select up to 16 hosts, containers, VMs, sessions or local shells, also mixed, and choose "Connect side by side". A tmux, screen or herdr session that is open already moves over from its tab, and what can't be opened is left out. "Tile all sessions" (Ctrl+Shift+P) does the same with open tabs.
 
 ## Broadcast input
 

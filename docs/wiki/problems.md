@@ -10,6 +10,8 @@
 
 **I forgot the master password.** It can't be recovered. "Forgotten?" starts an empty safe.
 
+**"No monitoring: too many sessions on this connection."** The server limits what runs over one connection (`MaxSessions` in `sshd_config`, 10 by default). Lux tries again every minute.
+
 **The file list does not follow `cd`.** Check "Files follow terminal folder" in Settings. It does not work inside `tmux` or `screen`. After `sudo -i`, open the files with sudo.
 
 **No containers under my host.** Your user needs the right to run `pvesh`, `podman ps` or `docker ps`. Lux does not use sudo.

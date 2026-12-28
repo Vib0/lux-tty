@@ -1,6 +1,6 @@
 //! The hosts on the left, in their folders.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use tty_lang::{t, tf};
 
@@ -44,7 +44,10 @@ const MOST_AT_ONCE: usize = 16;
 
 pub struct Sidebar {
     pub filter: TextEdit,
+    /// Among the hosts.
     pub picks: Picks,
+    /// Below the files, which has a selection of its own.
+    pub below: Picks,
     /// What was searched for when a line was last selected. Until then the search marks what
     /// Enter opens.
     picked_for: String,
@@ -64,6 +67,7 @@ impl Default for Sidebar {
         Sidebar {
             filter: field(""),
             picks: Picks::default(),
+            below: Picks::default(),
             picked_for: String::new(),
             over: None,
             undo: None,
@@ -105,14 +109,8 @@ impl Window {
                     return true;
                 }
                 match self.found_line() {
-                    Some(Selected::Host(id)) => self.open_host(id, tx),
-                    Some(Selected::Guest(id)) => self.open_guest(&id, tx),
-                    Some(Selected::Mux(id)) => self.open_mux_session(&id, tx),
-                    Some(Selected::Shell(name)) => {
-                        let shell = self.shells.iter().find(|s| s.name == name).cloned();
-                        self.open_shell(shell, tx);
-                    }
-                    _ => match Host::parse_target(&query) {
+                    Some(one) => self.open_line(&one, tx),
+                    None => match Host::parse_target(&query) {
                         Some(host) => self.open(host, tx),
                         None => {
                             self.say(tf!("No host matches {query}", query));
@@ -190,7 +188,50 @@ impl Window {
     /// Selects one line, which the search then keeps to.
     fn pick_line(&mut self, one: Selected) {
         self.keep_picks();
-        self.sidebar.picks.only(one);
+        self.picks_mut().only(one);
+    }
+
+    /// What is selected in the list in sight.
+    pub fn picks(&self) -> &Picks {
+        match self.is_files_in_sight() {
+            true => &self.sidebar.below,
+            false => &self.sidebar.picks,
+        }
+    }
+
+    fn picks_mut(&mut self) -> &mut Picks {
+        match self.is_files_in_sight() {
+            true => &mut self.sidebar.below,
+            false => &mut self.sidebar.picks,
+        }
+    }
+
+    /// The lines of the list in sight.
+    fn lines(&self) -> Vec<Row> {
+        match self.is_files_in_sight() {
+            true => below::lines(self),
+            false => rows(self),
+        }
+    }
+
+    /// Leaves out of the selection what is not there any more. Below the files that is also what
+    /// belongs to another host, or shows no longer.
+    pub fn drop_gone_picks(&mut self) {
+        let shown: BTreeSet<Selected> = order(&below::lines(self)).into_iter().collect();
+        self.sidebar.below.keep(|one| shown.contains(one));
+        let mut picks = std::mem::take(&mut self.sidebar.picks);
+        picks.keep(|one| match one {
+            Selected::Host(id) => self.library.host(*id).is_some(),
+            Selected::Guest(id) => self.guest(id).is_some(),
+            Selected::Mux(id) => self.mux_session(id).is_some(),
+            Selected::Shell(name) => shells::matching(self, "").iter().any(|s| s.name == *name),
+            _ => true,
+        });
+        self.sidebar.picks = picks;
+        let is_picks = |m: &crate::menus::Open| m.about == About::Picks;
+        if self.picks().count() == 0 && self.menu.as_ref().is_some_and(is_picks) {
+            self.menu = None;
+        }
     }
 
     /// The selection counts for what is searched for now.
@@ -202,98 +243,98 @@ impl Window {
 
     fn tree_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         self.keep_picks();
+        self.drop_gone_picks();
         let rows = rows(self);
-        let cursor = self.sidebar.picks.cursor();
-        let at = rows.iter().position(|row| Some(&row.selects()) == cursor);
+        let cursor = self.sidebar.picks.cursor().cloned();
+        let at = rows.iter().position(|row| Some(row.selects()) == cursor);
         let several = self.sidebar.picks.count() > 1;
-        let step = match event.key {
-            Key::Up => at.map_or(0, |at| at.saturating_sub(1)),
-            Key::Down => at.map_or(0, |at| (at + 1).min(rows.len().saturating_sub(1))),
-            Key::Home => 0,
-            Key::End => rows.len().saturating_sub(1),
+        if self.step_key(&rows, at, event, tx) {
+            return true;
+        }
+        match event.key {
             Key::Backspace if crate::keys::MAC && event.mods.cmd => {
                 self.ask_delete_picks(tx);
-                return true;
             }
-            Key::Delete if matches!(cursor, Some(Selected::Shell(_))) => {
-                if let Some(Selected::Shell(name)) = cursor.cloned() {
-                    self.hide_shell(&name);
-                }
-                return true;
-            }
-            Key::Delete => {
-                self.ask_delete_picks(tx);
-                return true;
-            }
-            Key::Command('a') => {
-                self.sidebar.picks.every(&order(&rows));
-                return true;
-            }
-            Key::Command('z') => {
-                self.undo_hosts();
-                return true;
-            }
+            Key::Delete => match cursor {
+                Some(Selected::Shell(name)) if !several => self.hide_shell(&name),
+                _ => self.ask_delete_picks(tx),
+            },
+            Key::Command('z') => self.undo_hosts(),
             // It would press the list itself, which clears the selection.
-            Key::Command(' ') => return true,
-            Key::Text(ref text) if text == " " => return true,
-            Key::Function(2) => {
-                match cursor.cloned() {
-                    Some(Selected::Host(id)) => self.edit_host(id, tx),
-                    Some(Selected::Folder(path)) => self.show(Dialog::rename_folder(&path), tx),
-                    _ => {}
+            Key::Command(' ') => {}
+            Key::Text(ref text) if text == " " => {}
+            Key::Function(2) => match cursor {
+                Some(Selected::Host(id)) => self.edit_host(id, tx),
+                Some(Selected::Folder(path)) => self.show(Dialog::rename_folder(&path), tx),
+                _ => {}
+            },
+            Key::Enter | Key::Left | Key::Right => match (at.map(|at| &rows[at]), &event.key) {
+                (Some(row), Key::Enter) if row.selects().opens() => {
+                    self.open_line(&row.selects(), tx);
                 }
+                (Some(Row::Tree(TreeRow::Host { id, .. })), key) => {
+                    let closed = self.found(*id).is_some_and(|f| f.closed);
+                    if closed == (*key == Key::Right) {
+                        self.toggle_guests(*id);
+                    }
+                }
+                (Some(Row::Shell(_)), Key::Left) => self.sidebar.picks.only(Selected::Shells),
+                (Some(Row::Shells { open, .. }), key)
+                    if *key == Key::Enter || (*key == Key::Right) != *open =>
+                {
+                    self.fold_shells();
+                }
+                (Some(Row::Mux { id, .. }), Key::Left) => {
+                    self.sidebar.picks.only(Selected::Host(id.host));
+                }
+                (Some(Row::Guest { id, .. }), Key::Left) => {
+                    self.sidebar.picks.only(Selected::Host(id.host));
+                }
+                (Some(Row::Tree(TreeRow::Folder { path, open, .. })), key)
+                    if *key == Key::Enter || (*key == Key::Right) != *open =>
+                {
+                    self.library.toggle_folder(path);
+                    self.save_library();
+                }
+                _ => {}
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// The keys that both lists have: moving, selecting, and opening several. False for others.
+    pub fn step_key(
+        &mut self,
+        rows: &[Row],
+        at: Option<usize>,
+        event: &KeyEvent,
+        tx: &mut Tx,
+    ) -> bool {
+        // With Shift it goes past headings, as those are not selected with others.
+        let shift = event.mods.shift;
+        let fits = |at: &usize| !shift || rows[*at].selects().joins();
+        let to = match (&event.key, at) {
+            (Key::Up, Some(at)) => (0..at).rev().find(fits).or(Some(at)),
+            (Key::Down, Some(at)) => (at + 1..rows.len()).find(fits).or(Some(at)),
+            (Key::Up | Key::Down | Key::Home, _) => (0..rows.len()).find(fits),
+            (Key::End, _) => (0..rows.len()).rev().find(fits),
+            (Key::Command('a'), _) => {
+                self.picks_mut().every(&order(rows));
                 return true;
             }
-            Key::Enter if several => {
+            (Key::Enter, _) if self.picks().count() > 1 => {
                 self.open_picks(tx);
-                return true;
-            }
-            Key::Enter | Key::Left | Key::Right => {
-                match (at.map(|at| &rows[at]), &event.key) {
-                    (Some(Row::Tree(TreeRow::Host { id, .. })), Key::Enter) => {
-                        self.open_host(*id, tx);
-                    }
-                    (Some(Row::Tree(TreeRow::Host { id, .. })), key) => {
-                        let closed = self.found(*id).is_some_and(|f| f.closed);
-                        if closed == (*key == Key::Right) {
-                            self.toggle_guests(*id);
-                        }
-                    }
-                    (Some(Row::Shell(shell)), Key::Enter) => {
-                        self.open_shell(Some(shell.clone()), tx);
-                    }
-                    (Some(Row::Shell(_)), Key::Left) => self.sidebar.picks.only(Selected::Shells),
-                    (Some(Row::Shells { open, .. }), key)
-                        if *key == Key::Enter || (*key == Key::Right) != *open =>
-                    {
-                        self.fold_shells();
-                    }
-                    (Some(Row::Guest { id, .. }), Key::Enter) => self.open_guest(id, tx),
-                    (Some(Row::Mux { id, .. }), Key::Enter) => self.open_mux_session(id, tx),
-                    (Some(Row::Mux { id, .. }), Key::Left) => {
-                        self.sidebar.picks.only(Selected::Host(id.host));
-                    }
-                    (Some(Row::Guest { id, .. }), Key::Left) => {
-                        self.sidebar.picks.only(Selected::Host(id.host));
-                    }
-                    (Some(Row::Tree(TreeRow::Folder { path, open, .. })), key)
-                        if *key == Key::Enter || (*key == Key::Right) != *open =>
-                    {
-                        self.library.toggle_folder(path);
-                        self.save_library();
-                    }
-                    _ => {}
-                }
                 return true;
             }
             _ => return false,
         };
-        if let Some(row) = rows.get(step) {
+        if let Some(row) = to.map(|to| &rows[to]) {
             let mods = rune::Mods {
-                shift: event.mods.shift,
+                shift,
                 ..rune::Mods::NONE
             };
-            self.sidebar.picks.press(row.selects(), mods, &order(&rows));
+            self.picks_mut().press(row.selects(), mods, &order(rows));
             tx.scroll_into_view(row.key());
         }
         true
@@ -302,9 +343,10 @@ impl Window {
     /// Selects as a press on a line does. True when that was all the press was for.
     pub fn press_line(&mut self, one: Selected, tx: &mut Tx) -> bool {
         let mods = tx.mods();
-        let order = order(&rows(self));
+        self.drop_gone_picks();
+        let order = order(&self.lines());
         self.keep_picks();
-        self.sidebar.picks.press(one, mods, &order);
+        self.picks_mut().press(one, mods, &order);
         let list = match self.is_files_in_sight() {
             true => below::LIST,
             false => LIST,
@@ -343,37 +385,50 @@ impl Window {
         if let Some(row) = rows(self).iter().find(|row| row.selects() == one) {
             tx.scroll_into_view(row.key());
         }
-        self.pick_line(one);
+        self.keep_picks();
+        self.sidebar.picks.only(one);
     }
 
     /// Opens the menu of a line, or of everything selected if it is part of that.
     pub fn line_menu(&mut self, one: Selected, about: About, at: PointerPress) {
-        if self.sidebar.picks.count() > 1 && self.sidebar.picks.has(&one) {
+        self.drop_gone_picks();
+        if self.picks().count() > 1 && self.picks().has(&one) {
             return self.open_menu(About::Picks, at);
         }
         self.pick_line(one);
         self.open_menu(about, at);
     }
 
-    /// The selected hosts that open in a tab.
-    pub fn picked_to_open(&self) -> Vec<HostId> {
-        let hosts = self.sidebar.picks.batch().hosts;
-        let ssh = |id: &HostId| {
-            let host = self.library.host(*id);
-            host.is_some_and(|h| h.protocol == Protocol::Ssh)
+    /// All that is selected, in the order of the list. What is folded away comes last.
+    pub fn picked(&self) -> Vec<Selected> {
+        let mut left = self.picks().all().clone();
+        let lines = order(&self.lines()).into_iter();
+        let mut picked: Vec<Selected> = lines.filter(|one| left.remove(one)).collect();
+        picked.extend(left);
+        picked
+    }
+
+    /// Those of it that open in a tab.
+    pub fn picked_to_open(&self) -> Vec<Selected> {
+        let opens = |one: &Selected| match one {
+            Selected::Host(id) => {
+                let host = self.library.host(*id);
+                host.is_some_and(|h| h.protocol == Protocol::Ssh)
+            }
+            other => other.opens(),
         };
-        hosts.into_iter().filter(ssh).collect()
+        self.picked().into_iter().filter(opens).collect()
     }
 
     pub fn open_picks(&mut self, tx: &mut Tx) {
-        let hosts = self.picked_to_open();
-        if hosts.len() > MOST_AT_ONCE {
-            self.say(tf!("Maximum {MOST_AT_ONCE} hosts at once", MOST_AT_ONCE));
-            return;
+        self.drop_gone_picks();
+        let picked = self.picked_to_open();
+        if picked.len() > MOST_AT_ONCE {
+            return self.say(tf!("Maximum {MOST_AT_ONCE} at once", MOST_AT_ONCE));
         }
-        for id in hosts {
-            self.open_host(id, tx);
-        }
+        let tried = picked.iter().map(|one| self.try_line(one, tx));
+        let refused = tried.filter_map(Result::err).collect();
+        self.say_refused(refused);
     }
 
     /// Changes the list in a way that can be taken back.
@@ -1051,7 +1106,7 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
                 let one = rows[at].selects();
                 let lit = match &best {
                     Some(best) => *best == one,
-                    None => s.sidebar.picks.has(&one),
+                    None => s.picks().has(&one),
                 };
                 let line = line_view(s, &rows[at], lit);
                 let under_folder = at == 0

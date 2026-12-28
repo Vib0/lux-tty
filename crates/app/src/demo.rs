@@ -14,6 +14,7 @@ use crate::files::FilesPanel;
 use crate::layout::PaneId;
 use crate::menus::About;
 use crate::palette::Palette;
+use crate::picks::Selected;
 use crate::state::{Run, Source, Window};
 use crate::tags::TagsForm;
 use crate::usage::Monitor;
@@ -155,6 +156,8 @@ pub const SCENES: &[Scene] = &[
         as_root(s, false);
     }),
     ("files-below", files_below),
+    ("select-menu", select_menu),
+    ("select-beside", select_beside),
     ("files-below-folded", |s| {
         files_below(s);
         s.settings.containers_closed = true;
@@ -378,7 +381,7 @@ pub const SCENES: &[Scene] = &[
         s.settings.sidebar_files = false;
         let name = "PowerShell".to_owned();
         let at = PointerPress { x: 120.0, y: 160.0 };
-        let on = crate::picks::Selected::Shell(name.clone());
+        let on = Selected::Shell(name.clone());
         s.line_menu(on, About::Shell(name), at);
     }),
     ("local-shells", |s| {
@@ -395,7 +398,7 @@ pub const SCENES: &[Scene] = &[
         let id = s.library.by_title("bastion").map(|h| h.id);
         let at = PointerPress { x: 120.0, y: 300.0 };
         s.line_menu(
-            crate::picks::Selected::Host(id.unwrap_or_default()),
+            Selected::Host(id.unwrap_or_default()),
             About::Host(id.unwrap_or_default()),
             at,
         );
@@ -1137,7 +1140,7 @@ fn listed(s: &mut Window) {
         }
     }
     if let Some(id) = s.library.by_title("web-02").map(|h| h.id) {
-        s.sidebar.picks.only(crate::picks::Selected::Host(id));
+        s.sidebar.picks.only(Selected::Host(id));
     }
     s.settings.sidebar_files = false;
 }
@@ -1159,7 +1162,7 @@ fn tabs(s: &mut Window, count: usize) {
     s.active = first;
     s.settings.sidebar_files = false;
     if let Some(id) = s.library.by_title("pi").map(|h| h.id) {
-        s.sidebar.picks.only(crate::picks::Selected::Host(id));
+        s.sidebar.picks.only(Selected::Host(id));
     }
 }
 
@@ -1691,6 +1694,56 @@ fn files_below(s: &mut Window) {
     if let Some(pane) = s.focused().and_then(|id| s.panes.get_mut(&id)) {
         pane.files = Some(panel);
         pane.turns = false;
+    }
+}
+
+/// Three containers of a host.
+fn three_containers(s: &mut Window) -> Vec<crate::guests::GuestId> {
+    guests(s);
+    s.settings.sidebar_files = false;
+    let look = "==look 1\n==system\nNAME=Ubuntu\nID=ubuntu\nVERSION_ID=\"24.04\"\n==end 0\n\
+         ==docker\n0123456789a1|shop-web|nginx|Up 2 days\n\
+         0123456789a2|shop-db|postgres|Up 2 days\n\
+         0123456789a3|shop-cache|valkey|Up 2 days\n==end 0\n==done\n";
+    let host = s.library.by_title("web-01").cloned().unwrap_or_default();
+    let Some(mut found) = tty_core::read_look(look) else {
+        return Vec::new();
+    };
+    found.fresh = true;
+    s.finds.put(&host, found, &[]);
+    // So that all of them are in sight.
+    let nas = s.library.by_title("nas").map(|h| h.id);
+    s.finds.forget(nas.unwrap_or_default());
+    let found = s.finds.of(&host).map_or(&[][..], |f| &f.guests);
+    let ids = found.iter();
+    ids.map(|g| crate::guests::GuestId::new(host.id, g))
+        .collect()
+}
+
+fn select_menu(s: &mut Window) {
+    let ids = three_containers(s);
+    let ids: Vec<_> = ids.into_iter().map(Selected::Guest).collect();
+    if let [first, _, last] = ids.as_slice() {
+        s.sidebar.picks.only(first.clone());
+        s.sidebar.picks.every(&ids);
+        let at = PointerPress { x: 150.0, y: 562.0 };
+        s.line_menu(last.clone(), About::Picks, at);
+    }
+}
+
+fn select_beside(s: &mut Window) {
+    let ids = three_containers(s);
+    (s.tabs, s.panes) = Default::default();
+    let mut panes = Vec::new();
+    for id in ids {
+        let name = s.guest(&id).map_or(String::new(), |g| g.name.clone());
+        let shown = screen(s, 50, 34, &format!("root@{name}:/# "), None);
+        if let Ok(source) = s.source_of(&Selected::Guest(id)) {
+            panes.push(s.open_picture(source, shown, (!panes.is_empty()).then_some(true)));
+        }
+    }
+    if let Some(tab) = s.tabs.first_mut() {
+        tab.layout = crate::layout::Layout::grid(&panes);
     }
 }
 
@@ -2306,6 +2359,247 @@ mod tests {
         assert!(place(&run, "below-files").is_none());
     }
 
+    fn click_with(run: &mut Runtime<Window>, key: &str, mods: rune::Mods) {
+        run.physical_input(rune::PhysicalInput::Modifiers(mods));
+        click(run, key);
+        run.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+    }
+
+    const SHIFT: rune::Mods = rune::Mods {
+        shift: true,
+        ..rune::Mods::NONE
+    };
+    const CTRL: rune::Mods = rune::Mods {
+        ctrl: true,
+        cmd: true,
+        ..rune::Mods::NONE
+    };
+
+    fn right_click(run: &mut Runtime<Window>, key: &str) {
+        let (x, y) = part(run, key, 0.3, 0.5);
+        run.pointer_move(x, y);
+        run.secondary_down(x, y);
+        run.secondary_up(x, y);
+        (0..30).for_each(|_| _ = run.frame(0.016));
+    }
+
+    fn list_key(run: &mut Runtime<Window>, key: Key, mods: rune::Mods) {
+        run.key(rune::KeyEvent { key, mods });
+        (0..30).for_each(|_| _ = run.frame(0.016));
+    }
+
+    /// Whether a text shows.
+    fn says(run: &Runtime<Window>, words: &str) -> bool {
+        let all = run.elements();
+        all.iter().any(|e| e.text.as_deref() == Some(words))
+    }
+
+    #[test]
+    fn several_containers_are_selected_and_opened() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| _ = three_containers(s));
+        let web = run.state.library.by_title("web-01").unwrap().clone();
+        let found = run.state.finds.of(&web).unwrap().clone();
+        let guests = found.guests.iter();
+        let ids: Vec<_> = guests
+            .map(|g| crate::guests::GuestId::new(web.id, g))
+            .collect();
+        let [a, b, c] = [0, 1, 2].map(|at| ids[at].key());
+        let count = |run: &Runtime<Window>| run.state.sidebar.picks.count();
+
+        click(&mut run, &a);
+        click_with(&mut run, &c, SHIFT);
+        assert_eq!(count(&run), 3);
+        click_with(&mut run, &b, CTRL);
+        assert_eq!(count(&run), 2);
+        // With a host and a shell among them.
+        let host = crate::sidebar::host_key(web.id);
+        click_with(&mut run, &host, CTRL);
+        click_with(&mut run, "shell-Debian", CTRL);
+        assert_eq!(count(&run), 4);
+
+        // Nothing moves or goes with a container among it.
+        let before = run.state.library.clone();
+        list_key(&mut run, Key::Delete, rune::Mods::NONE);
+        assert!(run.state.dialog.is_none());
+        let folder = part(&run, "folder-Home", 0.5, 0.5);
+        let from = part(&run, &host, 0.5, 0.5);
+        hold(&mut run, from, folder);
+        drop_at(&mut run, folder);
+        assert_eq!(run.state.library.hosts(), before.hosts());
+
+        click(&mut run, &a);
+        list_key(&mut run, Key::Down, SHIFT);
+        list_key(&mut run, Key::Down, SHIFT);
+        assert_eq!(count(&run), 3);
+        right_click(&mut run, &b);
+        assert_eq!(count(&run), 3, "the menu is for all of them");
+        assert!(says(&run, "Open 3"));
+        assert!(says(&run, "Connect side by side"));
+        for name in ["Move to…", "Delete…", "Pin to top", "Tag", "Identity…"] {
+            assert!(!says(&run, name), "{name}");
+        }
+        run.update(|s, _| s.menu = None);
+        (0..30).for_each(|_| _ = run.frame(0.016));
+        let tabs = run.state.tabs.len();
+        list_key(&mut run, Key::Enter, rune::Mods::NONE);
+        assert_eq!(run.state.tabs.len(), tabs + 3);
+
+        // One that goes by a refresh is no longer selected, and the others are.
+        run.update(move |s, _| {
+            let mut found = found.clone();
+            found.guests.remove(1);
+            s.keep_found(&web, found, &[]);
+        });
+        assert_eq!(count(&run), 2);
+        assert!(!run.state.picks().has(&Selected::Guest(ids[1].clone())));
+    }
+
+    #[test]
+    fn a_mix_opens_side_by_side() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, files_below);
+        run.state.settings.sidebar_files = false;
+        run.update(|_, _| {});
+        (0..60).for_each(|_| _ = run.frame(0.016));
+        let web = run.state.library.by_title("web-01").unwrap().clone();
+        let mut found = run.state.finds.of(&web).unwrap().clone();
+        let tmux = crate::guests::MuxId::new(web.id, &found.sessions[0]);
+        run.update({
+            let tmux = tmux.clone();
+            move |s, tx| s.open_mux_session(&tmux, tx)
+        });
+        let attached = run.state.attached_to(&tmux).unwrap();
+        // One without a console is left out, and named.
+        found.guests[1].kind = tty_core::GuestKind::Vm;
+        found.guests[1].name = "win".into();
+        let ids = [0, 1].map(|at| crate::guests::GuestId::new(web.id, &found.guests[at]));
+        run.update({
+            let web = web.clone();
+            move |s, _| s.keep_found(&web, found, &[])
+        });
+        run.state.settings.sidebar_files = false;
+        let picked = [
+            Selected::Shell("Debian".into()),
+            Selected::Host(web.id),
+            Selected::Mux(tmux),
+            Selected::Guest(ids[0].clone()),
+            Selected::Guest(ids[1].clone()),
+        ];
+        run.update(move |s, tx| {
+            for one in &picked {
+                s.sidebar.picks.press(one.clone(), CTRL, &picked);
+            }
+            s.open_picks_beside(tx);
+        });
+        let s = &run.state;
+        let panes = s.tab().unwrap().layout.panes();
+        assert_eq!(panes.len(), 4);
+        assert!(panes.contains(&attached), "it came over");
+        let shown = s
+            .tabs
+            .iter()
+            .filter(|t| t.layout.panes().contains(&attached));
+        assert_eq!(shown.count(), 1);
+        assert!(s.notice.as_ref().is_some_and(|n| n.starts_with("win ")));
+        assert!(s.dialog.is_none());
+    }
+
+    #[test]
+    fn the_list_below_the_files_has_a_selection_of_its_own() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, files_below);
+        let web = run.state.library.by_title("web-01").unwrap().clone();
+        run.state.sidebar.picks.only(Selected::Host(web.id));
+        let found = run.state.finds.of(&web).unwrap().clone();
+        let sessions = found.sessions.iter();
+        let keys: Vec<_> = sessions
+            .map(|m| crate::guests::MuxId::new(web.id, m).key())
+            .collect();
+        click(&mut run, &keys[0]);
+        click_with(&mut run, &keys[1], CTRL);
+        assert_eq!(run.state.sidebar.below.count(), 2);
+        assert!(run.state.sidebar.picks.has(&Selected::Host(web.id)));
+        assert_eq!(run.state.sidebar.picks.count(), 1);
+        assert_eq!(run.state.picked_to_open().len(), 2);
+        assert!(run.state.picked_hosts().is_empty());
+        right_click(&mut run, &keys[0]);
+        assert!(says(&run, "Open 2"));
+        assert!(!says(&run, "Delete…"));
+        run.update(|s, _| s.menu = None);
+        (0..30).for_each(|_| _ = run.frame(0.016));
+
+        // Shift goes from one group to the next, past its heading.
+        click(&mut run, &keys[2]);
+        list_key(&mut run, Key::Down, SHIFT);
+        assert_eq!(run.state.sidebar.below.count(), 2);
+        list_key(&mut run, Key::Command('a'), CTRL);
+        let all = found.sessions.len() + found.guests.len();
+        assert_eq!(run.state.sidebar.below.count(), all);
+        // What folds away is not selected any more.
+        run.update(|s, _| s.fold_part(crate::below::Part::Containers));
+        assert_eq!(run.state.sidebar.below.count(), found.sessions.len());
+        let tabs = run.state.tabs.len();
+        list_key(&mut run, Key::Enter, rune::Mods::NONE);
+        assert_eq!(run.state.tabs.len(), tabs + found.sessions.len());
+    }
+
+    /// Each connection would ask for the password by itself.
+    #[test]
+    fn several_for_one_host_sign_in_once() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| _ = three_containers(s));
+        // It takes connections and says nothing.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let mut host = run.state.library.by_title("web-01").unwrap().clone();
+        let found = run.state.finds.of(&host).unwrap().clone();
+        (host.address, host.port) = ("127.0.0.1".into(), port);
+        run.update(move |s, tx| {
+            s.library.put(host.clone());
+            s.keep_found(&host, found.clone(), &[]);
+            let ids = found.guests.iter();
+            let ids = ids.map(|g| crate::guests::GuestId::new(host.id, g));
+            let ids: Vec<_> = ids.map(Selected::Guest).collect();
+            s.sidebar.picks.every(&ids);
+            s.open_picks_beside(tx);
+        });
+        let panes = run.state.tab().unwrap().layout.panes();
+        assert_eq!(panes.len(), 3);
+        let mut taken = Vec::new();
+        for _ in 0..60 {
+            run.frame(0.016);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            taken.extend(server.accept());
+        }
+        assert_eq!(taken.len(), 1);
+        let run_of = |run: &Runtime<Window>, id: &PaneId| run.state.panes[id].run.clone();
+        assert!(panes.iter().all(|p| run_of(&run, p) == Run::Connecting));
+        // What keeps the first one out is told for all.
+        taken.clear();
+        let begin = std::time::Instant::now();
+        let failed = |r: Run| matches!(r, Run::Failed { .. });
+        while !panes.iter().all(|p| failed(run_of(&run, p))) {
+            assert!(begin.elapsed().as_secs() < 20);
+            run.frame(0.016);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(server.accept().is_err(), "it tried once");
+    }
+
+    #[test]
+    fn no_room_for_monitoring_is_told_apart() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, work);
+        let id = run.state.focused().unwrap();
+        run.update(move |s, _| s.panes.get_mut(&id).unwrap().monitor = Monitor::full());
+        (0..30).for_each(|_| _ = run.frame(0.016));
+        assert!(!says(&run, "CPU"));
+        let words = "No monitoring: too many sessions on this connection";
+        assert!(says(&run, words));
+    }
+
     #[test]
     fn a_session_that_is_open_is_not_opened_again() {
         let threads = tokio::runtime::Runtime::new().unwrap();
@@ -2811,7 +3105,7 @@ mod tests {
 
         // Space presses a line, but there is none for the list itself.
         let ids: Vec<_> = run.state.library.hosts().iter().map(|h| h.id).collect();
-        let every: Vec<_> = ids.into_iter().map(crate::picks::Selected::Host).collect();
+        let every: Vec<_> = ids.into_iter().map(Selected::Host).collect();
         run.state.sidebar.picks.every(&every);
         run.state.settings.sidebar_files = false;
         run.update(|_, tx| tx.focus_when_shown(crate::sidebar::LIST, false));
@@ -2826,7 +3120,7 @@ mod tests {
         assert_eq!(run.state.sidebar.picks.count(), every.len());
 
         // A folder stands for the hosts in it, but not for its desktops.
-        let work = crate::picks::Selected::Folder("Work".into());
+        let work = Selected::Folder("Work".into());
         run.state.sidebar.picks.only(work);
         let hosts = run.state.picked_hosts();
         let ssh = |h: &&Host| h.protocol == Protocol::Ssh;
@@ -2968,12 +3262,7 @@ mod tests {
             let [_, top, _, room] = run.presented(crate::sidebar::LIST).unwrap().0;
             assert!(y >= top - 1.0 && y + h <= top + room + 1.0, "{name}");
             click(&mut run, &key);
-            assert!(
-                run.state
-                    .sidebar
-                    .picks
-                    .has(&crate::picks::Selected::Host(id))
-            );
+            assert!(run.state.sidebar.picks.has(&Selected::Host(id)));
         }
     }
 

@@ -10,6 +10,7 @@ use crate::dialogs::Dialog;
 use crate::guests::{GuestId, MuxId};
 use crate::icons;
 use crate::layout::PaneId;
+use crate::picks::Selected;
 use crate::state::Window;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,7 +19,7 @@ pub enum About {
     Guest(GuestId),
     Mux(MuxId),
     Folder(String),
-    /// Everything selected in the list of hosts.
+    /// Everything selected in the list in sight.
     Picks,
     /// A shell of this computer, by name.
     Shell(String),
@@ -259,9 +260,14 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 );
         }
         About::Picks => {
-            let hosts = s.picked_to_open().len();
-            if hosts > 0 {
-                let name = tf!("Connect to {hosts}", hosts);
+            let picked = s.picked_to_open();
+            let count = picked.len();
+            if count > 0 {
+                let only_hosts = picked.iter().all(|one| matches!(one, Selected::Host(_)));
+                let name = match only_hosts {
+                    true => tf!("Connect to {hosts}", hosts = count),
+                    false => tf!("Open {count}", count),
+                };
                 menu = menu.item(then(&name, Window::open_picks).icon(&icons::PLAY));
             }
             if s.picked_to_connect().len() > 1 {
@@ -270,18 +276,21 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             if !s.picked_hosts().is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
-            let hosts = s.sidebar.picks.batch().hosts;
-            if !hosts.is_empty() {
-                menu = menu.item(pin(s, &hosts)).item(tags(s, &hosts));
+            let batch = s.picks().batch();
+            if !batch.hosts.is_empty() {
+                menu = menu.item(pin(s, &batch.hosts)).item(tags(s, &batch.hosts));
             }
-            menu = menu
-                .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
-                .separator()
-                .item(
-                    then(t("Delete…"), Window::ask_delete_picks)
-                        .icon(&icons::TRASH)
-                        .danger(true),
-                );
+            // What runs on a host is neither moved nor deleted.
+            if batch.len() > 0 {
+                menu = menu
+                    .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
+                    .separator()
+                    .item(
+                        then(t("Delete…"), Window::ask_delete_picks)
+                            .icon(&icons::TRASH)
+                            .danger(true),
+                    );
+            }
         }
         About::Shell(name) => {
             let Some(shell) = s.shells.iter().find(|shell| shell.name == *name) else {

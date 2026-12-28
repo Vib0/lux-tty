@@ -125,7 +125,7 @@ impl Action {
             Action::ImportPutty => later("Import from PuTTY"),
             Action::Export => later("Export hosts as a table…"),
             Action::ExportSetup => later("Export backup…"),
-            Action::Beside => later("Connect selected hosts side by side"),
+            Action::Beside => later("Connect selected side by side"),
             Action::Commands => later("Saved commands…"),
             Action::Versions => later("Earlier file versions…"),
             Action::Log => later("Start or stop session log"),

@@ -9,6 +9,7 @@ use tty_lang::{t, tf};
 
 use rune::{AppHandle, MagnifyEvent, NativeView, TextEdit, Tx};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tty_core::{
     Appearance, Finds, Guest, Host, HostId, Library, MuxSession, NAME, Paths, Protocol, Settings,
@@ -189,6 +190,8 @@ pub struct Pane {
     /// There was no way to its host, as opposed to one that answered and said no.
     pub unreached: bool,
     connecting: Option<AbortHandle>,
+    /// Closed once its attempt to sign in is over. Others for the same host wait for that.
+    signs_in: Option<watch::Receiver<()>>,
     /// It was started by itself, and nobody has answered it a question since.
     pub unattended: bool,
     pub pointer: crate::pane::Pointer,
@@ -233,6 +236,7 @@ impl Pane {
             lost: false,
             unreached: false,
             connecting: None,
+            signs_in: None,
             unattended: false,
             pointer: Default::default(),
         }
@@ -411,6 +415,14 @@ impl Pane {
     pub fn is_lost(&self) -> bool {
         self.lost && matches!(self.run, Run::Ended(_))
     }
+}
+
+/// Whether one connection does for both.
+fn is_same_way(a: &Host, b: &Host) -> bool {
+    let way = |h: &Host| (h.port(), h.outdated, h.x11);
+    way(a) == way(b)
+        && (&a.address, &a.user, &a.jump, &a.key_file)
+            == (&b.address, &b.user, &b.jump, &b.key_file)
 }
 
 impl Drop for Pane {
@@ -1127,25 +1139,7 @@ impl Window {
 
     /// An open connection to the same place, signed in the same way.
     pub fn shared_connection(&self, host: &Host) -> Option<Arc<Connection>> {
-        let same = |other: &Host| {
-            (
-                &other.address,
-                other.port(),
-                &other.user,
-                &other.jump,
-                &other.key_file,
-                other.outdated,
-                other.x11,
-            ) == (
-                &host.address,
-                host.port(),
-                &host.user,
-                &host.jump,
-                &host.key_file,
-                host.outdated,
-                host.x11,
-            )
-        };
+        let same = |other: &Host| is_same_way(other, host);
         let mut panes = self
             .panes
             .values()
@@ -1290,6 +1284,15 @@ impl Window {
             return;
         };
         let shared = self.shared_connection(&host);
+        if shared.is_none()
+            && let Some((first, over)) = self.signing_in_to(&host, id)
+        {
+            return self.connect_after(first, over, id, host, command);
+        }
+        let (turn, over) = watch::channel(());
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.signs_in = Some(over);
+        }
         let display = self.display(&host);
         let start = self.panes.get(&id).map_or(0, |p| p.start);
         let ask = self.asker(id, start);
@@ -1304,37 +1307,80 @@ impl Window {
             let (wire, number) = connection.terminal(command.as_deref(), size).await?;
             Ok::<_, Error>((connection, wire, number, true))
         };
-        self.run_connecting(id, work, move |s, result, _| match result {
-            Ok((connection, wire, number, new)) => {
-                if let Some(pane) = s.panes.get_mut(&id) {
-                    pane.place = Place::new(&pane.source, &connection, number, &mark(id));
-                    if pane.kept.is_some() {
-                        pane.place.begin_anew();
+        self.run_connecting(id, work, move |s, result, _| {
+            // The others go on after this.
+            let _turn = turn;
+            match result {
+                Ok((connection, wire, number, new)) => {
+                    if let Some(pane) = s.panes.get_mut(&id) {
+                        pane.place = Place::new(&pane.source, &connection, number, &mark(id));
+                        if pane.kept.is_some() {
+                            pane.place.begin_anew();
+                        }
+                        pane.connection = Some(connection.clone());
                     }
-                    pane.connection = Some(connection.clone());
-                }
-                s.heard_from(&host, Ok(()));
-                s.open_ports(host.id, &connection);
-                s.attach(id, wire);
-                if let Some(pane) = s.panes.get(&id) {
-                    if own {
-                        begin(pane, &host);
+                    s.heard_from(&host, Ok(()));
+                    s.open_ports(host.id, &connection);
+                    s.attach(id, wire);
+                    if let Some(pane) = s.panes.get(&id) {
+                        if own {
+                            begin(pane, &host);
+                        } else {
+                            s.begin_in_container(pane, &host);
+                        }
+                    }
+                    s.bring_files(id);
+                    s.clear_leftovers(id);
+                    s.watch_usage();
+                    if new || s.look_loud == Some(host.id) {
+                        s.look_after_sign_in(&host);
                     } else {
-                        s.begin_in_container(pane, &host);
+                        s.look_soon(host.id, Duration::ZERO);
                     }
                 }
-                s.bring_files(id);
-                s.clear_leftovers(id);
-                s.watch_usage();
-                if new || s.look_loud == Some(host.id) {
-                    s.look_after_sign_in(&host);
-                } else {
-                    s.look_soon(host.id, Duration::ZERO);
+                Err(e) => {
+                    s.heard_from(&host, Err(&e));
+                    s.refused(id, &e);
                 }
             }
-            Err(e) => {
-                s.heard_from(&host, Err(&e));
-                s.refused(id, &e);
+        });
+    }
+
+    /// Another pane that is signing in to `host` just now, and what closes when that is over.
+    fn signing_in_to(&self, host: &Host, but: PaneId) -> Option<(PaneId, watch::Receiver<()>)> {
+        let mut panes = self.panes.iter().filter(|(id, _)| **id != but);
+        panes.find_map(|(id, p)| {
+            let over = p.signs_in.clone().filter(|o| o.has_changed().is_ok())?;
+            p.host().filter(|h| is_same_way(h, host))?;
+            Some((*id, over))
+        })
+    }
+
+    /// Connects a pane once `first` has signed in, so that several for one host ask only once. What
+    /// kept that one out holds for this one too.
+    fn connect_after(
+        &mut self,
+        first: PaneId,
+        mut over: watch::Receiver<()>,
+        id: PaneId,
+        host: Host,
+        command: Option<String>,
+    ) {
+        let work = async move {
+            let _ = over.changed().await;
+            Ok::<_, ()>(())
+        };
+        self.run_connecting(id, work, move |s, _, _| {
+            let first = s.panes.get(&first).filter(|p| !p.unattended);
+            if let Some((Run::Failed { title, detail }, unreached)) =
+                first.map(|p| (p.run.clone(), p.unreached))
+            {
+                s.fail(id, title, detail);
+                if unreached {
+                    s.not_reached(id);
+                }
+            } else if let Some(size) = s.panes.get(&id).and_then(|p| p.size) {
+                s.connect(id, host, command, size);
             }
         });
     }
