@@ -100,7 +100,7 @@ impl Github {
     }
 
     /// The newest version after `current` that the owner signed, if there is one. A release without
-    /// the files for this computer doesn't count: those for Macs come an hour after the others.
+    /// the files for this computer doesn't count: those for Intel Macs can come later.
     pub fn newer(&self, current: &Version) -> Result<Option<Update>, Error> {
         let path = format!("/repos/{}/releases?per_page=30", self.source.repository);
         let releases: Vec<Release> = json(self.get(&path, "application/vnd.github+json")?)?;

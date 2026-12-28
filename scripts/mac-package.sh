@@ -44,8 +44,7 @@ for try in 1 2 3; do
     sleep 5
 done
 cd "$folder"
-shasum -a 256 "$name.dmg" >"$name.dmg.sha256"
 {
     grep -m 1 '^version = ' "$here/Cargo.toml"
-    printf 'size = %s\nsha256 = "%s"\n' "$(stat -f %z "$name.dmg")" "$(cut -d ' ' -f 1 "$name.dmg.sha256")"
+    printf 'size = %s\nsha256 = "%s"\n' "$(stat -f %z "$name.dmg")" "$(shasum -a 256 "$name.dmg" | cut -d ' ' -f 1)"
 } >"$name.toml"

@@ -1,8 +1,12 @@
 # Builds the version in Cargo.toml, signs it and publishes it. Every installed Lux offers it from then on.
 #
+# All systems build at the same time. Nothing is public until Windows, Linux and Apple silicon are ready: then "publish"
+# makes a draft with every file, checks it, and publishes it as the latest. Intel Macs hold nothing back: "intel-add"
+# adds them to the release when they are ready. If a job failed, "Re-run failed jobs" goes on from there.
+#
 # Starts when the branch "release" is moved to a commit of main, or by hand on that branch.
 #
-# The signing key is the secret UPDATE_KEY. Only the job "sign" gets it, here and in mac.yml, which runs nothing but this
+# The signing key is the secret UPDATE_KEY. Only the job "sign" gets it, here and in mac-intel.yml, which runs nothing but this
 # repository's scripts/sign.sh and Ubuntu's own OpenSSL. SECURITY.md says what follows from having it here.
 name: Release
 
@@ -16,6 +20,8 @@ permissions:
 
 concurrency:
   group: release
+  # None that waits is dropped for a later one.
+  queue: max
 
 env:
   CARGO_INCREMENTAL: 0
@@ -104,7 +110,7 @@ jobs:
           name: lux-release
           path: target/lux-release
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
   # On the oldest Ubuntu there is, because the program needs the glibc of the system that built it, or a newer one.
   linux-package:
@@ -131,14 +137,75 @@ jobs:
           name: lux-linux
           path: target/lux-linux
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
-  # The only job that gets the key. It may do nothing else, not even read the repository's releases.
+  apple-silicon:
+    needs: checked
+    uses: ./.github/workflows/mac-build.yml
+    with:
+      runner: macos-15
+      name: Lux-mac-apple-silicon
+
+  intel:
+    needs: checked
+    uses: ./.github/workflows/mac-build.yml
+    with:
+      runner: macos-15-intel
+      name: Lux-mac-intel
+
+  # The only job here that gets the key. It may do nothing else, not even read the repository's releases.
+  # It goes by the file for Apple silicon, not by the result of that job, which has a cancelled try in it if GitHub was
+  # short of Macs. The file is only there after its tests.
   sign:
-    needs: [linux, windows]
+    needs: [linux, windows, apple-silicon]
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: mac
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Lux-mac-apple-silicon
+          path: lux-release
+      - if: steps.mac.outcome != 'success'
+        run: |
+          echo "::error::Lux for Apple silicon was not built. Nothing is published. Press Re-run failed jobs to try again"
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-release
+          path: lux-release
+      - run: |
+          scripts/sign.sh lux-release
+          scripts/sign.sh lux-release Lux-mac-apple-silicon
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: lux-release/*.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job here that may write to the repository. It runs nothing that was built.
+  publish:
+    needs: [sign, linux-package]
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.linux-package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,36 +215,13 @@ jobs:
         with:
           name: lux-release
           path: lux-release
-      - run: scripts/sign.sh lux-release
-        env:
-          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: update-sig
-          path: lux-release/update.sig
-          if-no-files-found: error
-          retention-days: 3
-
-  # The only job that may write to the repository. It runs nothing that was built.
-  publish:
-    needs: [sign, linux-package]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      tag: ${{ steps.publish.outputs.tag }}
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: lux-release
+          name: Lux-mac-apple-silicon
           path: lux-release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: update-sig
+          name: signatures
           path: lux-release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -187,43 +231,19 @@ jobs:
         with:
           name: lux-x11-source
           path: lux-x11-source
-      # A draft until every file is there, so that nobody sees half of one.
-      - name: Publish
-        id: publish
-        run: |
-          # Whoever gets the program may have the source of the parts that ask for it.
-          tar -cf x11-source.tar lux-x11-source
-          # The installer is not covered by update.sig, so its checksum comes along.
-          (cd lux-release && sha256sum Lux.exe Lux-Setup.exe lux-tty* >SHA256SUMS)
-          version=$(sed -n 's/^version = "\([0-9A-Za-z.-]*\)"$/\1/p' lux-release/update.toml)
-          test -n "$version"
-          draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null || echo none)
-          case $draft in
-            false) echo "v$version is out already. Raise the version in Cargo.toml"; exit 1 ;;
-            true) gh release delete "v$version" --yes ;;
-          esac
-          # An old tag would win over --target, and the release would point to another commit.
-          if gh api "repos/$GH_REPO/git/ref/tags/v$version" --silent 2>/dev/null; then
-            echo "The tag v$version is there already"
-            exit 1
-          fi
-          # Such as 1.0.0-beta.1. A finished version is what GitHub shows as the latest.
-          early=()
-          case $version in *-*) early=(--prerelease) ;; esac
-          gh release create "v$version" --draft "${early[@]}" --target "$GITHUB_SHA" --title "Lux $version" \
-            --notes "Built from $GITHUB_SHA." \
-            lux-release/Lux.exe lux-release/update.toml lux-release/update.sig \
-            lux-release/Lux-Setup.exe lux-release/lux-tty* lux-release/SHA256SUMS \
-            lux-release/LICENSE lux-release/THIRD-PARTY.md x11-source.tar
-          gh release edit "v$version" --draft=false
-          echo "tag=v$version" >>"$GITHUB_OUTPUT"
+      # Whoever gets the program may have the source of the parts that ask for it.
+      - run: tar -cf lux-release/x11-source.tar lux-x11-source
+      - run: scripts/publish.sh release lux-release
+      - id: tag
+        run: sed -n 's/^version = "\(.*\)"$/tag=v\1/p' lux-release/update.toml >>"$GITHUB_OUTPUT"
 
-  # Last, so that a Mac that fails holds nothing back.
-  mac:
-    needs: publish
+  # Last, so that an Intel Mac that fails or is late holds nothing back.
+  intel-add:
+    needs: [publish, intel]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     permissions:
       contents: write
-    uses: ./.github/workflows/mac.yml
+    uses: ./.github/workflows/mac-intel.yml
     with:
       tag: ${{ needs.publish.outputs.tag }}
     # Only its job "sign" gets it, by naming the environment "release" as the one here does.

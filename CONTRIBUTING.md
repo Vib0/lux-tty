@@ -97,8 +97,8 @@ it, runs the tests and draws pictures. All it makes is in `target`.
 - From Linux, `cargo clippy --target aarch64-apple-darwin` checks everything, with Zig as the C compiler
   (`CC_aarch64_apple_darwin` a script that calls `zig cc -target aarch64-macos` without the `--target`, `-arch` and
   `-mmacosx-version-min` that it gets). It can't link: that takes Apple's SDK.
-- `.github/workflows/mac.yml` builds both kinds of Mac after a release is out and adds them to it. In a private
-  repository it does nothing, because Mac minutes cost ten times as much.
+- "Mac" (`.github/workflows/mac.yml`), started by hand without a tag, builds and tries both kinds of Mac and publishes
+  nothing. "Building on GitHub" says how a release does it.
 - With an Apple Developer Program membership: put the certificate's name in `MAC_IDENTITY` for `scripts/mac-package.sh`,
   then `xcrun notarytool submit` and `xcrun stapler staple` the `.dmg`, before its size and SHA-256 go into the `.toml`.
 - Not there yet: Remote Desktop, X11 (XQuartz could do it). The see-through window is
@@ -110,12 +110,20 @@ it, runs the tests and draws pictures. All it makes is in `target`.
   `cargo deny`: known holes in dependencies, and licences (`deny.toml`).
   Text files alone don't start it, and a newer push stops the older run.
 - `.github/workflows/release.yml` needs a commit that `check.yml` has passed, tests it on Linux with a real
-  SSH server, builds for Windows without a cache, signs and publishes. It takes about half an hour.
-- Both use only GitHub's own actions, pinned to a commit. Only the job that makes the draft may write to the
-  repository, and it runs nothing that was built. The signing key is the secret `UPDATE_KEY`, which only
-  the job `sign` gets, in `release.yml` for Windows and in `mac.yml` for Macs.
-- `mac.yml` adds `.dmg`, `.toml` and `.sig` for each kind of Mac to the release. To repeat it, start "Mac" by hand on the
-  branch `release`, with the tag. It builds what that branch holds, which must have the tag's version.
+  SSH server, and builds all systems at the same time, without a cache. Once Windows, Linux and Apple silicon are
+  ready, it signs, makes a draft with all files, compares them with what was built, and publishes it as the latest.
+  `scripts/publish.sh` does that. Before that nothing is public.
+- Intel Macs hold nothing back. Their `.dmg`, `.toml` and `.sig` are added to the release when they are ready. `SHA256SUMS`
+  is not changed after that, so the SHA-256 for Intel is only in `Lux-mac-intel.toml`.
+- GitHub cancels a job that got no Mac within 15 minutes. `mac-build.yml` tries up to four times, about an hour. Without
+  Apple silicon after that, the job `sign` fails and nothing is public. "Re-run failed jobs" on the run's page tries again and
+  goes on from there. The built files are kept for 7 days; after that, "Re-run all jobs".
+- If Intel needs a fix after the release is out, start "Mac" by hand on the branch `release`, with the tag. It builds what
+  that branch holds, which must have the tag's version. Files that a release has already are not replaced.
+- Only one run at a time may write to releases, so the next release waits until the run before has ended, Intel included.
+- All use only GitHub's own actions, pinned to a commit. Only the jobs `publish` may write to the repository, and they run
+  nothing that was built. The signing key is the secret `UPDATE_KEY`, which only the jobs `sign` get, in `release.yml` and
+  for Intel Macs in `mac-intel.yml`.
 
 ## The installer
 
@@ -129,6 +137,7 @@ closing it would end sessions. Under Wine it can be built and tried too: Inno Se
 
 1. Raise `version` in `Cargo.toml` and push to `main`.
 2. When its check has passed: `git push origin main:release`. The rest happens by itself.
+   If the run fails, its page says why, and "Re-run failed jobs" is safe at any point.
 
 By hand, if GitHub can't: `tty-release prepare <program> <folder>` and `tty-release sign <folder>` on the owner's
 PC, which has the key too (`%LOCALAPPDATA%\Lux release\update.key`), in a normal terminal: an app from the Store

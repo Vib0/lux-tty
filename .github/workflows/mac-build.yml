@@ -1,0 +1,93 @@
+# Builds Lux for one kind of Mac and tries it there. It keeps the result as an artifact and publishes nothing.
+#
+# GitHub cancels a job that got no Mac within 15 minutes. So there are four tries, one after the other, for up to an
+# hour. Each is skipped unless the one before was cancelled: a build or test that fails is not tried again.
+name: Build for a Mac
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      name:
+        description: Lux-mac-apple-silicon or Lux-mac-intel
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+  NAME: ${{ inputs.name }}
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 150
+    # The steps have limits of their own, because one that hangs has to fail. A job at its limit counts as cancelled.
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        timeout-minutes: 10
+      # First what people get, so that its pictures are there even if a test fails.
+      - run: cargo build --release --locked -p tty-app
+        timeout-minutes: 45
+      - run: scripts/mac-package.sh target/release/tty-app target/lux-mac "$NAME"
+        timeout-minutes: 10
+      - run: scripts/mac-try.sh "target/lux-mac/$NAME.dmg" target/pictures
+        timeout-minutes: 10
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-${{ inputs.name }}
+          path: target/pictures
+          retention-days: 7
+      # To look at when a test below fails.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untested-${{ inputs.name }}
+          path: target/lux-mac
+          if-no-files-found: error
+          retention-days: 7
+      - run: cargo test --workspace --exclude tty-ssh --locked
+        timeout-minutes: 45
+      - run: cargo test -p tty-ssh --lib --locked
+        timeout-minutes: 10
+      # They start servers in ways made for Linux, where release.yml runs them. Here they are only a hint.
+      - run: cargo test -p tty-ssh --test server --locked
+        continue-on-error: true
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.name }}
+          path: target/lux-mac
+          if-no-files-found: error
+          retention-days: 7
+
+  # cancelled() is only true when somebody stops the whole run.
+  build-2:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'cancelled' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 150
+    steps: *steps
+
+  build-3:
+    needs: build-2
+    if: ${{ !cancelled() && needs.build-2.result == 'cancelled' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 150
+    steps: *steps
+
+  build-4:
+    needs: build-3
+    if: ${{ !cancelled() && needs.build-3.result == 'cancelled' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 150
+    steps: *steps
