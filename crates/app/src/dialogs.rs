@@ -1,6 +1,7 @@
 //! Questions to the user: the host editor, names, confirmations, server keys and passwords.
 
 use std::ops::Range;
+use tty_lang::{later, t, t_in, tf};
 
 use rune::{
     Cursor, El, FileDialogOptions, Link as TextLink, Span, TextEdit, TextStyle, Tx, col, el, icon,
@@ -186,7 +187,7 @@ impl HostForm {
             "" => 0,
             typed => match typed.parse() {
                 Ok(port) if port != 0 => port,
-                _ => return Err("The port is a number from 1 to 65535".into()),
+                _ => return Err(t("The port is a number from 1 to 65535").into()),
             },
         };
         let mut host = Host {
@@ -297,19 +298,19 @@ impl Dialog {
         const SHOWN: usize = 6;
         let words = match (done, stopped) {
             (0, false) => String::new(),
-            (0, true) => "Stopped: too many errors.".into(),
-            (1, false) => format!("1 item {did}."),
-            (n, false) => format!("{n} items {did}."),
-            (n, true) => format!("{n} {did}. Stopped: too many errors."),
+            (0, true) => t("Stopped: too many errors.").into(),
+            (1, false) => tf!("1 item {did}.", did),
+            (n, false) => tf!("{n} items {did}.", n, did),
+            (n, true) => tf!("{n} {did}. Stopped: too many errors.", n, did),
         };
         let lines = failed.iter().take(SHOWN);
         let mut lines: Vec<_> = lines.map(|(what, why)| format!("{what}: {why}")).collect();
         if failed.len() > SHOWN {
-            lines.push(format!("and {} more", failed.len() - SHOWN));
+            lines.push(tf!("and {n} more", n = failed.len() - SHOWN));
         }
         let title = match failed.len() {
-            1 => format!("1 item not {did}"),
-            n => format!("{n} items not {did}"),
+            1 => tf!("1 item not {did}", did),
+            n => tf!("{n} items not {did}", n, did),
         };
         Dialog::message(&title, words).with_quote(lines.join("\n"))
     }
@@ -355,19 +356,25 @@ impl Dialog {
 
     pub fn new_folder(parent: String) -> Dialog {
         let label = match parent.as_str() {
-            "" => "Name".into(),
-            _ => format!("Name, in {parent}"),
+            "" => t("Name").into(),
+            _ => tf!("Name, in {parent}", parent),
         };
-        Dialog::prompt("New folder", &label, "", "Create", Then::Folder(parent))
+        Dialog::prompt(
+            t("New folder"),
+            &label,
+            "",
+            t("Create"),
+            Then::Folder(parent),
+        )
     }
 
     pub fn rename_folder(path: &str) -> Dialog {
         let then = Then::RenameFolder(path.to_owned());
         Dialog::prompt(
-            "Rename folder",
-            "Name",
+            t("Rename folder"),
+            t("Name"),
             path.rsplit('/').next().unwrap_or(path),
-            "Rename",
+            t("Rename"),
             then,
         )
     }
@@ -388,49 +395,55 @@ impl Dialog {
     /// `behind`: the hosts that go through one of them.
     pub fn delete_hosts(name: &str, batch: Batch, behind: &[&Host]) -> Dialog {
         let words = match (batch.hosts.len(), batch.folders.len()) {
-            (0, _) => "Its hosts move up one level.",
-            (1, 0) => "Removed from the list only. The server is not changed.",
-            (_, 0) => "Removed from the list only. Servers are not changed.",
-            _ => "Selected hosts are removed from the list. Other hosts move up one level.",
+            (0, _) => t("Its hosts move up one level."),
+            (1, 0) => t("Removed from the list only. The server is not changed."),
+            (_, 0) => t("Removed from the list only. Servers are not changed."),
+            _ => t("Selected hosts are removed from the list. Other hosts move up one level."),
         };
         let words = match behind {
             [] => words.to_owned(),
-            [one] => format!(
-                "{words} {} uses it as jump host and will not connect.",
-                one.title()
+            [one] => tf!(
+                "{words} {one} uses it as jump host and will not connect.",
+                words,
+                one = one.title()
             ),
-            [one, rest @ ..] => format!(
-                "{words} {} and {} more use it as jump host and will not connect.",
-                one.title(),
-                rest.len()
+            [one, rest @ ..] => tf!(
+                "{words} {one} and {n} more use it as jump host and will not connect.",
+                words,
+                one = one.title(),
+                n = rest.len()
             ),
         };
-        let title = format!("Delete {name}?");
-        Dialog::confirm(title, &words, "Delete", true, Sure::DeleteHosts(batch))
+        let title = tf!("Delete {name}?", name);
+        Dialog::confirm(title, &words, t("Delete"), true, Sure::DeleteHosts(batch))
     }
 
     pub fn delete_theme(name: &str) -> Dialog {
         let (title, sure) = (
-            format!("Delete the theme {name}?"),
+            tf!("Delete the theme {name}?", name),
             Sure::DeleteTheme(name.into()),
         );
-        Dialog::confirm(title, "This cannot be undone.", "Delete", true, sure)
+        Dialog::confirm(title, t("This cannot be undone."), t("Delete"), true, sure)
     }
 
     pub fn sudo(pane: PaneId, user: &str, host: &str, wrong: bool) -> Dialog {
         Dialog::Sudo(Box::new(SudoForm {
             pane,
-            words: format!("sudo password for {user} on {host}. Not stored."),
+            words: tf!(
+                "sudo password for {user} on {host}. Not stored.",
+                user,
+                host
+            ),
             edit: field("").secure(),
-            error: wrong.then(|| "Wrong sudo password".into()),
+            error: wrong.then(|| t("Wrong sudo password").into()),
         }))
     }
 
     pub fn unsaved(id: PaneId, name: &str) -> Dialog {
         Dialog::confirm(
-            format!("Close {name} without saving?"),
-            "Unsaved changes will be lost.",
-            "Close without saving",
+            tf!("Close {name} without saving?", name),
+            t("Unsaved changes will be lost."),
+            t("Close without saving"),
             true,
             Sure::Discard(id),
         )
@@ -439,49 +452,62 @@ impl Dialog {
     /// Closing a server's tab closes its files too, and not all are saved.
     pub fn unsaved_files(server: &str, unsaved: &[String], busy: bool, all: Vec<PaneId>) -> Dialog {
         let title = match unsaved {
-            [name] => format!("Close {server} without saving {name}?"),
-            many => format!("Close {server} without saving {} files?", many.len()),
+            [name] => tf!("Close {server} without saving {name}?", server, name),
+            many => tf!(
+                "Close {server} without saving {n} files?",
+                server,
+                n = many.len()
+            ),
         };
         let mut words = match unsaved.len() {
             1 => String::new(),
-            2..=6 => format!("{}. ", unsaved.join(", ")),
-            n => format!("{} and {} more. ", unsaved[..5].join(", "), n - 5),
+            2..=6 => tf!("{files}. ", files = unsaved.join(t(", "))),
+            n => tf!(
+                "{files} and {n} more. ",
+                files = unsaved[..5].join(t(", ")),
+                n = n - 5
+            ),
         };
-        words += "Unsaved changes will be lost.";
+        words += t("Unsaved changes will be lost.");
         if busy {
-            words += " Running programs and copies stop.";
+            words += t(" Running programs and copies stop.");
         }
         let sure = Sure::End(all);
-        Dialog::confirm(title, &words, "Close without saving", true, sure)
+        Dialog::confirm(title, &words, t("Close without saving"), true, sure)
     }
 
     pub fn copying(id: PaneId, name: &str, copies: usize) -> Dialog {
         let words = match copies {
-            1 => "Copy in progress. It will be incomplete.",
-            _ => "Copies in progress. They will be incomplete.",
+            1 => t("Copy in progress. It will be incomplete."),
+            _ => t("Copies in progress. They will be incomplete."),
         };
-        let (title, sure) = (format!("Close {name} and stop copying?"), Sure::Discard(id));
-        Dialog::confirm(title, words, "Close and stop", true, sure)
+        let (title, sure) = (
+            tf!("Close {name} and stop copying?", name),
+            Sure::Discard(id),
+        );
+        Dialog::confirm(title, words, t("Close and stop"), true, sure)
     }
 
     /// Closing these terminals of a production host ends what runs in them.
     pub fn running(name: &str, panes: Vec<PaneId>) -> Dialog {
         let words = match panes.len() {
-            1 => "Production host. Running programs stop.",
-            _ => "Production hosts. Running programs stop.",
+            1 => t("Production host. Running programs stop."),
+            _ => t("Production hosts. Running programs stop."),
         };
         let title = match panes.len() {
-            1 => format!("Close {name}?"),
-            n => format!("Close {n} terminals on production hosts?"),
+            1 => tf!("Close {name}?", name),
+            n => tf!("Close {n} terminals on production hosts?", n),
         };
-        Dialog::confirm(title, words, "Close", true, Sure::End(panes))
+        Dialog::confirm(title, words, t("Close"), true, Sure::End(panes))
     }
 
     pub fn new_safe() -> Dialog {
         Dialog::confirm(
-            "Start a new password safe?".into(),
-            "The old safe cannot be opened without its master password. It is kept beside the new, empty one.",
-            "Create new safe",
+            t("Start a new password safe?").into(),
+            t(
+                "The old safe cannot be opened without its master password. It is kept beside the new, empty one.",
+            ),
+            t("Create new safe"),
             true,
             Sure::NewSafe,
         )
@@ -489,14 +515,14 @@ impl Dialog {
 
     pub fn changed(id: PaneId, name: &str, keeps: bool) -> Dialog {
         let mut dialog = Dialog::confirm(
-            format!("{name} changed on the server"),
-            "Modified after it was opened. Saving overwrites those changes.",
-            "Save anyway",
+            tf!("{name} changed on the server", name),
+            t("Modified after it was opened. Saving overwrites those changes."),
+            t("Save anyway"),
             true,
             Sure::Overwrite(id),
         );
         if let Dialog::Confirm(confirm) = &mut dialog {
-            confirm.choice = Some(("Keep server version as name.bak", keeps));
+            confirm.choice = Some((t("Keep server version as name.bak"), keeps));
         }
         dialog
     }
@@ -504,12 +530,15 @@ impl Dialog {
     /// `whole` is the copy of the file from before.
     pub fn broke(id: PaneId, name: &str, whole: Option<&RemotePath>) -> Dialog {
         let old = whole.map_or(String::new(), |copy| {
-            format!(" Previous content: {}.", copy.name())
+            tf!(" Previous content: {copy}.", copy = copy.name())
         });
         Dialog::confirm(
-            format!("Last save of {name} was interrupted"),
-            &format!("The file may be incomplete.{old} Saving overwrites it."),
-            "Save",
+            tf!("Last save of {name} was interrupted", name),
+            &tf!(
+                "The file may be incomplete.{old} Saving overwrites it.",
+                old
+            ),
+            t("Save"),
             true,
             Sure::Overwrite(id),
         )
@@ -517,10 +546,10 @@ impl Dialog {
 
     pub fn hidden_link(url: &str) -> Dialog {
         Dialog::Confirm(Box::new(Confirm {
-            title: "Open this address?".into(),
-            words: "Link text and target differ.".into(),
+            title: t("Open this address?").into(),
+            words: t("Link text and target differ.").into(),
             quote: url.into(),
-            button: "Open".into(),
+            button: t("Open").into(),
             danger: true,
             choice: None,
             sure: Sure::Visit(url.into()),
@@ -530,10 +559,13 @@ impl Dialog {
     /// Before an address opens that a server wrote.
     pub fn servers_link(url: &str) -> Dialog {
         Dialog::Confirm(Box::new(Confirm {
-            title: "Open this address?".into(),
-            words: format!("From the server. Opens {}", crate::links::host(url)),
+            title: t("Open this address?").into(),
+            words: tf!(
+                "From the server. Opens {url}",
+                url = crate::links::host(url)
+            ),
             quote: url.into(),
-            button: "Open".into(),
+            button: t("Open").into(),
             danger: true,
             choice: None,
             sure: Sure::Visit(url.into()),
@@ -542,9 +574,11 @@ impl Dialog {
 
     pub fn forget_key(id: PaneId, host: &str) -> Dialog {
         Dialog::confirm(
-            format!("Replace the key of {host}?"),
-            "Only if the change is expected, e.g. a reinstall. Otherwise the connection may be intercepted and the password exposed. The new key is shown before sign-in.",
-            "Replace the key",
+            tf!("Replace the key of {host}?", host),
+            t(
+                "Only if the change is expected, e.g. a reinstall. Otherwise the connection may be intercepted and the password exposed. The new key is shown before sign-in.",
+            ),
+            t("Replace the key"),
             true,
             Sure::ForgetKey(id),
         )
@@ -552,21 +586,27 @@ impl Dialog {
 
     /// Says that it connects again before it does.
     pub fn switch_clipboard(id: PaneId, host: &Host) -> Dialog {
-        const AGAIN: &str = "Reconnects the session and may prompt for the password. Remote programs usually stay open.";
+        const AGAIN: &str = later(
+            "Reconnects the session and may prompt for the password. Remote programs usually stay open.",
+        );
         let name = host.title();
         let sure = Sure::Clipboard(id);
         match !host.own_clipboard {
             true => Dialog::confirm(
-                format!("Stop sharing the clipboard with {name}?"),
-                AGAIN,
-                "Stop and reconnect",
+                tf!("Stop sharing the clipboard with {name}?", name),
+                t(AGAIN),
+                t("Stop and reconnect"),
                 false,
                 sure,
             ),
             false => Dialog::confirm(
-                format!("Share the clipboard with {name}?"),
-                &format!("{} {AGAIN}", crate::rdp::CLIPBOARD),
-                "Share and reconnect",
+                tf!("Share the clipboard with {name}?", name),
+                &tf!(
+                    "{one} {two}",
+                    one = t(crate::rdp::CLIPBOARD),
+                    two = t(AGAIN)
+                ),
+                t("Share and reconnect"),
                 false,
                 sure,
             ),
@@ -577,15 +617,15 @@ impl Dialog {
         let lines = pasted.lines().count();
         Dialog::Confirm(Box::new(Confirm {
             title: match panes.len() {
-                1 => format!("Paste {lines} lines?"),
-                n => format!("Paste {lines} lines into {n} sessions?"),
+                1 => tf!("Paste {lines} lines?", lines),
+                n => tf!("Paste {lines} lines into {n} sessions?", lines, n),
             },
             words: match panes.len() {
-                1 => "Lines may execute immediately.".into(),
-                _ => "Lines may execute immediately in every session.".into(),
+                1 => t("Lines may execute immediately.").into(),
+                _ => t("Lines may execute immediately in every session.").into(),
             },
             quote: pasted.chars().take(2000).collect(),
-            button: "Paste".into(),
+            button: t("Paste").into(),
             danger: false,
             choice: None,
             sure: Sure::Paste(panes, pasted),
@@ -594,17 +634,17 @@ impl Dialog {
 
     pub fn replace(id: PaneId, copy: Copy, names: &[String], keeps: bool) -> Dialog {
         let title = match names {
-            [one] => format!("Replace {one}?"),
-            _ => format!("Replace {} items?", names.len()),
+            [one] => tf!("Replace {one}?", one),
+            _ => tf!("Replace {n} items?", n = names.len()),
         };
         let upload = matches!(copy, Copy::Up { .. });
         let words = match upload {
-            true => "Existing files are overwritten. Owner and permissions are kept.",
-            false => "Existing files are overwritten.",
+            true => t("Existing files are overwritten. Owner and permissions are kept."),
+            false => t("Existing files are overwritten."),
         };
-        let mut dialog = Dialog::confirm(title, words, "Replace", true, Sure::Replace(id, copy));
+        let mut dialog = Dialog::confirm(title, words, t("Replace"), true, Sure::Replace(id, copy));
         if let (true, Dialog::Confirm(confirm)) = (upload, &mut dialog) {
-            confirm.choice = Some(("Keep old files as name.bak", keeps));
+            confirm.choice = Some((t("Keep old files as name.bak"), keeps));
         }
         dialog
     }
@@ -612,18 +652,29 @@ impl Dialog {
     /// `place` is the folder and the host they are on.
     pub fn delete_files(id: PaneId, items: Vec<Entry>, place: &str, prod: bool) -> Dialog {
         let title = match items.as_slice() {
-            [one] => format!("Delete {}?", one.name),
-            _ => format!("Delete {} items?", items.len()),
+            [one] => tf!("Delete {one}?", one = one.name),
+            _ => tf!("Delete {n} items?", n = items.len()),
         };
-        let prod = if prod { ", a production host" } else { "" };
+        let prod = if prod { t(", a production host") } else { "" };
         let folder = items.iter().any(|i| i.kind == Kind::Folder && !i.link);
         let inside = if folder {
-            ", with everything inside"
+            t(", with everything inside")
         } else {
             ""
         };
-        let words = format!("From {place}{prod}{inside}. This cannot be undone.");
-        Dialog::confirm(title, &words, "Delete", true, Sure::DeleteFiles(id, items))
+        let words = tf!(
+            "From {place}{prod}{inside}. This cannot be undone.",
+            place,
+            prod,
+            inside
+        );
+        Dialog::confirm(
+            title,
+            &words,
+            t("Delete"),
+            true,
+            Sure::DeleteFiles(id, items),
+        )
     }
 }
 
@@ -689,7 +740,7 @@ impl Window {
         if let Some(host) = self.library.host(id) {
             let copy = Host {
                 id: HostId(0),
-                name: format!("{} copy", host.title()),
+                name: tf!("{host} copy", host = host.title()),
                 safe: false,
                 look_at_start: false,
                 ..host.clone()
@@ -724,7 +775,7 @@ impl Window {
             let Some(account) = safe.and_then(|safe| safe.account(id)) else {
                 if let Some(form) = self.host_form() {
                     form.error = Some(
-                        "Password safe is locked. Unlock it or change the sign-in method".into(),
+                        t("Password safe is locked. Unlock it or change the sign-in method").into(),
                     );
                 }
                 return;
@@ -739,7 +790,7 @@ impl Window {
         let now = self.library.host(host.id).cloned();
         let Some(form) = self.host_form() else { return };
         if now.is_some_and(|now| now != form.opened) {
-            form.error = Some("Host was changed in another window. Reopen this dialog".into());
+            form.error = Some(t("Host was changed in another window. Reopen this dialog").into());
             return;
         }
         let before = self.library.clone();
@@ -749,7 +800,7 @@ impl Window {
                 self.library = before;
             }
             if let Some(form) = self.host_form() {
-                form.error = Some("Host is not saved".into());
+                form.error = Some(t("Host is not saved").into());
             }
             return;
         }
@@ -763,14 +814,15 @@ impl Window {
     /// Any file with hosts in it, whoever wrote it.
     pub fn pick_import(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Import from Lux, MobaXterm, PuTTY, mRemoteNG, Devolutions, CSV and more".into(),
+            title: t("Import from Lux, MobaXterm, PuTTY, mRemoteNG, Devolutions, CSV and more")
+                .into(),
             ..Default::default()
         };
         tx.open_file(options, |s: &mut Window, picked, tx| {
             let path = match picked {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
-                Err(e) => return s.say(format!("File dialog failed. {e}")),
+                Err(e) => return s.say(tf!("File dialog failed. {e}", e)),
             };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let bytes = match read(&path) {
@@ -792,7 +844,7 @@ impl Window {
         #[cfg(windows)]
         match import::saved_putty() {
             Ok(found) => self.offer_import(found, tx),
-            Err(e) => self.say(format!("Reading PuTTY sessions failed. {e}")),
+            Err(e) => self.say(tf!("Reading PuTTY sessions failed. {e}", e)),
         }
         #[cfg(not(windows))]
         self.pick_import(tx);
@@ -802,14 +854,14 @@ impl Window {
     pub fn not_exported(&self) -> String {
         match self.library.problems().len() {
             0 => String::new(),
-            1 => ", excluding 1 invalid".into(),
-            n => format!(", excluding {n} invalid"),
+            1 => t(", excluding 1 invalid").into(),
+            n => tf!(", excluding {n} invalid", n),
         }
     }
 
     pub fn export_hosts(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Export hosts".into(),
+            title: t("Export hosts").into(),
             file_name: Some("hosts.csv".into()),
             ..Default::default()
         };
@@ -820,13 +872,17 @@ impl Window {
                 match std::fs::write(&path, table) {
                     Ok(()) => {
                         let missing = s.not_exported();
-                        s.say(format!("Hosts exported to {}{missing}", path.display()));
+                        s.say(tf!(
+                            "Hosts exported to {path}{missing}",
+                            path = path.display(),
+                            missing
+                        ));
                     }
                     Err(e) => s.say(format!("{}: {e}", path.display())),
                 }
             }
             Ok(None) => {}
-            Err(e) => s.say(format!("File dialog failed. {e}")),
+            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
         });
     }
 
@@ -850,70 +906,80 @@ impl Window {
         let new = found.hosts.into_iter().filter(|h| !known(h));
         let (risky, new): (Vec<Host>, Vec<Host>) =
             new.partition(|h| self.library.takes_over(h.title()));
-        let mut words = String::from("Passwords are not imported.");
+        let mut words = String::from(t("Passwords are not imported."));
         let here = all - new.len() - risky.len();
         if here > 0 {
-            words.push_str(&format!(" {here} already in the list."));
+            words.push_str(&tf!(" {here} already in the list.", here));
         }
         if !risky.is_empty() {
             let names: Vec<&str> = risky.iter().map(Host::title).collect();
-            words.push_str(&format!(
-                " Skipped, existing hosts would route through them: {}.",
-                names.join(", ")
+            words.push_str(&tf!(
+                " Skipped, existing hosts would route through them: {names}.",
+                names = names.join(t(", "))
             ));
         }
         if !found.skipped.is_empty() {
             // A vault has many entries that are no hosts, more than a dialog can list.
             const NAMED: usize = 12;
-            let mut names = found.skipped[..found.skipped.len().min(NAMED)].join(", ");
+            let mut names = found.skipped[..found.skipped.len().min(NAMED)].join(t(", "));
             if let Some(more) = found.skipped.len().checked_sub(NAMED + 1) {
-                names.push_str(&format!(" and {} more", more + 1));
+                names.push_str(&tf!(" and {more} more", more = more + 1));
             }
-            words.push_str(&format!(" Skipped, unsupported: {names}."));
+            words.push_str(&tf!(" Skipped, unsupported: {names}.", names));
         }
         if found.keys_elsewhere > 0 {
             let which = match found.keys_elsewhere {
-                1 => "1 key file on a network path skipped".to_owned(),
-                n => format!("{n} key files on network paths skipped"),
+                1 => t("1 key file on a network path skipped").to_owned(),
+                n => tf!("{n} key files on network paths skipped", n),
             };
-            words.push_str(&format!(
-                " {which}: opening it could leak the Windows password."
+            words.push_str(&tf!(
+                " {which}: opening it could leak the Windows password.",
+                which
             ));
         }
         if !found.ignored.is_empty() {
             let names: Vec<&str> = found.ignored.iter().copied().collect();
-            words.push_str(&format!(
-                " Unsupported settings not imported: {}.",
-                names.join(", ")
+            words.push_str(&tf!(
+                " Unsupported settings not imported: {names}.",
+                names = names.join(t(", "))
             ));
         }
         let ports = new.iter().flat_map(|host| {
             let line = move |p: &Forward| match p.is_anywhere() {
-                true => format!("{}: {} leads anywhere (socks)", host.title(), p.here),
-                false => format!("{}: {} leads to {}", host.title(), p.here, p.target()),
+                true => tf!(
+                    "{host}: {port} leads anywhere (socks)",
+                    host = host.title(),
+                    port = p.here
+                ),
+                false => tf!(
+                    "{host}: {port} leads to {target}",
+                    host = host.title(),
+                    port = p.here,
+                    target = p.target()
+                ),
             };
             host.ports.iter().map(line)
         });
         let ports = ports.collect::<Vec<_>>().join("\n");
         if !ports.is_empty() {
-            words.push_str(" Local ports opened on connect:");
+            words.push_str(t(" Local ports opened on connect:"));
         }
         if found.locked > 0 {
-            words.push_str(&format!(" {} encrypted entries skipped.", found.locked));
+            words.push_str(&tf!(" {n} encrypted entries skipped.", n = found.locked));
         }
         let mut dialog = match new.len() {
-            0 => Dialog::message("Nothing new to import", words),
+            0 => Dialog::message(t("Nothing new to import"), words),
             1 => Dialog::confirm(
-                "Import 1 host?".into(),
+                t("Import 1 host?").into(),
                 &words,
-                "Import",
+                t("Import"),
                 false,
                 Sure::Import(new),
             ),
             n => Dialog::confirm(
-                format!("Import {n} hosts?"),
+                tf!("Import {n} hosts?", n),
                 &words,
-                "Import",
+                t("Import"),
                 false,
                 Sure::Import(new),
             ),
@@ -958,7 +1024,7 @@ impl Window {
             Then::Permissions(id, paths) => match crate::files::mode_of(&name) {
                 Some(mode) => self.set_permissions(id, paths, mode),
                 None => {
-                    return self.say("Octal mode, 3 or 4 digits (e.g. 644)");
+                    return self.say(t("Octal mode, 3 or 4 digits (e.g. 644)"));
                 }
             },
             // Done above.
@@ -1013,9 +1079,9 @@ impl Window {
                     return;
                 }
                 self.say(if count == 1 {
-                    "Imported 1 host".into()
+                    t("Imported 1 host").into()
                 } else {
-                    format!("Imported {count} hosts")
+                    tf!("Imported {count} hosts", count)
                 });
             }
             // Closing the last window would ask the same again there.
@@ -1033,20 +1099,20 @@ impl Window {
         let (live, unsaved) = (self.live_panes(), self.unsaved_panes());
         let copies = self.copies();
         let title = match (unsaved, live) {
-            (0, _) if copies > 0 => format!("Quit {NAME} and cancel copies?"),
+            (0, _) if copies > 0 => tf!("Quit {NAME} and cancel copies?", NAME),
             (0, 0) => return true,
-            (0, 1) => format!("Quit {NAME} and end 1 session?"),
-            (0, n) => format!("Quit {NAME} and end {n} sessions?"),
-            (1, _) => format!("Quit {NAME} without saving 1 file?"),
-            (n, _) => format!("Quit {NAME} without saving {n} files?"),
+            (0, 1) => tf!("Quit {NAME} and end 1 session?", NAME),
+            (0, n) => tf!("Quit {NAME} and end {n} sessions?", NAME, n),
+            (1, _) => tf!("Quit {NAME} without saving 1 file?", NAME),
+            (n, _) => tf!("Quit {NAME} without saving {n} files?", NAME, n),
         };
         let words = match unsaved {
-            0 if copies > 0 => "Copies will be incomplete.",
-            0 => "Running programs stop.",
-            _ => "Unsaved changes will be lost.",
+            0 if copies > 0 => t("Copies will be incomplete."),
+            0 => t("Running programs stop."),
+            _ => t("Unsaved changes will be lost."),
         };
         self.show(
-            Dialog::confirm(title, words, "Close", true, Sure::CloseWindow),
+            Dialog::confirm(title, words, t("Close"), true, Sure::CloseWindow),
             tx,
         );
         false
@@ -1123,7 +1189,7 @@ impl Window {
 
 fn read(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     if std::fs::metadata(path)?.len() > LARGEST_IMPORT {
-        return Err(std::io::Error::other("file too large"));
+        return Err(std::io::Error::other(t("file too large")));
     }
     std::fs::read(path)
 }
@@ -1143,7 +1209,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             s.frame(title, 460.0, Window::close_dialog)
                 .child(said_with(l, words, said))
                 .footer(buttons(vec![
-                    primary(l, "Close", false, Window::close_dialog).key(s.first()),
+                    primary(l, t("Close"), false, Window::close_dialog).key(s.first()),
                 ]))
                 .build(&l.kit, layer);
         }
@@ -1206,7 +1272,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         Some(Dialog::Tags(form)) => crate::tags::view(s, l, form, layer),
         Some(Dialog::Sudo(form)) => {
             let input = TextInput::new(&form.edit)
-                .label("Password")
+                .label(t("Password"))
                 .on_edit_opt(|s: &mut Window| match &mut s.dialog {
                     Some(Dialog::Sudo(form)) => Some(&mut form.edit),
                     _ => None,
@@ -1219,16 +1285,16 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(14.0)
                 .child(paragraph(l, &form.words))
-                .child(labelled(l, "Password", input));
+                .child(labelled(l, t("Password"), input));
             if let Some(error) = &form.error {
                 let error = text(error.as_str()).font(BODY).color(l.prod).wrap();
                 body = body.child(error.role("alert"));
             }
-            s.frame("Open files with sudo", 400.0, Window::close_dialog)
+            s.frame(t("Open files with sudo"), 400.0, Window::close_dialog)
                 .child(body)
                 .footer(buttons(vec![
                     cancel(l, Window::close_dialog),
-                    primary(l, "Open", false, Window::answer_sudo),
+                    primary(l, t("Open"), false, Window::answer_sudo),
                 ]))
                 .build(&l.kit, layer);
         }
@@ -1245,7 +1311,7 @@ pub fn buttons(buttons: Vec<El>) -> El {
 }
 
 pub fn cancel(l: &Look, act: Act) -> El {
-    Button::new("Cancel")
+    Button::new(t("Cancel"))
         .variant(ButtonVariant::Ghost)
         .on_press(act)
         .build(&l.kit)
@@ -1324,7 +1390,7 @@ pub fn pick_key_file(tx: &mut Tx) {
         .map(|h| h.join(".ssh"))
         .filter(|d| d.is_dir());
     let options = FileDialogOptions {
-        title: "Key file".into(),
+        title: t("Key file").into(),
         directory,
         ..Default::default()
     };
@@ -1361,13 +1427,13 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
                 .build(&l.kit)
         };
     let mut names = names.to_vec();
-    names.extend(form.is_new.then_some("Local"));
+    names.extend(form.is_new.then_some(t("Local")));
     let kind = match form.local {
         true => Some(kinds.len()),
         false => kinds.iter().position(is),
     };
     let protocols = SegmentedControl::new(&names, kind)
-        .label("Kind")
+        .label(t("Kind"))
         .fit()
         .on_pick(|s: &mut Window, at, _| {
             if let Some(Dialog::Host(form)) = &mut s.dialog {
@@ -1378,10 +1444,10 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
         .build(&l.kit);
     if form.local {
         let body = col().w_full().gap(14.0).child(protocols);
-        s.frame("New host", 460.0, Window::close_dialog)
+        s.frame(t("New host"), 460.0, Window::close_dialog)
             .child(body.child(crate::shells::choice(s, l)))
             .footer(buttons(vec![
-                primary(l, "Done", false, Window::close_dialog).key(s.first()),
+                primary(l, t("Done"), false, Window::close_dialog).key(s.first()),
             ]))
             .build(&l.kit, layer);
         return;
@@ -1416,13 +1482,13 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
     };
     let each = s.library.tags().iter().enumerate();
     let each = each.map(|(at, t)| tag(format!("tag-{at}"), &t.name, &t.name, l.tag(t.color)));
-    let edit = chip("edit-tags".into(), "Edit…", l.muted, false)
+    let edit = chip("edit-tags".into(), t("Edit…"), l.muted, false)
         .role("button")
         .on_press(Window::show_tags);
     let tags = row()
         .flex_wrap()
         .gap(6.0)
-        .child(tag("no-tag".into(), "None", "", l.muted))
+        .child(tag("no-tag".into(), t("None"), "", l.muted))
         .children(each)
         .child(edit);
     let pair = |left: El, right: El| {
@@ -1446,8 +1512,8 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
                 .child(
                     col().grow(1.0).min_w(0.0).child(labelled(
                         l,
-                        "Address",
-                        input(&form.address, "Address", "Hostname or IP", |f| {
+                        t("Address"),
+                        input(&form.address, t("Address"), t("Hostname or IP"), |f| {
                             &mut f.address
                         })
                         .key(s.first()),
@@ -1455,66 +1521,66 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
                 )
                 .child(col().w(84.0).child(labelled(
                     l,
-                    "Port",
-                    input(&form.port, "Port", &port, |f| &mut f.port),
+                    t("Port"),
+                    input(&form.port, t("Port"), &port, |f| &mut f.port),
                 ))),
         )
         .child(pair(
             labelled(
                 l,
-                "Name",
-                input(&form.name, "Name", "Same as address", |f| &mut f.name),
+                t("Name"),
+                input(&form.name, t("Name"), t("Same as address"), |f| &mut f.name),
             ),
             labelled(
                 l,
-                "Folder",
-                input(&form.folder, "Folder", "Work/Web servers", |f| {
+                t("Folder"),
+                input(&form.folder, t("Folder"), t("Work/Web servers"), |f| {
                     &mut f.folder
                 }),
             ),
         ));
     let choice = identity::field(s, l, form, layer);
-    body = body.child(labelled(l, "Identity", choice));
+    body = body.child(labelled(l, t("Identity"), choice));
     // An account brings its own. VNC knows none, but the SSH connection to that computer does.
     if vnc {
         if form.jump.text.trim().is_empty() {
-            let user = input(&form.user, "SSH user", "Prompt", |f| &mut f.user);
-            body = body.child(labelled(l, "SSH user", user));
+            let user = input(&form.user, t("SSH user"), t("Prompt"), |f| &mut f.user);
+            body = body.child(labelled(l, t("SSH user"), user));
         }
     } else if !form.sign.is_account() {
-        let user = input(&form.user, "User", "Prompt", |f| &mut f.user);
-        body = body.child(labelled(l, "User", user));
+        let user = input(&form.user, t("User"), t("Prompt"), |f| &mut f.user);
+        body = body.child(labelled(l, t("User"), user));
     }
     if ssh && form.sign == SignIn::KeyFile {
-        let pick = Button::new("Choose…")
+        let pick = Button::new(t("Choose…"))
             .variant(ButtonVariant::Neutral)
             .on_press(|_: &mut Window, tx: &mut Tx| pick_key_file(tx))
             .build(&l.kit);
-        let key = input(&form.key_file, "Key file", "", |f| &mut f.key_file);
+        let key = input(&form.key_file, t("Key file"), "", |f| &mut f.key_file);
         let line = row()
             .gap(8.0)
             .items_center()
             .child(col().grow(1.0).min_w(0.0).child(key.w_full()))
             .child(pick);
-        body = body.child(labelled(l, "Key file", line));
+        body = body.child(labelled(l, t("Key file"), line));
     }
     if ssh || vnc {
         let hint = match vnc {
-            true => "This host, or another host's name",
-            false => "Another host's name, or user@gateway",
+            true => t("This host, or another host's name"),
+            false => t("Another host's name, or user@gateway"),
         };
-        let jump = input(&form.jump, "Jump host", hint, |f| &mut f.jump);
-        body = body.child(labelled(l, "Jump host", jump));
+        let jump = input(&form.jump, t("Jump host"), hint, |f| &mut f.jump);
+        body = body.child(labelled(l, t("Jump host"), jump));
     }
     if vnc {
         body = body.child(paragraph(l, &crate::desktop::advice()));
     }
-    body = body.child(labelled(l, "Tag", tags));
+    body = body.child(labelled(l, t("Tag"), tags));
     // Example pictures are made on a system without.
     if ssh && (tty_x11::is_here() || cfg!(feature = "demo")) {
-        const WORDS: &str = "X11 forwarding";
+        const WORDS: &str = later("X11 forwarding");
         let switch = Switch::new(form.host.x11)
-            .label(WORDS)
+            .label(t(WORDS))
             .hide_label()
             .on_toggle(|s: &mut Window| {
                 if let Some(form) = s.host_form() {
@@ -1522,14 +1588,14 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
                 }
             })
             .build(&l.kit);
-        let words = text(WORDS).font(BODY).color(l.text).grow(1.0);
+        let words = text(t(WORDS)).font(BODY).color(l.text).grow(1.0);
         let line = row().w_full().gap(12.0).items_center();
         body = body.child(line.child(words).child(switch));
     }
     // Example pictures are made on a system without.
     if is(&Protocol::Rdp) && (tty_rdp::is_here() || cfg!(feature = "demo")) {
         let own = Switch::new(form.host.own_window)
-            .label("Open in separate window")
+            .label(t("Open in separate window"))
             .hide_label()
             .on_toggle(|s: &mut Window| {
                 if let Some(form) = s.host_form() {
@@ -1539,7 +1605,7 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
             .build(&l.kit);
         if !form.host.own_window {
             let share = Switch::new(!form.host.own_clipboard)
-                .label("Clipboard sharing")
+                .label(t("Clipboard sharing"))
                 .hide_label()
                 .on_toggle(|s: &mut Window| {
                     if let Some(form) = s.host_form() {
@@ -1547,14 +1613,14 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
                     }
                 })
                 .build(&l.kit);
-            let about = crate::rdp::CLIPBOARD;
-            body = body.child(setting(l, "Clipboard sharing", about, share));
+            let about = t(crate::rdp::CLIPBOARD);
+            body = body.child(setting(l, t("Clipboard sharing"), about, share));
         }
         let about = "";
-        body = body.child(setting(l, "Open in separate window", about, own));
+        body = body.child(setting(l, t("Open in separate window"), about, own));
     }
     if ssh && !form.more {
-        let more = Button::new("More…")
+        let more = Button::new(t("More…"))
             .variant(ButtonVariant::Ghost)
             .on_press(|s: &mut Window, tx: &mut Tx| {
                 if let Some(Dialog::Host(form)) = &mut s.dialog {
@@ -1566,9 +1632,12 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
             .build(&l.kit);
         body = body.child(row().child(more));
     } else if ssh {
-        let start = input(&form.start, "Startup command", "sudo -i", |f| &mut f.start).key(STARTUP);
+        let start = input(&form.start, t("Startup command"), "sudo -i", |f| {
+            &mut f.start
+        })
+        .key(STARTUP);
         let outdated = Switch::new(form.host.outdated)
-            .label("Allow outdated encryption")
+            .label(t("Allow outdated encryption"))
             .hide_label()
             .on_toggle(|s: &mut Window| {
                 if let Some(Dialog::Host(form)) = &mut s.dialog {
@@ -1580,16 +1649,22 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
             .grow(1.0)
             .min_w(0.0)
             .gap(2.0)
-            .child(text("Allow outdated encryption").font(BODY).color(l.text))
             .child(
-                text("Legacy devices only. Weak encryption can be intercepted.")
-                    .font(SMALL)
-                    .color(l.muted)
-                    .wrap(),
+                text(t("Allow outdated encryption"))
+                    .font(BODY)
+                    .color(l.text),
+            )
+            .child(
+                text(t(
+                    "Legacy devices only. Weak encryption can be intercepted.",
+                ))
+                .font(SMALL)
+                .color(l.muted)
+                .wrap(),
             );
         let line = row().w_full().gap(16.0).items_center();
         body = body
-            .child(labelled(l, "Startup command", start))
+            .child(labelled(l, t("Startup command"), start))
             .child(line.child(words).child(outdated));
     }
     if let Some(error) = &form.error {
@@ -1602,15 +1677,15 @@ fn host_form(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
         );
     }
     let title = if form.host.id == HostId(0) {
-        "New host"
+        t("New host")
     } else {
-        "Edit host"
+        t("Edit host")
     };
     s.frame(title, 460.0, Window::close_dialog)
         .child(body)
         .footer(buttons(vec![
             cancel(l, Window::close_dialog),
-            primary(l, "Save", false, Window::save_host),
+            primary(l, t("Save"), false, Window::save_host),
         ]))
         .build(&l.kit, layer);
 }
@@ -1625,12 +1700,15 @@ fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El>) {
             fingerprint,
             ..
         } => {
-            let words = format!("Unknown host key. Verify the fingerprint. ({algorithm})");
-            s.frame(&format!("New host key: {host}"), 460.0, no)
+            let words = tf!(
+                "Unknown host key. Verify the fingerprint. ({algorithm})",
+                algorithm
+            );
+            s.frame(&tf!("New host key: {host}", host), 460.0, no)
                 .child(said_with(l, &words, fingerprint))
                 .footer(buttons(vec![
                     cancel(l, no).key(s.first()),
-                    primary(l, "Trust and connect", false, yes),
+                    primary(l, t("Trust and connect"), false, yes),
                 ]))
                 .build(&l.kit, layer);
         }
@@ -1640,7 +1718,7 @@ fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El>) {
             let body = col()
                 .w_full()
                 .gap(14.0)
-                .child(paragraph(l, "Waiting for the server."))
+                .child(paragraph(l, t("Waiting for the server.")))
                 .children(said(l, question));
             s.frame(title, 460.0, no)
                 .child(body)
@@ -1655,9 +1733,11 @@ fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El>) {
 /// else with a code of its own, which would let it in there.
 pub fn said(l: &Look, question: &Question) -> Option<El> {
     let (said, links) = question.said.as_ref()?;
-    let from = format!("Message from {}", said.host);
+    let from = tf!("Message from {host}", host = said.host);
     let risky = matches!(question.ask, Ask::Notice { .. }) || said.text.contains('/');
-    let warning = "Written by the server and not verified. Signing in on a page it names, or entering its code there, can give it access to that account.";
+    let warning = t(
+        "Written by the server and not verified. Signing in on a page it names, or entering its code there, can give it access to that account.",
+    );
     Some(
         col()
             .w_full()
@@ -1711,12 +1791,12 @@ impl Page {
 
     fn name(self) -> &'static str {
         match self {
-            Page::Look => "Display",
-            Page::Terminal => "Terminal",
-            Page::Sessions => "Sessions",
-            Page::Hosts => "Hosts",
-            Page::Files => "Files",
-            Page::App => "General",
+            Page::Look => t("Display"),
+            Page::Terminal => t("Terminal"),
+            Page::Sessions => t("Sessions"),
+            Page::Hosts => t("Hosts"),
+            Page::Files => t("Files"),
+            Page::App => t("General"),
         }
     }
 }
@@ -1728,8 +1808,8 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
     let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
     let looks = [Appearance::System, Appearance::Light, Appearance::Dark];
     let look_at = looks.iter().position(|a| *a == s.settings.appearance);
-    let appearance = SegmentedControl::new(&["System", "Light", "Dark"], look_at)
-        .label("Mode")
+    let appearance = SegmentedControl::new(&[t("System"), t("Light"), t("Dark")], look_at)
+        .label(t("Mode"))
         .fit()
         .on_pick(move |s: &mut Window, at, tx| s.set_appearance(looks[at], tx))
         .build(&l.kit);
@@ -1743,7 +1823,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         .fill(l.hover)
         .hover_fill(l.active)
         .role("button")
-        .label("Choose a theme")
+        .label(t("Choose a theme"))
         .child(crate::themes::sample(l, s.theme()))
         .child(
             text(s.theme().name.as_str())
@@ -1754,24 +1834,27 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         )
         .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(l.muted))
         .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Theme, tx));
-    let edit = icon_button(l, "theme-edit", &icons::PENCIL, "Edit theme")
+    let edit = icon_button(l, "theme-edit", &icons::PENCIL, t("Edit theme"))
         .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::EditTheme, tx));
     let theme = row().gap(4.0).items_center().child(edit).child(theme);
     let at = Grays::ALL.iter().position(|g| *g == s.settings.grays);
     let grays = crate::look::is_default(s.theme()).then(|| {
-        SegmentedControl::new(&["Neutral", "Green", "Cool", "Warm"], at)
-            .label("Tone")
+        SegmentedControl::new(&[t("Neutral"), t("Green"), t("Cool"), t("Warm")], at)
+            .label(t("Tone"))
             .fit()
             .on_pick(move |s: &mut Window, at, _| s.set_grays(Grays::ALL[at]))
             .build(&l.kit)
     });
     let glasses = [Glass::Off, Glass::Light, Glass::Strong];
     let glass_at = glasses.iter().position(|g| *g == s.settings.glass);
-    let glass = SegmentedControl::new(&["Off", "Light", "Strong"], glass_at)
-        .label("Transparency")
-        .fit()
-        .on_pick(move |s: &mut Window, at, tx| s.set_glass(glasses[at], tx))
-        .build(&l.kit);
+    let glass = SegmentedControl::new(
+        &[t("Off"), t_in("strength", "Light"), t("Strong")],
+        glass_at,
+    )
+    .label(t("Transparency"))
+    .fit()
+    .on_pick(move |s: &mut Window, at, tx| s.set_glass(glasses[at], tx))
+    .build(&l.kit);
     let step = |key: &'static str, label: &str, by: f32| {
         el().key(key)
             .size(26.0, 26.0)
@@ -1780,7 +1863,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             .fill(l.hover)
             .hover_fill(l.active)
             .role("button")
-            .label(if by > 0.0 { "Larger" } else { "Smaller" })
+            .label(if by > 0.0 { t("Larger") } else { t("Smaller") })
             .child(text(label).font(STRONG).color(l.text))
             .on_press(move |s: &mut Window| s.set_font_size(s.settings.font_size + by))
     };
@@ -1806,7 +1889,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         .fill(l.hover)
         .hover_fill(l.active)
         .role("button")
-        .label("Terminal font")
+        .label(t("Terminal font"))
         .child(
             text(s.font())
                 .font(BODY)
@@ -1819,7 +1902,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
     let sizes = [8, 24, 100, 500];
     let size_at = sizes.iter().position(|m| *m == s.settings.scrollback);
     let scrollback = SegmentedControl::new(&["8 MB", "24 MB", "100 MB", "500 MB"], size_at)
-        .label("Scrollback")
+        .label(t("Scrollback"))
         .fit()
         .on_pick(move |s: &mut Window, at, _| {
             s.settings.scrollback = sizes[at];
@@ -1836,89 +1919,89 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             })
             .build(&l.kit)
     };
-    let frames = switch(s.settings.frame_prod, "Production frame", |s| {
+    let frames = switch(s.settings.frame_prod, t("Production frame"), |s| {
         s.settings.frame_prod = !s.settings.frame_prod
     });
     let sure = switch(
         s.settings.confirm_prod,
-        "Confirm closing on production hosts",
+        t("Confirm closing on production hosts"),
         |s| s.settings.confirm_prod = !s.settings.confirm_prod,
     );
-    let copies = switch(s.settings.copy_on_select, "Select to copy", |s| {
+    let copies = switch(s.settings.copy_on_select, t("Select to copy"), |s| {
         s.settings.copy_on_select = !s.settings.copy_on_select;
     });
     let asks = switch(
         s.settings.confirm_multiline_paste,
-        "Confirm multi-line paste",
+        t("Confirm multi-line paste"),
         |s| {
             s.settings.confirm_multiline_paste = !s.settings.confirm_multiline_paste;
         },
     );
     let right = switch(
         s.settings.right_click_pastes,
-        "Right click to copy and paste",
+        t("Right click to copy and paste"),
         |s| s.settings.right_click_pastes = !s.settings.right_click_pastes,
     );
-    let plain = switch(s.settings.plain_copy, "Force Ctrl+C copy", |s| {
+    let plain = switch(s.settings.plain_copy, t("Force Ctrl+C copy"), |s| {
         s.settings.plain_copy = !s.settings.plain_copy;
     });
-    let again = switch(s.settings.reconnect, "Reconnect automatically", |s| {
+    let again = switch(s.settings.reconnect, t("Reconnect automatically"), |s| {
         s.settings.reconnect = !s.settings.reconnect;
     });
-    let reopen = switch(s.settings.reopen, "Restore tabs at start", |s| {
+    let reopen = switch(s.settings.reopen, t("Restore tabs at start"), |s| {
         s.settings.reopen = !s.settings.reopen;
         s.remember_tabs();
     });
-    let logs = switch(s.settings.log_sessions, "Session logging", |s| {
+    let logs = switch(s.settings.log_sessions, t("Session logging"), |s| {
         s.settings.log_sessions = !s.settings.log_sessions;
     });
     let logs_go = match crate::sessions::logs() {
-        Some(folder) => format!("Plain text, in {}", folder.display()),
+        Some(folder) => tf!("Plain text, in {folder}", folder = folder.display()),
         None => String::new(),
     };
-    let checks = switch(s.settings.check_hosts, "Reachability check", |s| {
+    let checks = switch(s.settings.check_hosts, t("Reachability check"), |s| {
         s.settings.check_hosts = !s.settings.check_hosts;
         s.check_hosts();
     });
     let looks = switch(
         s.settings.look_for_guests,
-        "Detect containers and VMs",
+        t("Detect containers and VMs"),
         |s| s.settings.look_for_guests = !s.settings.look_for_guests,
     );
-    let colors = switch(s.settings.colored_icons, "Coloured system icons", |s| {
+    let colors = switch(s.settings.colored_icons, t("Coloured system icons"), |s| {
         s.settings.colored_icons = !s.settings.colored_icons;
     });
-    let usage = switch(s.settings.show_usage, "Monitoring", |s| {
+    let usage = switch(s.settings.show_usage, t("Monitoring"), |s| {
         s.toggle_usage();
     });
     let news = switch(
         s.settings.look_for_updates,
-        "Look for updates every day",
+        t("Look for updates every day"),
         |s| s.settings.look_for_updates = !s.settings.look_for_updates,
     );
     let after = switch(
         s.settings.files_after_connect,
-        "Show files on connect",
+        t("Show files on connect"),
         |s| s.settings.files_after_connect = !s.settings.files_after_connect,
     );
     let follow = switch(
         s.settings.files_follow,
-        "Files follow terminal folder",
+        t("Files follow terminal folder"),
         |s| {
             s.settings.files_follow = !s.settings.files_follow;
         },
     );
-    let sudo = switch(s.settings.files_follow_sudo, "Files follow sudo", |s| {
+    let sudo = switch(s.settings.files_follow_sudo, t("Files follow sudo"), |s| {
         s.settings.files_follow_sudo = !s.settings.files_follow_sudo;
         s.settle_sudo();
     });
-    let old_files = switch(s.settings.leave_backups, "Keep .bak on save", |s| {
+    let old_files = switch(s.settings.leave_backups, t("Keep .bak on save"), |s| {
         s.settings.leave_backups = !s.settings.leave_backups;
     });
     let kinds = [EditorKeys::Normal, EditorKeys::Vim, EditorKeys::Nano];
     let kind = kinds.iter().position(|k| *k == s.settings.editor_keys);
-    let keys = SegmentedControl::new(&["Normal", "Vim", "nano"], kind)
-        .label("Editor keys")
+    let keys = SegmentedControl::new(&[t("Normal"), "Vim", "nano"], kind)
+        .label(t("Editor keys"))
         .fit()
         .on_pick(move |s: &mut Window, at, _| {
             s.settings.editor_keys = kinds[at];
@@ -1927,8 +2010,8 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         .build(&l.kit);
     let minutes = [5, 15, 60];
     let lock_at = minutes.iter().position(|m| *m == s.settings.lock_after);
-    let locks = SegmentedControl::new(&["5 min", "15 min", "1 hour"], lock_at)
-        .label("Auto-lock password safe")
+    let locks = SegmentedControl::new(&[t("5 min"), t("15 min"), t("1 hour")], lock_at)
+        .label(t("Auto-lock password safe"))
         .fit()
         .on_pick(move |s: &mut Window, at, _| {
             s.settings.lock_after = minutes[at];
@@ -1937,7 +2020,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         .build(&l.kit);
     let ask_master = switch(
         s.settings.ask_master,
-        "Master password at every start",
+        t("Master password at every start"),
         |s| {
             s.settings.ask_master = !s.settings.ask_master;
             s.settle_memory();
@@ -1971,7 +2054,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
                         .color(if on { l.text } else { l.muted })
                         .grow(1.0),
                 )
-                .children(on.then(|| text("In use").font(SMALL).color(l.accent)))
+                .children(on.then(|| text(t("In use")).font(SMALL).color(l.accent)))
                 .on_press(move |s: &mut Window| {
                     s.settings.shell.clone_from(&name);
                     s.save_settings();
@@ -1992,90 +2075,99 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
     let act = |label: &str, action: Action| {
         pill(label).on_press(move |s: &mut Window, tx: &mut Tx| s.act(action, tx))
     };
-    let tags = pill("Edit…").on_press(Window::show_tags);
-    let hotkeys = pill("Edit…").on_press(Window::show_hotkeys);
+    let tags = pill(t("Edit…")).on_press(Window::show_tags);
+    let hotkeys = pill(t("Edit…")).on_press(Window::show_hotkeys);
     let setup = row()
         .gap(8.0)
-        .child(act("Import…", Action::Import))
-        .child(act("Export…", Action::ExportSetup));
+        .child(act(t("Import…"), Action::Import))
+        .child(act(t("Export…"), Action::ExportSetup));
     let updates = crate::update::setting(s, l).map(|button| {
         let news = line(
-            "Look for updates every day",
-            "Asks GitHub. Nothing is installed until you say so.",
+            t("Look for updates every day"),
+            t("Asks GitHub. Nothing is installed until you say so."),
             news,
         );
-        [line("Updates", &crate::update::about(), button), news]
+        [line(t("Updates"), &crate::update::about(), button), news]
     });
     let mut rows: Vec<El> = Vec::new();
     match s.settings_page {
         Page::Look => {
-            rows.push(line("Mode", "", appearance));
-            rows.push(line("Theme", "", theme));
-            rows.push(line("Accent colour", "", crate::themes::accents(s, l)));
-            rows.extend(grays.map(|grays| line("Tone", "", grays)));
-            rows.push(line("Transparency", "", glass));
-            rows.push(line("Coloured system icons", "", colors));
+            rows.push(line(t("Mode"), "", appearance));
+            rows.push(line(t("Theme"), "", theme));
+            rows.push(line(t("Accent colour"), "", crate::themes::accents(s, l)));
+            rows.extend(grays.map(|grays| line(t("Tone"), "", grays)));
+            rows.push(line(t("Transparency"), "", glass));
+            rows.push(line(t("Coloured system icons"), "", colors));
             rows.extend(crate::background::settings(s, l));
         }
         Page::Terminal => {
-            rows.push(line("Font", "", font));
-            rows.push(line("Font size", "", size));
-            rows.push(line("Scrollback", "Memory per new terminal", scrollback));
-            rows.push(line("Select to copy", "", copies));
-            rows.push(line("Confirm multi-line paste", "", asks));
+            rows.push(line(t("Font"), "", font));
+            rows.push(line(t("Font size"), "", size));
             rows.push(line(
-                "Right click to copy and paste",
-                "Overrides program mouse input. Shift+right click opens the menu",
+                t("Scrollback"),
+                t("Memory per new terminal"),
+                scrollback,
+            ));
+            rows.push(line(t("Select to copy"), "", copies));
+            rows.push(line(t("Confirm multi-line paste"), "", asks));
+            rows.push(line(
+                t("Right click to copy and paste"),
+                t("Overrides program mouse input. Shift+right click opens the menu"),
                 right,
             ));
-            rows.extend((!MAC).then(|| line("Force Ctrl+C copy", "And Ctrl+V paste", plain)));
+            rows.extend((!MAC).then(|| line(t("Force Ctrl+C copy"), t("And Ctrl+V paste"), plain)));
         }
         Page::Sessions => {
-            rows.push(line("Reconnect automatically", "", again));
-            rows.push(line("Restore tabs at start", "", reopen));
-            rows.push(line("Session logging", &logs_go, logs));
+            rows.push(line(t("Reconnect automatically"), "", again));
+            rows.push(line(t("Restore tabs at start"), "", reopen));
+            rows.push(line(t("Session logging"), &logs_go, logs));
             rows.push(
                 col()
                     .w_full()
                     .pt(6.0)
                     .gap(4.0)
-                    .child(text("Default shell").font(STRONG).color(l.text))
+                    .child(text(t("Default shell")).font(STRONG).color(l.text))
                     .child(shells),
             );
         }
         Page::Hosts => {
-            rows.push(line("Production frame", "", frames));
-            rows.push(line("Confirm closing on production hosts", "", sure));
-            rows.push(line("Tags", "", tags));
-            rows.push(line("Monitoring", "", usage));
-            rows.push(line("Reachability check", "Open folders, at start", checks));
-            rows.push(line("Detect containers and VMs", "", looks));
+            rows.push(line(t("Production frame"), "", frames));
+            rows.push(line(t("Confirm closing on production hosts"), "", sure));
+            rows.push(line(t("Tags"), "", tags));
+            rows.push(line(t("Monitoring"), "", usage));
+            rows.push(line(
+                t("Reachability check"),
+                t("Open folders, at start"),
+                checks,
+            ));
+            rows.push(line(t("Detect containers and VMs"), "", looks));
         }
         Page::Files => {
-            rows.push(line("Show files on connect", "", after));
-            rows.push(line("Files follow terminal folder", "", follow));
+            rows.push(line(t("Show files on connect"), "", after));
+            rows.push(line(t("Files follow terminal folder"), "", follow));
             rows.push(line(
-                "Files follow sudo",
-                "Opens files as root while the shell is root",
+                t("Files follow sudo"),
+                t("Opens files as root while the shell is root"),
                 sudo,
             ));
-            rows.push(line("Editor keys", "", keys));
-            rows.push(line("Keep .bak on save", "", old_files));
+            rows.push(line(t("Editor keys"), "", keys));
+            rows.push(line(t("Keep .bak on save"), "", old_files));
         }
         Page::App => {
-            rows.push(line("Master password at every start", "", ask_master));
+            rows.extend(crate::language::rows(s, l).into_iter().flatten());
+            rows.push(line(t("Master password at every start"), "", ask_master));
             if s.settings.ask_master {
-                rows.push(line("Auto-lock password safe", "", locks));
+                rows.push(line(t("Auto-lock password safe"), "", locks));
             }
-            rows.push(line("Hotkeys", "", hotkeys));
-            rows.push(line("Backup", "", setup));
+            rows.push(line(t("Hotkeys"), "", hotkeys));
+            rows.push(line(t("Backup"), "", setup));
             rows.extend(updates.into_iter().flatten());
         }
     }
     let at = Page::ALL.iter().position(|p| *p == s.settings_page);
     let pages = SegmentedControl::new(&Page::ALL.map(Page::name), at)
         .key("settings-pages")
-        .label("Kinds of settings")
+        .label(t("Kinds of settings"))
         .as_tabs()
         .width(None)
         .on_pick(|s: &mut Window, at, _| s.settings_page = Page::ALL[at])
@@ -2097,7 +2189,7 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
                 .gap(8.0)
                 .children(rows.flatten()),
         );
-    s.frame("Settings", 540.0, Window::close_dialog)
+    s.frame(t("Settings"), 540.0, Window::close_dialog)
         .body_scrollable(true)
         .child(body)
         .build(&l.kit, layer);

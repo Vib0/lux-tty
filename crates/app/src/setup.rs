@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use tty_lang::{fill, later, t, tf};
 
 use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, col, text};
 use rune_kit::{Button, ButtonVariant, Switch, TextInput};
@@ -164,63 +165,74 @@ impl Preview {
         for host in hosts {
             let name = host.title();
             if !host.start.is_empty() {
-                notes.push(format!("{name}: startup command \"{}\"", host.start));
+                notes.push(tf!(
+                    "{name}: startup command \"{start}\"",
+                    name,
+                    start = host.start
+                ));
             }
             for c in &host.containers {
                 let (start, guest) = (&c.start, &c.guest);
-                notes.push(format!(
-                    "{name}: startup command \"{start}\" in container {guest}"
+                notes.push(tf!(
+                    "{name}: startup command \"{start}\" in container {guest}",
+                    name,
+                    start,
+                    guest
                 ));
             }
             if !host.ports.is_empty() {
                 let ports: Vec<String> = host.ports.iter().map(|p| p.here.to_string()).collect();
-                notes.push(format!("{name}: opens port {} here", ports.join(", ")));
+                notes.push(tf!(
+                    "{name}: opens port {ports} here",
+                    name,
+                    ports = ports.join(t(", "))
+                ));
             }
             if host.x11 {
-                notes.push(format!("{name}: X11 forwarding"));
+                notes.push(tf!("{name}: X11 forwarding", name));
             }
             if host.outdated {
-                notes.push(format!("{name}: outdated encryption allowed"));
+                notes.push(tf!("{name}: outdated encryption allowed", name));
             }
         }
         if self.take.settings && self.settings {
             let new = &self.setup.settings;
             if new.log_sessions && !s.settings.log_sessions {
-                notes.push("Settings: session logging on".into());
+                notes.push(t("Settings: session logging on").into());
             }
             if !new.confirm_multiline_paste && s.settings.confirm_multiline_paste {
-                notes.push("Settings: multi-line paste confirmation off".into());
+                notes.push(t("Settings: multi-line paste confirmation off").into());
             }
         }
         if self.take.settings && self.settings {
             let new = &self.setup.settings;
             if !new.frame_prod && s.settings.frame_prod {
-                notes.push("Settings: production frame off".into());
+                notes.push(t("Settings: production frame off").into());
             }
             if !new.look_for_updates && s.settings.look_for_updates {
-                notes.push("Settings: don't look for updates".into());
+                notes.push(t("Settings: don't look for updates").into());
             }
             if new.check_hosts && !s.settings.check_hosts {
-                notes.push("Settings: ask hosts at the start whether they answer".into());
+                notes.push(t("Settings: ask hosts at the start whether they answer").into());
             }
             if !new.confirm_prod && s.settings.confirm_prod {
-                notes.push("Settings: production close confirmation off".into());
+                notes.push(t("Settings: production close confirmation off").into());
             }
             if new.leave_backups && !s.settings.leave_backups {
-                notes.push("Settings: keep .bak on save".into());
+                notes.push(t("Settings: keep .bak on save").into());
             }
             if new.files_follow_sudo && !s.settings.files_follow_sudo {
-                notes.push("Settings: files follow sudo".into());
+                notes.push(t("Settings: files follow sudo").into());
             }
             if new.lock_after > s.settings.lock_after {
                 let minutes = new.lock_after;
-                notes.push(format!("Settings: safe auto-lock {minutes} minutes"));
+                notes.push(tf!("Settings: safe auto-lock {minutes} minutes", minutes));
             }
         }
         let more = notes.len().saturating_sub(MOST_NOTES);
         notes.truncate(MOST_NOTES);
         if more > 0 {
-            notes.push(format!("and {more} more"));
+            notes.push(tf!("and {more} more", more));
         }
         self.notes = notes.join("\n");
     }
@@ -303,11 +315,11 @@ impl Window {
                 Ok(parcel) => Some((parcel, password)),
                 Err(e) => return self.setup_failed(e.to_string()),
             },
-            (Some(_), None) => return self.setup_failed("Unlock the password safe first"),
+            (Some(_), None) => return self.setup_failed(t("Unlock the password safe first")),
         };
         let kind = if sealed.is_some() { "lux" } else { "toml" };
         let options = FileDialogOptions {
-            title: format!("Export {NAME} backup"),
+            title: tf!("Export {NAME} backup", NAME),
             file_name: Some(format!("lux-setup-{}.{kind}", crate::sessions::today())),
             ..Default::default()
         };
@@ -320,7 +332,7 @@ impl Window {
                 }
             },
             Ok(None) => {}
-            Err(e) => s.setup_failed(format!("File dialog failed. {e}")),
+            Err(e) => s.setup_failed(tf!("File dialog failed. {e}", e)),
         });
     }
 
@@ -335,7 +347,7 @@ impl Window {
         };
         let work = async { tokio::task::spawn_blocking(work).await };
         self.link.run(work, move |s, done, tx| {
-            let done = done.unwrap_or_else(|_| Err("Could not create the file".into()));
+            let done = done.unwrap_or_else(|_| Err(t("Could not create the file").into()));
             s.exported(&path, done, tx);
         });
     }
@@ -350,7 +362,11 @@ impl Window {
                     self.close_dialog(tx);
                 }
                 let missing = self.not_exported();
-                self.say(format!("Backup saved to {}{missing}", path.display()));
+                self.say(tf!(
+                    "Backup saved to {path}{missing}",
+                    path = path.display(),
+                    missing
+                ));
             }
             Err(e) => self.setup_failed(e),
         }
@@ -384,9 +400,9 @@ impl Window {
         let dialog = match preview.has_news() {
             true => Dialog::Setup(Box::new(SetupForm::new(Page::Look(Box::new(preview))))),
             false => {
-                let mut words = String::from("Everything in this file already exists.");
+                let mut words = String::from(t("Everything in this file already exists."));
                 words.push_str(&left_out(&preview.setup));
-                Dialog::message("Nothing new to import", words)
+                Dialog::message(t("Nothing new to import"), words)
             }
         };
         self.show(dialog, tx);
@@ -414,9 +430,9 @@ impl Window {
         let work = async move {
             tokio::task::spawn_blocking(move || {
                 let parcel = Parcel::open(&bytes, &typed, setup::is_word).map_err(|e| match e {
-                    Error::Sealed => "Wrong file password".into(),
-                    Error::NotASafe => "The file is damaged".into(),
-                    Error::TooNew => format!("File is from a newer {NAME} version"),
+                    Error::Sealed => t("Wrong file password").into(),
+                    Error::NotASafe => t("The file is damaged").into(),
+                    Error::TooNew => tf!("File is from a newer {NAME} version", NAME),
                     e => e.to_string(),
                 })?;
                 Ok::<_, String>((setup::read(parcel.text().as_bytes())?, parcel))
@@ -436,7 +452,7 @@ impl Window {
                     form.error = Some(e);
                     s.focus_dialog(tx);
                 }
-                Err(_) => form.error = Some("The file could not be opened".into()),
+                Err(_) => form.error = Some(t("The file could not be opened").into()),
             }
         });
     }
@@ -479,7 +495,7 @@ impl Window {
                     }
                     if let Some(c) = p.identities {
                         let n = c.new + if take.replace { c.other } else { 0 };
-                        done.push((n, "identity", "identities"));
+                        done.push((n, later("1 identity"), later("{n} identities")));
                     }
                 }
                 Err(e) => {
@@ -493,9 +509,9 @@ impl Window {
         }
         if take.hosts {
             let n = p.hosts.new + if take.replace { p.hosts.other } else { 0 };
-            done.insert(0, (n, "host", "hosts"));
+            done.insert(0, (n, later("1 host"), later("{n} hosts")));
             let n = p.tags.new + if take.replace { p.tags.other } else { 0 };
-            done.insert(1, (n, "tag", "tags"));
+            done.insert(1, (n, later("1 tag"), later("{n} tags")));
         }
         let mut failed = None;
         if take.themes {
@@ -504,8 +520,8 @@ impl Window {
             let results: Vec<_> = results.collect();
             done.push((
                 results.iter().filter(|r| r.is_ok()).count(),
-                "theme",
-                "themes",
+                later("1 theme"),
+                later("{n} themes"),
             ));
             failed = results.into_iter().find_map(Result::err);
             self.read_themes();
@@ -514,7 +530,11 @@ impl Window {
             true => p.setup.new_commands(&self.settings),
             false => Vec::new(),
         };
-        done.push((commands.len(), "saved command", "saved commands"));
+        done.push((
+            commands.len(),
+            later("1 saved command"),
+            later("{n} saved commands"),
+        ));
         let mut settings = match take.settings {
             true => p.setup.settings_for(&self.settings),
             false => self.settings.clone(),
@@ -528,15 +548,18 @@ impl Window {
         let mut words: Vec<String> = done
             .into_iter()
             .filter(|(n, ..)| *n > 0)
-            .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+            .map(|(n, one, many)| match n {
+                1 => t(one).to_owned(),
+                n => fill(t(many), &[("n", &n)]),
+            })
             .collect();
         if changed {
-            words.push("the settings".into());
+            words.push(t("the settings").into());
         }
         self.say(match (failed, words.is_empty()) {
             (Some(e), _) => e,
-            (None, true) => "Nothing was imported".into(),
-            (None, false) => format!("Imported {}", words.join(", ")),
+            (None, true) => t("Nothing was imported").into(),
+            (None, false) => tf!("Imported {words}", words = words.join(t(", "))),
         });
     }
 }
@@ -552,28 +575,37 @@ fn left_out(setup: &Setup) -> String {
             .take(MOST)
             .map(String::as_str)
             .collect();
-        out.push_str(&format!(" Skipped invalid: {}", names.join(", ")));
+        out.push_str(&tf!(
+            " Skipped invalid: {names}",
+            names = names.join(t(", "))
+        ));
         match setup.skipped.len().saturating_sub(MOST) {
-            0 => out.push('.'),
-            more => out.push_str(&format!(" and {more} more.")),
+            0 => out.push_str(t("end|.")),
+            more => out.push_str(&tf!(" and {more} more.", more)),
         }
     }
     if setup.keys_elsewhere > 0 {
-        out.push_str(" Network key files skipped: opening them could leak the Windows password.");
+        out.push_str(t(
+            " Network key files skipped: opening them could leak the Windows password.",
+        ));
     }
     out
 }
 
 /// `12 new, 3 differ from yours, 5 already here`
 fn counted(new: usize, other: usize, same: usize) -> String {
+    let differ = match other {
+        1 => t("1 differs").to_owned(),
+        n => tf!("{n} differ", n),
+    };
     let parts = [
-        (new, "new"),
-        (other, if other == 1 { "differs" } else { "differ" }),
-        (same, "already here"),
+        (new, tf!("{new} new", new)),
+        (other, differ),
+        (same, tf!("{same} already here", same)),
     ];
-    let parts = parts.iter().filter(|(n, _)| *n > 0);
-    let parts: Vec<String> = parts.map(|(n, what)| format!("{n} {what}")).collect();
-    parts.join(", ")
+    let parts = parts.into_iter().filter(|(n, _)| *n > 0);
+    let parts: Vec<String> = parts.map(|(_, words)| words).collect();
+    parts.join(t(", "))
 }
 
 // Views
@@ -595,12 +627,12 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
         } => {
             body = body.child(paragraph(
                 l,
-                "Hosts, folders, settings, themes and saved commands.",
+                t("Hosts, folders, settings, themes and saved commands."),
             ));
             if s.safe.exists() {
                 let control = match form.proven && s.safe.is_open() {
                     true => Switch::new(*identities)
-                        .label("Include identities and passwords")
+                        .label(t("Include identities and passwords"))
                         .hide_label()
                         .on_toggle(|s: &mut Window| {
                             if let Some(Page::Export { identities, .. }) =
@@ -610,12 +642,12 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
                             }
                         })
                         .build(&l.kit),
-                    false => quiet(l, "Unlock…", Window::unlock_for_setup),
+                    false => quiet(l, t("Unlock…"), Window::unlock_for_setup),
                 };
                 body = body.child(setting(
                     l,
-                    "Include identities and passwords",
-                    "Encrypts the whole file with a password.",
+                    t("Include identities and passwords"),
+                    t("Encrypts the whole file with a password."),
                     control,
                 ));
             }
@@ -623,7 +655,7 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
             body = match sealed {
                 true => body.child(password.view(
                     l,
-                    "Password for this file",
+                    t("Password for this file"),
                     None,
                     |s| match &mut s.setup_form()?.page {
                         Page::Export { password, .. } => Some(password),
@@ -633,24 +665,24 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
                 )),
                 false => body.child(paragraph(
                     l,
-                    "No passwords included. Unencrypted: host names and addresses are readable.",
+                    t("No passwords included. Unencrypted: host names and addresses are readable."),
                 )),
             };
-            body = body.child(paragraph(l, "Key files are not included."));
+            body = body.child(paragraph(l, t("Key files are not included.")));
             let export = if form.busy {
-                "Exporting…"
+                t("Exporting…")
             } else {
-                "Export…"
+                t("Export…")
             };
             let export = primary(l, export, false, Window::export_setup).key(s.first());
             (
-                format!("Export {NAME} backup"),
+                tf!("Export {NAME} backup", NAME),
                 vec![cancel(l, close), export],
             )
         }
         Page::Sealed { name, password, .. } => {
             let input = TextInput::new(password)
-                .label("Password for this file")
+                .label(t("Password for this file"))
                 .on_edit_opt(|s: &mut Window| match &mut s.setup_form()?.page {
                     Page::Sealed { password, .. } => Some(password),
                     _ => None,
@@ -662,19 +694,26 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
             body = body
                 .child(paragraph(
                     l,
-                    &format!("{name} is encrypted. Enter its export password."),
+                    &tf!("{name} is encrypted. Enter its export password.", name),
                 ))
-                .child(labelled(l, "Password for this file", input));
-            let open = if form.busy { "Opening…" } else { "Open" };
+                .child(labelled(l, t("Password for this file"), input));
+            let open = if form.busy {
+                t("Opening…")
+            } else {
+                t("Open")
+            };
             let open = primary(l, open, false, Window::unseal_setup);
-            (format!("Open {NAME} backup"), vec![cancel(l, close), open])
+            (
+                tf!("Open {NAME} backup", NAME),
+                vec![cancel(l, close), open],
+            )
         }
         Page::Look(preview) => {
             body = look(s, l, preview, body);
-            let import = primary(l, "Import", false, Window::import_setup).key(s.first());
+            let import = primary(l, t("Import"), false, Window::import_setup).key(s.first());
             let title = match preview.setup.hosts_only {
-                true => "Import hosts?".into(),
-                false => format!("Import {NAME} backup?"),
+                true => t("Import hosts?").into(),
+                false => tf!("Import {NAME} backup?", NAME),
             };
             (title, vec![cancel(l, close), import])
         }
@@ -724,72 +763,77 @@ fn look(s: &Window, l: &'static Look, p: &Preview, mut body: El) -> El {
     // Tags are on hosts, so they come along with them.
     let tags = p.tags.new + p.tags.other > 0;
     if p.hosts != Count::default() || tags {
-        let control = switch(p.take.hosts, "Hosts", |t| &mut t.hosts);
+        let control = switch(p.take.hosts, t("Hosts"), |t| &mut t.hosts);
         let mut about = told(p.hosts);
         if tags {
-            about = format!("{about}\nTags: {}", told(p.tags));
+            about = tf!("{about}\nTags: {tags}", about, tags = told(p.tags));
         }
-        body = body.child(setting(l, "Hosts", about.trim(), control));
+        body = body.child(setting(l, t("Hosts"), about.trim(), control));
     }
     if let Some(parcel) = &p.parcel {
         let (about, control) = match p.identities {
             Some(c) => (
                 counted(c.new, c.other, c.same),
-                switch(p.take.identities, "Identities", |t| &mut t.identities),
+                switch(p.take.identities, t("Identities"), |t| &mut t.identities),
             ),
             None => {
                 let (what, button) = match s.safe.exists() {
-                    true => ("Unlock password safe", "Unlock…"),
-                    false => ("Create password safe", "Create…"),
+                    true => (t("Unlock password safe"), t("Unlock…")),
+                    false => (t("Create password safe"), t("Create…")),
                 };
                 (
-                    format!("{} in the file. {what} to import them.", parcel.len()),
+                    tf!(
+                        "{n} in the file. {what} to import them.",
+                        n = parcel.len(),
+                        what
+                    ),
                     quiet(l, button, Window::unlock_for_setup),
                 )
             }
         };
-        body = body.child(setting(l, "Identities", &about, control));
+        body = body.child(setting(l, t("Identities"), &about, control));
     }
     if p.themes != Count::default() {
-        let control = switch(p.take.themes, "Themes", |t| &mut t.themes);
-        body = body.child(setting(l, "Themes", &told(p.themes), control));
+        let control = switch(p.take.themes, t("Themes"), |t| &mut t.themes);
+        body = body.child(setting(l, t("Themes"), &told(p.themes), control));
     }
     if p.commands > 0 {
-        let control = switch(p.take.commands, "Saved commands", |t| &mut t.commands);
+        let control = switch(p.take.commands, t("Saved commands"), |t| &mut t.commands);
         let about = counted(p.commands, 0, 0);
-        body = body.child(setting(l, "Saved commands", &about, control));
+        body = body.child(setting(l, t("Saved commands"), &about, control));
     }
     if p.settings {
-        let control = switch(p.take.settings, "Settings", |t| &mut t.settings);
-        let about = "Replaces current settings. Shell is kept.";
-        body = body.child(setting(l, "Settings", about, control));
+        let control = switch(p.take.settings, t("Settings"), |t| &mut t.settings);
+        let about = t("Replaces current settings. Shell is kept.");
+        body = body.child(setting(l, t("Settings"), about, control));
     }
     if p.differ() > 0 {
-        let control = switch(p.take.replace, "Replace what differs", |t| &mut t.replace);
+        let control = switch(p.take.replace, t("Replace what differs"), |t| {
+            &mut t.replace
+        });
         let about = match p.take.replace {
-            true => "The file wins on differences.",
-            false => "Off: local values are kept.",
+            true => t("The file wins on differences."),
+            false => t("Off: local values are kept."),
         };
-        body = body.child(setting(l, "Replace what differs", about, control));
+        body = body.child(setting(l, t("Replace what differs"), about, control));
     }
     if !p.notes.is_empty() {
         body = body
-            .child(paragraph(l, "Review if the file is from someone else:"))
+            .child(paragraph(l, t("Review if the file is from someone else:")))
             .child(notes(l, &p.notes));
     }
     let mut words = left_out(&p.setup);
     if p.bad_identities > 0 {
-        words.push_str(&format!(
-            " {} invalid identities skipped.",
-            p.bad_identities
+        words.push_str(&tf!(
+            " {n} invalid identities skipped.",
+            n = p.bad_identities
         ));
     }
     if p.missing_keys > 0 {
-        let hosts = match p.missing_keys {
-            1 => "1 host uses a key file that is".to_owned(),
-            n => format!("{n} hosts use key files that are"),
-        };
-        words.push_str(&format!(" {hosts} not on this computer."));
+        words.push_str(&match p.missing_keys {
+            1 => t(" 1 host uses a key file that is not on this computer.").to_owned(),
+            n => tf!(" {n} hosts use key files that are not on this computer.", n),
+        });
     }
     match words.trim() {
         "" => body,

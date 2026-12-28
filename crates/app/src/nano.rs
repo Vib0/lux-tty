@@ -1,19 +1,20 @@
 //! Nano's keys for the editor. Typing works as always; these are the ones with Ctrl and Alt.
 
 use rune::TextEdit;
+use tty_lang::{later, tf};
 
 use crate::vim::{Effect, Stroke};
 
 /// What the bar at the bottom reminds of.
 pub const HELP: [(&str, &str); 8] = [
-    ("^O", "Save"),
-    ("^X", "Close"),
-    ("^W", "Find"),
-    ("M-R", "Replace"),
-    ("^K", "Cut line"),
-    ("^U", "Paste"),
-    ("^_", "Go to line"),
-    ("M-U", "Undo"),
+    ("^O", later("Save")),
+    ("^X", later("Close")),
+    ("^W", later("Find")),
+    ("M-R", later("Replace")),
+    ("^K", later("Cut line")),
+    ("^U", later("Paste")),
+    ("^_", later("Go to line")),
+    ("M-U", later("Undo")),
 ];
 
 #[derive(Default)]
@@ -157,7 +158,12 @@ impl Nano {
                 let line = e.text[..at].matches('\n').count() + 1;
                 let lines = e.text.matches('\n').count() + 1;
                 let column = e.text[start_of(&e.text, at)..at].chars().count() + 1;
-                return Effect::Say(format!("Line {line} of {lines}, column {column}"));
+                return Effect::Say(tf!(
+                    "Line {line} of {lines}, column {column}",
+                    line,
+                    lines,
+                    column
+                ));
             }
             _ => {
                 // Typing over a marked text ends the mark.

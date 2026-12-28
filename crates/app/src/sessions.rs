@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
+use tty_lang::{t, tf};
 
 use rune::Tx;
 use tokio::net::TcpStream;
@@ -37,7 +38,7 @@ impl Window {
             return;
         };
         if let Run::Ended(reason) = &mut pane.run {
-            reason.push_str(". Waiting for the server");
+            reason.push_str(t(". Waiting for the server"));
         }
         let start = pane.start_count();
         let answers = async move {
@@ -67,7 +68,7 @@ impl Window {
                     pane.unattended = true;
                 }
             } else {
-                pane.run = Run::Ended("Server unreachable".into());
+                pane.run = Run::Ended(t("Server unreachable").into());
             }
         });
         if let Some(pane) = self.panes.get_mut(&id) {
@@ -106,7 +107,7 @@ impl Window {
             tabs: tabs.filter(|t: &Vec<HostId>| !t.is_empty()).collect(),
         };
         if let Err(e) = tty_core::save(&paths.open, &tabs) {
-            self.say(format!("Saving open tabs failed. {e}"));
+            self.say(tf!("Saving open tabs failed. {e}", e));
         }
     }
 
@@ -143,11 +144,11 @@ impl Window {
                 if let Some(session) = &pane.session {
                     session.log(None);
                 }
-                self.say(format!("The log is in {}", path.display()));
+                self.say(tf!("The log is in {path}", path = path.display()));
             }
             None => {
                 if let Some(path) = self.start_log(id) {
-                    self.say(format!("Logging to {}", path.display()));
+                    self.say(tf!("Logging to {path}", path = path.display()));
                 }
             }
         }

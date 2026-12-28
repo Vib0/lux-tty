@@ -1,6 +1,7 @@
 //! Looking for text in the editor, and replacing it.
 
 use std::ops::Range;
+use tty_lang::{t, tf};
 
 use regex::RegexBuilder;
 use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextEdit, TextHighlight, Tx, col, row};
@@ -232,8 +233,8 @@ impl Window {
         let count = find.replace_all(&mut editor.text, LARGEST as usize);
         editor.text_replaced();
         self.say(match count {
-            Some(count) => format!("{count} replaced"),
-            None => "Not replaced: result exceeds the 2 MB limit".to_owned(),
+            Some(count) => tf!("{count} replaced", count),
+            None => t("Not replaced: result exceeds the 2 MB limit").to_owned(),
         });
     }
 
@@ -311,14 +312,14 @@ pub fn bar(l: &'static Look, id: PaneId, find: &Find) -> El {
         l,
         "case",
         &icons::CASE,
-        shown("Match case (Alt+C)", "Match case"),
+        shown(t("Match case (Alt+C)"), t("Match case")),
         find.exact,
     );
     let more = switch(
         l,
         "more",
         &icons::REPLACE,
-        shown("Replace (Ctrl+H)", "Replace (⇧⌘F)"),
+        shown(t("Replace (Ctrl+H)"), t("Replace (⇧⌘F)")),
         replacing,
     );
     let search = FindBar::new(&find.query)
@@ -346,8 +347,8 @@ pub fn bar(l: &'static Look, id: PaneId, find: &Find) -> El {
     let replace = replacing.then(|| {
         let with = TextInput::new(&find.with)
             .plain()
-            .label("Replace with")
-            .placeholder("Replace with")
+            .label(t("Replace with"))
+            .placeholder(t("Replace with"))
             .leading_icon(&icons::REPLACE)
             .on_edit_opt(move |s: &mut Window| Some(&mut s.find(id)?.with))
             .on_key(move |s: &mut Window, event, tx| s.with_key(id, event, tx))
@@ -359,10 +360,10 @@ pub fn bar(l: &'static Look, id: PaneId, find: &Find) -> El {
                 .variant(ButtonVariant::Ghost)
                 .disabled(!any)
         };
-        let one = button("Replace").on_press(move |s: &mut Window, tx: &mut Tx| {
+        let one = button(t("Replace")).on_press(move |s: &mut Window, tx: &mut Tx| {
             s.replace_one(id, tx);
         });
-        let all = button("All").on_press(move |s: &mut Window| s.replace_all(id));
+        let all = button(t("All")).on_press(move |s: &mut Window| s.replace_all(id));
         row()
             .w_full()
             .gap(2.0)

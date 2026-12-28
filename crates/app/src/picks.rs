@@ -1,22 +1,27 @@
 //! What is selected in the list of hosts: one line, or several with Ctrl and Shift.
 
 use std::collections::BTreeSet;
+use tty_lang::{t, tf};
 
 use rune::Mods;
 use tty_core::HostId;
 
-use crate::guests::GuestId;
+use crate::below::Part;
+use crate::guests::{GuestId, MuxId};
 use crate::keys::main;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Selected {
     Host(HostId),
     Guest(GuestId),
+    Mux(MuxId),
     Folder(String),
     /// A shell of this computer, by name.
     Shell(String),
     /// The line above those shells.
     Shells,
+    /// The line above a part of what runs on a host, below its files.
+    Part(Part),
 }
 
 impl Selected {
@@ -24,7 +29,7 @@ impl Selected {
     pub fn opens(&self) -> bool {
         matches!(
             self,
-            Selected::Host(_) | Selected::Guest(_) | Selected::Shell(_)
+            Selected::Host(_) | Selected::Guest(_) | Selected::Mux(_) | Selected::Shell(_)
         )
     }
 
@@ -49,17 +54,19 @@ impl Batch {
 
     /// `3 hosts and 1 folder`
     pub fn describe(&self) -> String {
-        let count = |n: usize, what: &str| match n {
+        let hosts = match self.hosts.len() {
             0 => None,
-            1 => Some(format!("1 {what}")),
-            n => Some(format!("{n} {what}s")),
+            1 => Some(t("1 host").to_owned()),
+            n => Some(tf!("{n} hosts", n)),
         };
-        let parts = [
-            count(self.hosts.len(), "host"),
-            count(self.folders.len(), "folder"),
-        ];
+        let folders = match self.folders.len() {
+            0 => None,
+            1 => Some(t("1 folder").to_owned()),
+            n => Some(tf!("{n} folders", n)),
+        };
+        let parts = [hosts, folders];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
-        parts.join(" and ")
+        parts.join(t(" and "))
     }
 }
 
@@ -137,7 +144,8 @@ impl Picks {
             match one {
                 Selected::Host(id) => batch.hosts.push(*id),
                 Selected::Folder(path) => batch.folders.push(path.clone()),
-                Selected::Guest(_) | Selected::Shell(_) | Selected::Shells => {}
+                Selected::Guest(_) | Selected::Mux(_) => {}
+                Selected::Shell(_) | Selected::Shells | Selected::Part(_) => {}
             }
         }
         batch

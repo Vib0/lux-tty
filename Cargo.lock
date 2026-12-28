@@ -3429,7 +3429,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "tty-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "regex",
  "rune",
@@ -3438,6 +3438,7 @@ dependencies = [
  "tokio",
  "tty-core",
  "tty-ghostty",
+ "tty-lang",
  "tty-rdp",
  "tty-safe",
  "tty-session",
@@ -3450,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "tty-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "directories",
  "roxmltree",
@@ -3458,16 +3459,22 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "tty-lang",
 ]
 
 [[package]]
 name = "tty-ghostty"
-version = "0.1.1"
+version = "0.1.2"
+
+[[package]]
+name = "tty-lang"
+version = "0.1.2"
 
 [[package]]
 name = "tty-rdp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
+ "tty-lang",
  "windows",
  "windows-core",
  "zeroize",
@@ -3475,7 +3482,7 @@ dependencies = [
 
 [[package]]
 name = "tty-release"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -3487,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "tty-safe"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3495,6 +3502,7 @@ dependencies = [
  "libc",
  "security-framework",
  "tempfile",
+ "tty-lang",
  "windows-sys 0.61.2",
  "zeroize",
  "zxcvbn",
@@ -3502,19 +3510,20 @@ dependencies = [
 
 [[package]]
 name = "tty-session"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "portable-pty",
  "tempfile",
  "tokio",
  "tty-ghostty",
+ "tty-lang",
  "windows-sys 0.61.2",
  "winreg 0.56.0",
 ]
 
 [[package]]
 name = "tty-ssh"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "data-encoding",
  "futures-util",
@@ -3524,13 +3533,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "tty-core",
+ "tty-lang",
  "tty-session",
  "zeroize",
 ]
 
 [[package]]
 name = "tty-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -3541,6 +3551,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+ "tty-lang",
  "ureq",
  "windows-sys 0.61.2",
  "zeroize",
@@ -3548,21 +3559,23 @@ dependencies = [
 
 [[package]]
 name = "tty-vnc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tokio",
+ "tty-lang",
  "vnc-rs",
 ]
 
 [[package]]
 name = "tty-x11"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "tar",
  "tempfile",
  "tokio",
+ "tty-lang",
  "windows-sys 0.61.2",
 ]
 

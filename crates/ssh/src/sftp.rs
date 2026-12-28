@@ -5,6 +5,7 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
+use tty_lang::t;
 
 use futures_util::stream::{FuturesOrdered, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt};
@@ -215,7 +216,8 @@ impl Sftp {
 /// The path in an answer that has one.
 fn first(files: Vec<russh_sftp::protocol::File>) -> SftpResult<RemotePath> {
     let first = files.into_iter().next();
-    let first = first.ok_or_else(|| Failure::UnexpectedBehavior("The server named no path".into()));
+    let first =
+        first.ok_or_else(|| Failure::UnexpectedBehavior(t("The server named no path").into()));
     Ok(RemotePath(first?.filename.into_bytes()))
 }
 

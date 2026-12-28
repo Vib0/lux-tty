@@ -5,6 +5,7 @@ use rune::{
 };
 use rune_kit::ScrollBar as _;
 use tty_core::{Host, HostId, Theme};
+use tty_lang::{later, t, tf};
 
 use crate::actions::Action;
 use crate::guests::GuestId;
@@ -16,7 +17,7 @@ use crate::state::{Pane, Tab, Window, field};
 pub const FIELD: &str = "palette-field";
 const ROW: f32 = 34.0;
 const MOST_HOSTS: usize = 40;
-const TOP: &str = "Top level";
+const TOP: &str = later("Top level");
 
 #[derive(Clone, Debug, PartialEq)]
 enum Lists {
@@ -146,7 +147,7 @@ fn items(s: &Window, palette: &Palette) -> Vec<Item> {
             return themes.map(|t| Item::Theme(t.name.clone())).collect();
         }
         Lists::Folders(_) => {
-            let top = fits(TOP).then(|| Item::Folder(String::new()));
+            let top = (fits(TOP) || fits(t(TOP))).then(|| Item::Folder(String::new()));
             let folders = s.library.folders().filter(|path| fits(path));
             let folders = folders.map(|path| Item::Folder(path.to_owned()));
             let mut out: Vec<Item> = top.into_iter().chain(folders).collect();
@@ -171,10 +172,13 @@ fn items(s: &Window, palette: &Palette) -> Vec<Item> {
     out.extend(tabs.map(|t| Item::Tab(t.id)));
     let shells = s.shells.iter().enumerate();
     let shells = shells
-        .filter(|(_, sh)| fits(&format!("terminal {}", sh.name)))
+        .filter(|(_, sh)| fits(&format!("terminal {} {}", t("Terminal"), sh.name)))
         .map(|(i, _)| Action::Shell(i));
     let desktop = s.focused_pane().is_some_and(Pane::is_desktop);
-    let listed = Action::LISTED.iter().copied().filter(|a| fits(a.name()));
+    let listed = Action::LISTED
+        .iter()
+        .copied()
+        .filter(|a| fits(a.name()) || fits(a.english()));
     let listed = listed.filter(|a| desktop || *a != Action::SendDelete);
     out.extend(listed.chain(shells).map(Item::Command));
     let looks_like_address = query.contains(['.', '@', ':']) || out.is_empty();
@@ -220,8 +224,8 @@ impl Window {
             Item::Keep(command) => {
                 let keys = self.shortcut(Action::Commands);
                 self.say(match keys.is_empty() {
-                    true => "Saved".to_owned(),
-                    false => format!("Saved. {keys} inserts it"),
+                    true => t("Saved").to_owned(),
+                    false => tf!("Saved. {keys} inserts it", keys),
                 });
                 self.settings.commands.push(command);
                 self.save_settings();
@@ -238,7 +242,7 @@ impl Window {
     /// Puts a kept command where the typing goes. Enter is left to the user.
     pub fn type_command(&mut self, command: &str) {
         let Some(id) = self.focused() else {
-            return self.say("No open terminal");
+            return self.say(t("No open terminal"));
         };
         for id in self.send_into(id) {
             if let Some(session) = self.panes.get(&id).and_then(|p| p.session.as_ref()) {
@@ -304,24 +308,27 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         .enumerate()
         .map(|(i, item)| line(s, l, i, item, i == at));
     let (label, hint) = match &palette.lists {
-        Lists::Fonts => ("Search fonts", "Search terminal fonts".into()),
-        Lists::Themes => ("Search themes", "Search themes".into()),
-        Lists::Commands => ("Saved commands", "Search or add a command".into()),
+        Lists::Fonts => (t("Search fonts"), t("Search terminal fonts").into()),
+        Lists::Themes => (t("Search themes"), t("Search themes").into()),
+        Lists::Commands => (t("Saved commands"), t("Search or add a command").into()),
         Lists::Folders(batch) => {
-            let hint = format!("Move {} to folder (new or existing)", batch.describe());
-            ("Search folders", hint)
+            let hint = tf!(
+                "Move {what} to folder (new or existing)",
+                what = batch.describe()
+            );
+            (t("Search folders"), hint)
         }
         Lists::Everything => {
-            let hint = "Host, tab, command or address";
-            ("Search hosts and commands", hint.into())
+            let hint = t("Host, tab, command or address");
+            (t("Search hosts and commands"), hint.into())
         }
     };
     let none = if palette.lists == Lists::Fonts && s.fonts.is_empty() {
-        "Loading fonts…"
+        t("Loading fonts…")
     } else if palette.lists == Lists::Commands {
-        "No saved commands. Type one and press Enter."
+        t("No saved commands. Type one and press Enter.")
     } else {
-        "No results"
+        t("No results")
     };
     let list = if items.is_empty() {
         col()
@@ -363,7 +370,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         .shadow(14.0, 44.0, rune::Color::BLACK.alpha(0.35))
         .clip_rounded(12.0)
         .role("dialog")
-        .label("Search")
+        .label(t("Search"))
         // A press in the card is not one beside it.
         .on_press(|_: &mut Window| {})
         .child(input)
@@ -410,18 +417,18 @@ fn line(s: &Window, l: &'static Look, i: usize, item: &Item, on: bool) -> El {
                 return el();
             };
             let symbol = crate::guests::symbol(guest);
-            let about = format!("on {}", host.title());
+            let about = tf!("on {host}", host = host.title());
             (symbol, guest.name.clone(), about, s.library.tag_of(host))
         }
         Item::Tab(id) => {
             let at = s.tabs.iter().position(|t| t.id == *id);
             let name = at.map_or("", |at| tab_name(s, &s.tabs[at]));
-            let about = format!("Open tab {}", at.map_or(0, |at| at + 1));
+            let about = tf!("Open tab {at}", at = at.map_or(0, |at| at + 1));
             (&icons::TERMINAL, name.to_owned(), about, None)
         }
         Item::Address(host) => (
             &icons::TERMINAL,
-            format!("Connect to {}", host.target()),
+            tf!("Connect to {target}", target = host.target()),
             String::new(),
             None,
         ),
@@ -430,44 +437,49 @@ fn line(s: &Window, l: &'static Look, i: usize, item: &Item, on: bool) -> El {
             let name = shell.map_or("", |shell| &shell.name);
             (
                 shell.map_or(&icons::TERMINAL, crate::shells::symbol),
-                format!("New terminal: {name}"),
+                tf!("New terminal: {name}", name),
                 String::new(),
                 None,
             )
         }
         Item::Font(name) => {
             let about = match name.as_str() {
-                used if used == s.font() => "In use",
+                used if used == s.font() => t("In use"),
                 name if crate::fonts::is_nerd(name) => "Nerd Font",
-                crate::fonts::BUILT_IN => "Built in",
+                crate::fonts::BUILT_IN => t("Built in"),
                 _ => "",
             };
             (&icons::TERMINAL, name.clone(), about.to_owned(), None)
         }
         Item::Typed(command) => {
             let about = if on {
-                "Enter: insert, Delete: remove"
+                t("Enter: insert, Delete: remove")
             } else {
                 ""
             };
             (&icons::KEYBOARD, command.clone(), about.to_owned(), None)
         }
-        Item::Keep(command) => (&icons::ADD, format!("Save: {command}"), String::new(), None),
+        Item::Keep(command) => (
+            &icons::ADD,
+            tf!("Save: {command}", command),
+            String::new(),
+            None,
+        ),
         Item::Folder(path) => {
             let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
-            let name = if name.is_empty() { TOP } else { name };
+            let name = if name.is_empty() { t(TOP) } else { name };
             let above = above.replace('/', " / ");
             (&icons::FOLDER, name.to_owned(), above, None)
         }
         Item::NewFolder(path) => {
-            let name = format!("New folder: {}", path.replace('/', " / "));
+            let name = tf!("New folder: {path}", path = path.replace('/', " / "));
             (&icons::FOLDER_PLUS, name, String::new(), None)
         }
         Item::Theme(name) => {
             let about = if *name == s.chosen_theme().name {
-                "In use"
+                t("In use")
             } else if s.is_own_theme(name) {
-                "Yours"
+                t("Yours")
             } else {
                 ""
             };
@@ -517,4 +529,19 @@ fn line(s: &Window, l: &'static Look, i: usize, item: &Item, on: bool) -> El {
     } else {
         base.hover_fill(l.hover)
     }
+}
+
+/// The names of the actions that are listed for a search.
+#[cfg(test)]
+pub fn commands_for(s: &Window, typed: &str) -> Vec<&'static str> {
+    let palette = Palette {
+        query: field(typed),
+        ..Palette::default()
+    };
+    let found = items(s, &palette).into_iter();
+    let found = found.filter_map(|item| match item {
+        Item::Command(action) => Some(action.name()),
+        _ => None,
+    });
+    found.collect()
 }

@@ -9,6 +9,12 @@ mkdir -p "$work/srv-$host/app"
 mount --bind "$work/srv-$host" /srv
 # The disks of this computer are nobody else's business, and would show below the terminal.
 findmnt -rno TARGET,SOURCE | awk '$2 ~ "^/dev/" && $1 != "/" && $1 !~ "^/srv" {print $1}' | xargs -r -n 1 umount -l 2>/dev/null || true
+# Each system has its own icon.
+case $host in
+db-* | nas) printf 'NAME="Debian GNU/Linux"\nID=debian\nVERSION_ID="13"\n' ;;
+*) printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n' ;;
+esac >"$work/os-$host"
+mount --bind "$work/os-$host" /etc/os-release
 cd /srv/app
 mkdir -p bin config log public/img
 cat >app.toml <<'END'
@@ -41,6 +47,26 @@ for i in $(seq 9 -1 1); do printf '10:21:%02d INFO  GET /item/88%d 200 %dms\n' $
 head -c 48M /dev/zero >release-2026.12.tar.gz
 head -c 180K /dev/zero >bin/app
 chown -R "$user" /srv/app
+if [ "$host" = web-01 ]; then
+  # For "Files follow sudo". This and the sessions below are only in this server's view of the files.
+  # Root's files are on show there, so root gets a home of its own too.
+  mount -t tmpfs -o mode=700 tmpfs /root
+  cp "$(dirname "$0")/bashrc" /root/.bashrc
+  echo '. ~/.bashrc' >/root/.profile
+  { cat /etc/hosts; echo "127.0.0.1 $host"; } >"$work/hosts-$host"
+  mount --bind "$work/hosts-$host" /etc/hosts
+  mount -t tmpfs -o mode=755 tmpfs /etc/sudoers.d
+  echo "$user ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/demo
+  chmod 440 /etc/sudoers.d/demo
+  sockets=/tmp/tmux-$(id -u "$user")
+  mkdir -p "$sockets"
+  mount -t tmpfs -o "mode=700,uid=$(id -u "$user")" tmpfs "$sockets"
+  in_tmux() { env HOME="/home/$user" LANG=C.UTF-8 SHELL=/bin/bash setpriv --reuid "$user" --regid "$user" --init-groups tmux "$@"; }
+  in_tmux new-session -d -s deploy -c /srv/app -x 100 -y 30
+  in_tmux send-keys -t deploy 'clear; tail -n 9 -f log/app.log' Enter
+  in_tmux new-session -d -s logs -c /srv/app
+  in_tmux display-message -p '#{pid}' >>"$work/pids"
+fi
 if [ "$host" = workshop ]; then
   export HOME=/home/$user
   conf=$HOME/.config/xfce4/xfconf/xfce-perchannel-xml

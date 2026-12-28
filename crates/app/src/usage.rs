@@ -1,6 +1,7 @@
 //! The bar that says how busy the host in use is, and the overview of its disks.
 
 use std::time::{Duration, Instant};
+use tty_lang::{t, tf};
 
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::ScrollBar as _;
@@ -171,9 +172,9 @@ impl Window {
                 self.show(Dialog::Disks(id), tx);
             }
             None if !self.settings.show_usage => {
-                self.say("Enable Monitoring in settings first");
+                self.say(t("Enable Monitoring in settings first"));
             }
-            None => self.say("No disk data"),
+            None => self.say(t("No disk data")),
         }
     }
 }
@@ -229,7 +230,7 @@ pub fn bar(s: &Window, l: &'static Look) -> Option<El> {
     };
     let monitor = &pane.monitor;
     if monitor.is_silent() && pane.is_live() {
-        let words = text("Monitoring not supported on this host");
+        let words = text(t("Monitoring not supported on this host"));
         return Some(base.child(words.font(SMALL).color(l.faint)));
     }
     if monitor.seen.is_none() || !pane.is_live() {
@@ -251,30 +252,42 @@ fn figures(l: &'static Look, pane: &Pane, usage: &Usage) -> Vec<El> {
     let now = usage.cpu.back().copied();
     let [one, five, fifteen] = usage.load;
     let cores = match usage.cores {
-        1 => "1 processor".into(),
-        n => format!("{n} processors"),
+        1 => t("1 processor").into(),
+        n => tf!("{n} processors", n),
     };
     out.push(
         group("cpu")
             .child(name("CPU"))
             .child(history(l, usage))
             .child(value(now.map_or("–".into(), percent), now.unwrap_or(0.0)).w(30.0))
-            .help(format!(
-                "{cores}. Load {one:.2}, {five:.2}, {fifteen:.2}. {}",
-                up(usage.up)
+            .help(tf!(
+                "{cores}. Load {one}, {five}, {fifteen}. {up}",
+                cores,
+                one = format!("{one:.2}"),
+                five = format!("{five:.2}"),
+                fifteen = format!("{fifteen:.2}"),
+                up = up(usage.up)
             )),
     );
     let memory = usage.memory;
     let swap = match usage.swap.total {
-        0 => "No swap".into(),
-        total => format!("Swap: {} of {}", size(usage.swap.used), size(total)),
+        0 => t("No swap").into(),
+        total => tf!(
+            "Swap: {used} of {total}",
+            used = size(usage.swap.used),
+            total = size(total)
+        ),
     };
     out.push(
         group("memory")
-            .child(name("Memory"))
+            .child(name(t("Memory")))
             .child(meter(l, memory.part(), 4.0).w(44.0))
             .child(value(
-                format!("{} of {}", size(memory.used), size(memory.total)),
+                tf!(
+                    "{used} of {total}",
+                    used = size(memory.used),
+                    total = size(memory.total)
+                ),
                 memory.part(),
             ))
             .help(swap),
@@ -299,8 +312,8 @@ fn figures(l: &'static Look, pane: &Pane, usage: &Usage) -> Vec<El> {
                 .radius(6.0)
                 .hover_fill(l.hover)
                 .role("button")
-                .label("Disks")
-                .help("Show all disks")
+                .label(t("Disks"))
+                .help(t("Show all disks"))
                 .child(icon(&icons::HARD_DRIVE, 13.0).color(l.faint))
                 .child(row().gap(14.0).items_center().children(shown))
                 .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Disks, tx)),
@@ -316,7 +329,7 @@ fn figures(l: &'static Look, pane: &Pane, usage: &Usage) -> Vec<El> {
                 .child(rate(down))
                 .child(name("↑"))
                 .child(rate(up))
-                .help("Network, in and out"),
+                .help(t("Network, in and out")),
         );
     }
     out
@@ -337,13 +350,14 @@ fn history(l: &Look, usage: &Usage) -> El {
 }
 
 fn up(seconds: u64) -> String {
-    let (count, unit) = match seconds / 60 {
-        minutes @ 0..60 => (minutes, "minute"),
-        minutes @ 60..1440 => (minutes / 60, "hour"),
-        minutes => (minutes / 1440, "day"),
-    };
-    let many = if count == 1 { "" } else { "s" };
-    format!("Up {count} {unit}{many}")
+    match seconds / 60 {
+        1 => t("Up 1 minute").into(),
+        n @ 0..60 => tf!("Up {n} minutes", n),
+        60..120 => t("Up 1 hour").into(),
+        n @ 120..1440 => tf!("Up {n} hours", n = n / 60),
+        1440..2880 => t("Up 1 day").into(),
+        n => tf!("Up {n} days", n = n / 1440),
+    }
 }
 
 /// Every disk of a pane's machine.
@@ -362,10 +376,10 @@ pub fn disks(s: &Window, l: &'static Look, id: PaneId, layer: &mut Vec<El>) {
         .scroll(ScrollSpec::default())
         .scroll_bar(&l.kit);
     let mut frame = s
-        .frame(&format!("Disks of {name}"), 520.0, Window::close_dialog)
+        .frame(&tf!("Disks of {name}", name), 520.0, Window::close_dialog)
         .child(list);
     if opens {
-        frame = frame.child(paragraph(l, "Click a disk to browse it.").pt(6.0));
+        frame = frame.child(paragraph(l, t("Click a disk to browse it.")).pt(6.0));
     }
     frame.build(&l.kit, layer);
 }
@@ -386,29 +400,32 @@ fn disk_row(l: &'static Look, id: PaneId, disk: &Disk, opens: bool) -> El {
                 .min_w(0.0),
         )
         .child(
-            text(format!("{} free", size(disk.free)))
+            text(tf!("{free} free", free = size(disk.free)))
                 .font(BODY)
                 .color(ink.unwrap_or(l.text)),
         );
-    let used = format!(
-        "{} of {} used, {}",
-        size(disk.used),
-        size(disk.size),
-        percent(disk.part())
+    let used = tf!(
+        "{used} of {disk} used, {part}",
+        used = size(disk.used),
+        disk = size(disk.size),
+        part = percent(disk.part())
     );
     let about = row()
         .w_full()
         .gap(12.0)
         .items_center()
         .child(
-            small(format!("{} on {}", disk.kind, disk.device), l.faint)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
+            small(
+                tf!("{kind} on {device}", kind = disk.kind, device = disk.device),
+                l.faint,
+            )
+            .truncate()
+            .grow(1.0)
+            .min_w(0.0),
         )
         .child(small(used, l.muted));
     let files = disk.files.filter(|f| *f >= HIGH).map(|part| {
-        let words = format!("Inodes {} used", percent(part));
+        let words = tf!("Inodes {part} used", part = percent(part));
         small(words, level(l, part).unwrap_or(l.muted)).wrap()
     });
     let base = col()
@@ -429,7 +446,7 @@ fn disk_row(l: &'static Look, id: PaneId, disk: &Disk, opens: bool) -> El {
     let at = disk.at.clone();
     base.hover_fill(l.hover)
         .role("button")
-        .label(format!("Show the files in {at}"))
+        .label(tf!("Show the files in {at}", at))
         .on_press(move |s: &mut Window, tx: &mut Tx| {
             s.close_dialog(tx);
             if let Some(folder) = RemotePath::absolute(&at) {

@@ -21,6 +21,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use tty_lang::{later, t, tf};
 
 use tokio::sync::oneshot;
 use tty_core::{Host, NAME};
@@ -86,7 +87,7 @@ pub struct Said {
 impl Ask {
     /// Whether it is asked because the password that was kept did not work.
     pub fn is_after_saved(&self) -> bool {
-        matches!(self, Ask::Secrets { note, .. } if note.starts_with(auth::SAVED_WRONG))
+        matches!(self, Ask::Secrets { note, .. } if note.starts_with(t(auth::SAVED_WRONG)))
     }
 }
 
@@ -188,46 +189,57 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::HostKeyChanged { host, .. } => {
-                write!(
-                    f,
-                    "The key of {host} has changed, so {NAME} did not connect"
-                )
-            }
+            Error::HostKeyChanged { host, .. } => f.write_str(&tf!(
+                "The key of {host} has changed, so {NAME} did not connect",
+                host,
+                NAME
+            )),
             Error::Unsaved { why, .. } => write!(f, "{why}"),
-            Error::HostKeyRevoked { host } => write!(f, "The key of {host} is marked as revoked"),
-            Error::Unreachable { host, reason } => write!(f, "Can't reach {host}: {reason}"),
-            Error::Tunnel { through, reason } => {
-                write!(f, "Can't get further from {through}. {reason}")
+            Error::HostKeyRevoked { host } => {
+                f.write_str(&tf!("The key of {host} is marked as revoked", host))
             }
+            Error::Unreachable { host, reason } => {
+                f.write_str(&tf!("Can't reach {host}: {reason}", host, reason))
+            }
+            Error::Tunnel { through, reason } => f.write_str(&tf!(
+                "Can't get further from {through}. {reason}",
+                through,
+                reason
+            )),
             Error::Refused {
                 user,
                 host,
                 untried,
             } => {
-                write!(f, "{host} did not let {user} sign in")?;
+                f.write_str(&tf!("{host} did not let {user} sign in", host, user))?;
                 match untried {
                     0 => Ok(()),
                     n => write!(f, ". {}", auth::untried(*n).trim_end_matches('.')),
                 }
             }
             Error::KeyFile { path, reason } => write!(f, "{}: {reason}", path.display()),
-            Error::Cancelled => f.write_str("Cancelled"),
-            Error::Exists(names) => write!(f, "Already there: {}", names.join(", ")),
-            Error::Changed => f.write_str("File changed on the server"),
-            Error::Password => f.write_str("The password was not accepted"),
-            Error::Files(reason) => f.write_str(reason),
+            Error::Cancelled => f.write_str(t("Cancelled")),
+            Error::Exists(names) => {
+                f.write_str(&tf!("Already there: {names}", names = names.join(", ")))
+            }
+            Error::Changed => f.write_str(t("File changed on the server")),
+            Error::Password => f.write_str(t("The password was not accepted")),
+            Error::Files(reason) => f.write_str(t(reason)),
             Error::Partly { failed, .. } => match failed.as_slice() {
                 [(what, reason)] => write!(f, "{what}: {reason}"),
-                [(what, reason), rest @ ..] => {
-                    write!(f, "{what}: {reason}, and {} more", rest.len())
-                }
-                [] => f.write_str("Stopped"),
+                [(what, reason), rest @ ..] => f.write_str(&tf!(
+                    "{what}: {reason}, and {n} more",
+                    what,
+                    reason,
+                    n = rest.len()
+                )),
+                [] => f.write_str(t("Stopped")),
             },
-            Error::Endless => write!(f, "Folder too large to list"),
-            Error::Ssh(russh::Error::NoCommonAlgo { kind, .. }) => {
-                write!(f, "Server offers only outdated encryption ({kind:?})")
-            }
+            Error::Endless => f.write_str(t("Folder too large to list")),
+            Error::Ssh(russh::Error::NoCommonAlgo { kind, .. }) => f.write_str(&tf!(
+                "Server offers only outdated encryption ({kind})",
+                kind = format!("{kind:?}")
+            )),
             // Unplugged, asleep, stopped or tired of waiting: the exact words say nothing to anyone.
             Error::Ssh(
                 russh::Error::IO(_)
@@ -235,7 +247,7 @@ impl fmt::Display for Error {
                 | russh::Error::Disconnect
                 | russh::Error::SendError
                 | russh::Error::RecvError,
-            ) => f.write_str("The connection was lost"),
+            ) => f.write_str(t("The connection was lost")),
             Error::Ssh(e) => write!(f, "{e}"),
         }
     }
@@ -243,21 +255,28 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// Whether the server's files need more rights.
+    pub fn is_denied(&self) -> bool {
+        matches!(self, Error::Files(why) if why.to_lowercase().contains("permission denied"))
+    }
+}
+
 /// Why a port could not be reached. The system's own words come in its language, so of an error
 /// that is not known here there is only the number.
 pub fn unreached(e: &io::Error) -> String {
     use io::ErrorKind as Kind;
     let known = match e.kind() {
-        Kind::ConnectionRefused => "no answer or refused",
-        Kind::TimedOut => "no answer",
-        Kind::HostUnreachable | Kind::NetworkUnreachable => "no route",
-        Kind::NetworkDown => "no network",
+        Kind::ConnectionRefused => t("no answer or refused"),
+        Kind::TimedOut => t("no answer"),
+        Kind::HostUnreachable | Kind::NetworkUnreachable => t("no route"),
+        Kind::NetworkDown => t("no network"),
         Kind::ConnectionReset | Kind::ConnectionAborted | Kind::UnexpectedEof => {
-            "connection closed immediately"
+            t("connection closed immediately")
         }
-        Kind::PermissionDenied => "blocked locally (firewall?)",
+        Kind::PermissionDenied => t("blocked locally (firewall?)"),
         _ => match e.raw_os_error() {
-            Some(number) => return format!("system error {number}"),
+            Some(number) => return tf!("system error {number}", number),
             None => return e.to_string(),
         },
     };
@@ -276,16 +295,16 @@ impl From<russh_sftp::client::error::Error> for Error {
         use russh_sftp::protocol::StatusCode;
         Error::Files(match e {
             Sftp::Status(s) => match s.status_code {
-                StatusCode::NoSuchFile => "No such file or folder".into(),
-                StatusCode::PermissionDenied => "Permission denied".into(),
+                StatusCode::NoSuchFile => later("No such file or folder").into(),
+                StatusCode::PermissionDenied => later("Permission denied").into(),
                 // OpenSSH says no more than this, for a full disk as for a folder in use.
-                StatusCode::Failure => "Server operation failed".into(),
+                StatusCode::Failure => t("Server operation failed").into(),
                 _ => s.error_message,
             },
-            Sftp::Timeout => "The server did not answer in time".into(),
+            Sftp::Timeout => t("The server did not answer in time").into(),
             other => match other.to_string() {
                 // The library's words for a session that has ended.
-                said if said == "sender dropped" => "The connection was lost".into(),
+                said if said == "sender dropped" => t("The connection was lost").into(),
                 said => said,
             },
         })

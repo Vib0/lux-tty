@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tty_lang::{later, t, tf};
 
 use rune::{Cursor, El, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
@@ -18,8 +19,8 @@ use crate::look::{BODY, Look, SMALL};
 use crate::safe::{Then, alert, called, place};
 use crate::state::{Window, field};
 
-pub const TAKEN: &str = "Name already in use";
-const OR_TYPE: &str = "Or enter a user name";
+pub const TAKEN: &str = later("Name already in use");
+const OR_TYPE: &str = later("Or enter a user name");
 /// The key of the password's field, when the user is asked for above it.
 const PASSWORD: &str = "sign-in-password";
 
@@ -93,7 +94,7 @@ impl Window {
         };
         let nobody = |user: &TextEdit| user.text.trim().is_empty();
         if question.user.as_ref().is_some_and(nobody) {
-            question.error = "Enter a user name".into();
+            question.error = t("Enter a user name").into();
             return false;
         }
         true
@@ -245,7 +246,11 @@ impl Window {
         }
         self.mark(&[host.id], true);
         self.save_library();
-        self.say(format!("{} now uses identity “{name}”", host.title()));
+        self.say(tf!(
+            "{host} now uses identity “{name}”",
+            host = host.title(),
+            name
+        ));
         true
     }
 
@@ -336,7 +341,7 @@ impl Window {
     fn accept_offer(&mut self, tx: &mut Tx) {
         let Some(offer) = self.offered() else { return };
         if offer.kind == Kind::New && offer.name.text.trim().is_empty() {
-            offer.error = Some("Name required".into());
+            offer.error = Some(t("Name required").into());
             return;
         }
         if let Some(Dialog::Offer(offer)) = self.dialog.take() {
@@ -351,9 +356,9 @@ impl Window {
     pub fn keep_offer(&mut self, mut offer: Offer, tx: &mut Tx) {
         self.dialog = None;
         if self.has_moved(&offer.whose.host) {
-            self.say(format!(
-                "Not saved: address of {} changed",
-                offer.whose.host.title()
+            self.say(tf!(
+                "Not saved: address of {host} changed",
+                host = offer.whose.host.title()
             ));
             return self.close_dialog(tx);
         }
@@ -370,7 +375,7 @@ impl Window {
         }
         let name = offer.name.text.trim().to_owned();
         if offer.kind == Kind::New && self.is_taken(&name, None) {
-            offer.error = Some(TAKEN.into());
+            offer.error = Some(t(TAKEN).into());
             self.dialog = Some(Dialog::Offer(Box::new(offer)));
             return self.focus_dialog(tx);
         }
@@ -482,12 +487,16 @@ fn about(s: &Window, account: &Account) -> String {
         words.push(account.user.clone());
     }
     match account.places.as_slice() {
-        [] if words.is_empty() => words.push("Not in use".into()),
+        [] if words.is_empty() => words.push(t("Not in use").into()),
         [] => {}
         [one] => words.push(called(s, one)),
-        [one, more @ ..] => words.push(format!("{} and {} more", called(s, one), more.len())),
+        [one, more @ ..] => words.push(tf!(
+            "{one} and {n} more",
+            one = called(s, one),
+            n = more.len()
+        )),
     }
-    words.join(", ")
+    words.join(t(", "))
 }
 
 /// The identities to sign in with. Those of the same user come first.
@@ -496,7 +505,11 @@ fn identities(s: &Window, l: &'static Look, user: &str) -> Option<El> {
         return s.safe.exists().then(|| {
             pressable(l, "unlock".into(), false)
                 .child(icon(&icons::LOCK, 15.0).color(l.faint))
-                .child(text("Unlock the safe to choose").font(BODY).color(l.text))
+                .child(
+                    text(t("Unlock the safe to choose"))
+                        .font(BODY)
+                        .color(l.text),
+                )
                 .on_press(|s: &mut Window, tx: &mut Tx| s.open_safe_to(Then::Question, tx))
         });
     };
@@ -536,17 +549,17 @@ pub fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El
         .and_then(|whose| identities(s, l, &whose.user));
     let or = known.is_some();
     if let Some(known) = known {
-        body = body.child(labelled(l, "Use an identity", known));
+        body = body.child(labelled(l, t("Use an identity"), known));
     }
     let nobody = account.as_ref().is_some_and(|a| a.user.is_empty());
     if let Some(user) = &question.user {
         let input = TextInput::new(user)
-            .label("User name")
+            .label(t("User name"))
             .on_edit_opt(|s: &mut Window| s.questions.front_mut()?.user.as_mut())
             .on_submit(|s: &mut Window, tx: &mut Tx| tx.focus(s.password_field(), false))
             .build(&l.kit);
         let input = if nobody { input.key(s.first()) } else { input };
-        let label = if or { OR_TYPE } else { "User name" };
+        let label = if or { t(OR_TYPE) } else { t("User name") };
         body = body.child(labelled(l, label, input));
     }
     for (at, (field, edit)) in fields.iter().zip(&question.fields).enumerate() {
@@ -562,8 +575,8 @@ pub fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El
         };
         // The user is right above the password.
         let label = match question.user {
-            Some(_) => "Password",
-            None if or && field.visible => OR_TYPE,
+            Some(_) => t("Password"),
+            None if or && field.visible => t(OR_TYPE),
             None => &field.label,
         };
         body = body.child(labelled(l, label, input));
@@ -575,7 +588,7 @@ pub fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El
         .child(body)
         .footer(buttons(vec![
             cancel(l, no),
-            primary(l, "Continue", false, yes),
+            primary(l, t("Continue"), false, yes),
         ]))
         .build(&l.kit, layer);
 }
@@ -584,7 +597,7 @@ pub fn view(s: &Window, l: &'static Look, offer: &Offer, layer: &mut Vec<El>) {
     let host = offer.whose.host.title();
     let user = offer.whose.user.as_str();
     let account = |id| s.safe.opened_safe().and_then(|safe| safe.account(id));
-    let name = |id| account(id).map_or("the identity", |a| a.name.as_str());
+    let name = |id| account(id).map_or(t("the identity"), |a| a.name.as_str());
     let quiet = |label: &str, act: Act| {
         Button::new(label)
             .variant(ButtonVariant::Ghost)
@@ -595,33 +608,45 @@ pub fn view(s: &Window, l: &'static Look, offer: &Offer, layer: &mut Vec<El>) {
     let mut footer = Vec::new();
     let (title, yes) = match offer.kind {
         Kind::New => {
-            let next = "for next time.";
+            let next = t("for next time.");
             let words = match (offer.whose.host.protocol, user) {
                 // A picture can also be the server's own page to sign in, and nothing tells.
                 (Protocol::Rdp, _) => {
-                    format!("If the {user} desktop on {host} appeared, save it {next}")
+                    tf!(
+                        "If the {user} desktop on {host} appeared, save it {next}",
+                        user,
+                        host,
+                        next
+                    )
                 }
-                (_, "") => format!("Password for {host} accepted. Save it {next}"),
-                _ => format!("{user} signed in to {host}. Save it {next}"),
+                (_, "") => tf!("Password for {host} accepted. Save it {next}", host, next),
+                _ => tf!(
+                    "{user} signed in to {host}. Save it {next}",
+                    user,
+                    host,
+                    next
+                ),
             };
             let input = TextInput::new(&offer.name)
-                .label("Name")
+                .label(t("Name"))
                 .on_edit_opt(|s: &mut Window| s.offered().map(|o| &mut o.name))
                 .on_submit(Window::accept_offer)
                 .build(&l.kit);
-            body =
-                body.child(paragraph(l, &words))
-                    .child(labelled(l, "Name of the identity", input));
+            body = body.child(paragraph(l, &words)).child(labelled(
+                l,
+                t("Name of the identity"),
+                input,
+            ));
             let first = match (s.safe.is_open(), s.safe.exists()) {
                 (true, _) => None,
-                (_, true) => Some("The password safe is unlocked next.".into()),
+                (_, true) => Some(t("The password safe is unlocked next.").into()),
                 _ => Some(
-                    "Identities are stored in a local encrypted safe, which is set up next."
+                    t("Identities are stored in a local encrypted safe, which is set up next.")
                         .to_string(),
                 ),
             };
             body = body.children(first.map(|words: String| paragraph(l, &words)));
-            ("Save this as an identity?".to_owned(), "Save")
+            (t("Save this as an identity?").to_owned(), t("Save"))
         }
         Kind::Change(id) => {
             let others = account(id).map_or(0, |a| {
@@ -630,24 +655,41 @@ pub fn view(s: &Window, l: &'static Look, offer: &Offer, layer: &mut Vec<El>) {
             });
             let others = match others {
                 0 => String::new(),
-                1 => " Used by 1 other server.".into(),
-                n => format!(" Used by {n} other servers."),
+                1 => t(" Used by 1 other server.").into(),
+                n => tf!(" Used by {n} other servers.", n),
             };
             let saved = name(id);
             let words = match offer.whose.host.protocol {
-                Protocol::Rdp => format!(
-                    "If the desktop appeared, the entered password differs from “{saved}”.{others}"
+                Protocol::Rdp => tf!(
+                    "If the desktop appeared, the entered password differs from “{saved}”.{others}",
+                    saved,
+                    others
                 ),
-                _ => format!("{host} accepted a password that differs from “{saved}”.{others}"),
+                _ => tf!(
+                    "{host} accepted a password that differs from “{saved}”.{others}",
+                    host,
+                    saved,
+                    others
+                ),
             };
             body = body.child(paragraph(l, &words));
-            footer.push(quiet("Save as a new one…", Window::save_as_new));
-            (format!("Change the password of “{}”?", name(id)), "Change")
+            footer.push(quiet(t("Save as a new one…"), Window::save_as_new));
+            (
+                tf!("Change the password of “{id}”?", id = name(id)),
+                t("Change"),
+            )
         }
         Kind::Use(id) => {
-            let words = format!("Matches identity “{}”. Assign it to {host}?", name(id));
+            let words = tf!(
+                "Matches identity “{id}”. Assign it to {host}?",
+                id = name(id),
+                host
+            );
             body = body.child(paragraph(l, &words));
-            (format!("Use “{}” for {host}?", name(id)), "Use it")
+            (
+                tf!("Use “{id}” for {host}?", id = name(id), host),
+                t("Use it"),
+            )
         }
     };
     if let Some(error) = &offer.error {
@@ -655,11 +697,11 @@ pub fn view(s: &Window, l: &'static Look, offer: &Offer, layer: &mut Vec<El>) {
     }
     let listed = s.library.host(offer.whose.host.id);
     if footer.is_empty() && listed.is_some_and(|h| !h.safe) {
-        footer.push(quiet("Never for this server", Window::never_offer));
+        footer.push(quiet(t("Never for this server"), Window::never_offer));
     }
     footer.push(rune::el().grow(1.0));
     // It comes up by itself, maybe while someone types. Enter must not save anything then.
-    footer.push(quiet("Not now", Window::close_dialog).key(s.first()));
+    footer.push(quiet(t("Not now"), Window::close_dialog).key(s.first()));
     footer.push(primary(l, yes, false, Window::accept_offer));
     s.frame(&title, 440.0, Window::close_dialog)
         .child(body)

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tty_lang::{t, tf};
 
 use rune::{
     Color, Cursor, El, FileDialogOptions, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec,
@@ -360,7 +361,7 @@ impl Window {
     /// Turns the sidebar from the hosts to the files, or back.
     pub fn toggle_files(&mut self, tx: &mut Tx) {
         let Some(id) = self.files_pane() else {
-            self.say("Connect to a host or container to browse files");
+            self.say(t("Connect to a host or container to browse files"));
             return;
         };
         let on = !(self.settings.sidebar_open && self.shown_files().is_some());
@@ -382,6 +383,7 @@ impl Window {
             let begun = self.panes.values_mut().filter(|p| p.gets_files());
             begun.for_each(|p| p.turns = false);
         }
+        self.look_in_sight();
         self.save_settings();
         self.refocus(tx);
     }
@@ -510,7 +512,7 @@ impl Window {
             return;
         };
         if !panel.transfers.is_empty() {
-            self.say("Copy in progress");
+            self.say(t("Copy in progress"));
             return;
         }
         let (root, there) = (panel.root, panel.folder.clone());
@@ -669,8 +671,8 @@ impl Window {
                     let ask = Dialog::sudo(id, &user, host.title(), asked);
                     s.once_free(id, tx, |s, tx| s.show(ask, tx));
                 }
-                Err(e) if guest => s.say(format!("Root file access failed. {e}")),
-                Err(e) => s.say(format!("sudo file access failed. {e}")),
+                Err(e) if guest => s.say(tf!("Root file access failed. {e}", e)),
+                Err(e) => s.say(tf!("sudo file access failed. {e}", e)),
             }
         });
     }
@@ -734,7 +736,7 @@ impl Window {
                 let lost = panel.folder.is_none() && pane.kept.as_ref() == Some(&folder);
                 let shown = folder.shown();
                 panel.error = Some(match lost {
-                    true => format!("{shown} is no longer accessible. {e}"),
+                    true => tf!("{shown} is no longer accessible. {e}", shown, e),
                     false => format!("{shown}: {e}"),
                 });
                 let back = panel.folder.as_ref().map(RemotePath::to_string);
@@ -830,23 +832,23 @@ impl Window {
         };
         let root = self.panel(id).is_some_and(|p| p.root);
         let options = FileDialogOptions {
-            title: "Download to".into(),
+            title: t("Download to").into(),
             directory: downloads(),
             ..Default::default()
         };
         tx.open_folder(options, move |s: &mut Window, picked, _| match picked {
             Ok(Some(_)) if s.panel(id).is_some_and(|p| p.root != root) => {
-                s.say("Download cancelled: file user changed");
+                s.say(t("Download cancelled: file user changed"));
             }
             Ok(Some(to)) => s.copy(id, Copy::Down { items, to }, Replace::Never),
             Ok(None) => {}
-            Err(e) => s.say(format!("Folder dialog failed. {e}")),
+            Err(e) => s.say(tf!("Folder dialog failed. {e}", e)),
         });
     }
 
     fn pick_uploads(&mut self, id: PaneId, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Upload".into(),
+            title: t("Upload").into(),
             ..Default::default()
         };
         // The folder in sight when this was asked for is the one that is meant.
@@ -857,18 +859,18 @@ impl Window {
                 if s.panel(id).map(place) == meant {
                     s.upload(id, items);
                 } else {
-                    s.say("Upload cancelled: folder changed");
+                    s.say(t("Upload cancelled: folder changed"));
                 }
             }
             Ok(None) => {}
-            Err(e) => s.say(format!("File dialog failed. {e}")),
+            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
         });
     }
 
     fn upload(&mut self, id: PaneId, items: Vec<PathBuf>) {
         match self.panel(id).and_then(|p| p.folder.clone()) {
             Some(to) => self.copy(id, Copy::Up { items, to }, Replace::Never),
-            None => self.say("Upload cancelled: no folder open"),
+            None => self.say(t("Upload cancelled: no folder open")),
         }
     }
 
@@ -904,12 +906,16 @@ impl Window {
         };
         self.link.run(work, move |s, (left, stayed), _| {
             match stayed.first() {
-                None => s.say(format!("Removed partial upload: {}", some_names(&left))),
+                None => s.say(tf!(
+                    "Removed partial upload: {left}",
+                    left = some_names(&left)
+                )),
                 Some((_, why)) => {
                     let still: Vec<_> = stayed.iter().map(|(l, _)| l.clone()).collect();
-                    s.say(format!(
-                        "Remove manually from the server: {}. {why}",
-                        some_names(&still)
+                    s.say(tf!(
+                        "Remove manually from the server: {still}. {why}",
+                        still = some_names(&still),
+                        why
                     ));
                 }
             }
@@ -967,7 +973,7 @@ impl Window {
                 Ok(()) if upload => s.refresh(id),
                 Ok(()) => {
                     if let Copy::Down { to, .. } = &copy {
-                        s.say(format!("Downloaded to {}", to.display()));
+                        s.say(tf!("Downloaded to {to}", to = to.display()));
                     }
                 }
                 Err(Error::Exists(names)) => {
@@ -982,10 +988,10 @@ impl Window {
                             failed,
                             stopped,
                         } => {
-                            let dialog = Dialog::partly("copied", done, &failed, stopped);
+                            let dialog = Dialog::partly(t("copied"), done, &failed, stopped);
                             s.show_in_turn(dialog, tx);
                         }
-                        e => s.say(format!("Not copied. {e}")),
+                        e => s.say(tf!("Not copied. {e}", e)),
                     }
                 }
             }
@@ -1016,7 +1022,7 @@ impl Window {
                     failed,
                     stopped,
                 }) => {
-                    let dialog = Dialog::partly("deleted", done, &failed, stopped);
+                    let dialog = Dialog::partly(t("deleted"), done, &failed, stopped);
                     s.show_in_turn(dialog, tx);
                 }
                 Err(e) => s.say(e.to_string()),
@@ -1052,16 +1058,21 @@ impl Window {
         };
         let title = match items.as_slice() {
             [] => return,
-            [one] => format!("Permissions of {}", one.name),
-            all => format!("Permissions of {} items", all.len()),
+            [one] => tf!("Permissions of {one}", one = one.name),
+            all => tf!("Permissions of {n} items", n = all.len()),
         };
         let first = items[0].mode;
         let same = items.iter().all(|i| i.mode == first);
         let now = first.filter(|_| same);
-        let label = now.map_or("Such as 644".into(), |mode| format!("Now {}", rights(mode)));
+        let label = now.map_or(t("Such as 644").into(), |mode| {
+            tf!("Now {mode}", mode = rights(mode))
+        });
         let value = now.map_or(String::new(), digits);
         let then = Then::Permissions(id, items.into_iter().map(|i| i.path).collect());
-        self.show(Dialog::prompt(&title, &label, &value, "Change", then), tx);
+        self.show(
+            Dialog::prompt(&title, &label, &value, t("Change"), then),
+            tx,
+        );
     }
 
     pub fn delete_remote(&mut self, id: PaneId, items: Vec<Entry>) {
@@ -1082,8 +1093,13 @@ impl Window {
             return;
         }
         let folder = panel.folder.as_ref().map(RemotePath::shown);
-        let who = if panel.root { " as root" } else { "" };
-        let place = format!("{} on {}{who}", folder.unwrap_or_default(), pane.name());
+        let who = if panel.root { t(" as root") } else { "" };
+        let place = tf!(
+            "{folder} on {pane}{who}",
+            folder = folder.unwrap_or_default(),
+            pane = pane.name(),
+            who
+        );
         let prod = self.is_prod(pane);
         self.show(Dialog::delete_files(id, items, &place, prod), tx);
     }
@@ -1093,7 +1109,7 @@ impl Window {
         if let Some(entry) = first {
             let then = Then::RenameFile(id, entry.path);
             self.show(
-                Dialog::prompt("Rename", "Name", &entry.name, "Rename", then),
+                Dialog::prompt(t("Rename"), t("Name"), &entry.name, t("Rename"), then),
                 tx,
             );
         }
@@ -1202,9 +1218,9 @@ fn list_key(id: PaneId) -> String {
 pub fn some_names(left: &[Leftover]) -> String {
     let mut names: Vec<_> = left.iter().take(3).map(|l| l.path.shown()).collect();
     if left.len() > 3 {
-        names.push(format!("and {} more", left.len() - 3));
+        names.push(tf!("and {n} more", n = left.len() - 3));
     }
-    names.join(", ")
+    names.join(t(", "))
 }
 
 fn filter_key(id: PaneId) -> String {
@@ -1214,14 +1230,14 @@ fn filter_key(id: PaneId) -> String {
 /// The field that narrows the folder down, and how much of it is left in sight.
 fn filter(l: &'static Look, id: PaneId, panel: &FilesPanel, width: f32) -> Option<El> {
     let typed = panel.filter.as_ref()?;
-    let close = icon_button(l, "files-filter-close", &icons::CLOSE, "Show all (Esc)")
+    let close = icon_button(l, "files-filter-close", &icons::CLOSE, t("Show all (Esc)"))
         .size(22.0, 22.0)
         .on_press(move |s: &mut Window, tx: &mut Tx| s.close_filter(id, tx));
     // A field does not shrink by itself: it gets the sidebar, less what is around it.
     let field = TextInput::new(typed)
         .plain()
-        .label("Filter this folder")
-        .placeholder("Filter this folder")
+        .label(t("Filter this folder"))
+        .placeholder(t("Filter this folder"))
         .width(Some(width - 72.0))
         .on_edit_opt(move |s: &mut Window| s.panel(id)?.filter.as_mut())
         .on_change(move |s: &mut Window, _| {
@@ -1246,10 +1262,11 @@ fn filter(l: &'static Look, id: PaneId, panel: &FilesPanel, width: f32) -> Optio
         .child(close);
     let hidden = panel.all.len() - panel.entries.len();
     let count = (hidden > 0).then(|| {
-        let words = format!(
-            "{} of {} shown, {hidden} hidden",
-            panel.entries.len(),
-            panel.all.len()
+        let words = tf!(
+            "{n} of {all} shown, {hidden} hidden",
+            n = panel.entries.len(),
+            all = panel.all.len(),
+            hidden
         );
         row().w_full().px(13.0).pb(6.0).child(
             text(words)
@@ -1281,35 +1298,43 @@ pub fn menu(
         if entry.kind == Kind::Folder {
             let path = entry.path.clone();
             menu = menu.item(
-                then("Open", Box::new(move |s, _| s.go(id, path.clone())))
+                then(t("Open"), Box::new(move |s, _| s.go(id, path.clone())))
                     .icon(&icons::FOLDER_OPEN),
             );
         } else {
             let file = entry.clone();
             let edit = move |s: &mut Window, tx: &mut Tx| s.edit_entry(id, &file, tx);
-            menu = menu.item(then("Edit", Box::new(edit)).icon(&icons::PENCIL));
+            menu = menu.item(then(t("Edit"), Box::new(edit)).icon(&icons::PENCIL));
         }
         let path = entry.path.to_string();
         menu = menu
             .item(
-                then("Download…", Box::new(move |s, tx| s.download(id, tx))).icon(&icons::DOWNLOAD),
+                then(t("Download…"), Box::new(move |s, tx| s.download(id, tx)))
+                    .icon(&icons::DOWNLOAD),
             )
             .item(
-                then("Copy path", Box::new(move |_, tx| tx.copy(path.clone()))).icon(&icons::COPY),
+                then(t("Copy path"), Box::new(move |_, tx| tx.copy(path.clone())))
+                    .icon(&icons::COPY),
             )
             .item(
-                then("Rename…", Box::new(move |s, tx| s.ask_rename_file(id, tx)))
-                    .icon(&icons::TEXT_SELECT),
+                then(
+                    t("Rename…"),
+                    Box::new(move |s, tx| s.ask_rename_file(id, tx)),
+                )
+                .icon(&icons::TEXT_SELECT),
             );
     } else if !chosen.is_empty() {
         menu = menu.item(
-            then("Download…", Box::new(move |s, tx| s.download(id, tx))).icon(&icons::DOWNLOAD),
+            then(t("Download…"), Box::new(move |s, tx| s.download(id, tx))).icon(&icons::DOWNLOAD),
         );
     }
     if !chosen.is_empty() {
         let ask = move |s: &mut Window, tx: &mut Tx| s.ask_permissions(id, tx);
-        menu = menu.item(then("Permissions…", Box::new(ask)).icon(&icons::KEY));
-        let delete = then("Delete…", Box::new(move |s, tx| s.ask_delete_files(id, tx)));
+        menu = menu.item(then(t("Permissions…"), Box::new(ask)).icon(&icons::KEY));
+        let delete = then(
+            t("Delete…"),
+            Box::new(move |s, tx| s.ask_delete_files(id, tx)),
+        );
         menu = menu
             .separator()
             .item(delete.icon(&icons::TRASH).danger(true))
@@ -1317,13 +1342,21 @@ pub fn menu(
     }
     let new_folder = move |s: &mut Window, tx: &mut Tx| {
         s.show(
-            Dialog::prompt("New folder", "Name", "", "Create", Then::RemoteFolder(id)),
+            Dialog::prompt(
+                t("New folder"),
+                t("Name"),
+                "",
+                t("Create"),
+                Then::RemoteFolder(id),
+            ),
             tx,
         );
     };
-    menu.item(then("Upload…", Box::new(move |s, tx| s.pick_uploads(id, tx))).icon(&icons::UPLOAD))
-        .item(then("New folder…", Box::new(new_folder)).icon(&icons::FOLDER_PLUS))
-        .item(then("Refresh", Box::new(move |s, _| s.refresh(id))).icon(&icons::REFRESH_CW))
+    menu.item(
+        then(t("Upload…"), Box::new(move |s, tx| s.pick_uploads(id, tx))).icon(&icons::UPLOAD),
+    )
+    .item(then(t("New folder…"), Box::new(new_folder)).icon(&icons::FOLDER_PLUS))
+    .item(then(t("Refresh"), Box::new(move |s, _| s.refresh(id))).icon(&icons::REFRESH_CW))
 }
 
 /// Takes the place of the files until there is something to see of them.
@@ -1343,18 +1376,18 @@ fn not_yet(l: &'static Look, id: PaneId, error: Option<&str>) -> El {
                 .items_center()
                 .role("status")
                 .child(rune_kit::Spinner::new().build(&l.kit))
-                .child(text("Loading files").font(BODY).color(l.muted)),
+                .child(text(t("Loading files")).font(BODY).color(l.muted)),
         ),
         Some(error) => out
             .key("files-failed")
             .child(
-                text(format!("The files did not load. {error}"))
+                text(tf!("The files did not load. {error}", error))
                     .font(SMALL)
                     .color(l.muted)
                     .wrap(),
             )
             .child(
-                Button::new("Try again")
+                Button::new(t("Try again"))
                     .variant(ButtonVariant::Neutral)
                     .on_press(move |s: &mut Window| s.retry_files(id))
                     .build(&l.kit),
@@ -1421,7 +1454,7 @@ pub fn view(
                 .child(
                     row().w_full().padding(8.0).justify_center().child(
                         row().px(10.0).py(5.0).radius(6.0).fill(l.accent).child(
-                            text(format!("Upload to {to}"))
+                            text(tf!("Upload to {to}", to))
                                 .font(SMALL)
                                 .color(l.card)
                                 .truncate(),
@@ -1436,7 +1469,12 @@ pub fn view(
 fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>) -> El {
     let key = |name: &str| format!("files-{name}-{}", id.0);
     let up = panel.folder.as_ref().and_then(RemotePath::parent);
-    let go_up = icon_button(l, key("up"), &icons::ARROW_UP, "Up one folder (Backspace)");
+    let go_up = icon_button(
+        l,
+        key("up"),
+        &icons::ARROW_UP,
+        t("Up one folder (Backspace)"),
+    );
     let go_up = match up {
         Some(up) => go_up.on_press(move |s: &mut Window| s.go(id, up.clone())),
         None => go_up.disabled(true).opacity(0.4),
@@ -1448,13 +1486,17 @@ fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>)
                 .border(1.0, ink)
         };
         let button = match (panel.root, calls) {
-            (true, _) => inked(&icons::SHIELD_CHECK, "Viewing as root. Switch back", l.prod),
+            (true, _) => inked(
+                &icons::SHIELD_CHECK,
+                t("Viewing as root. Switch back"),
+                l.prod,
+            ),
             (false, true) => inked(
                 &icons::SHIELD,
-                "Terminal is root. Open files as root",
+                t("Terminal is root. Open files as root"),
                 l.accent,
             ),
-            (false, false) => icon_button(l, key("sudo"), &icons::SHIELD, "Reopen with sudo"),
+            (false, false) => icon_button(l, key("sudo"), &icons::SHIELD, t("Reopen with sudo")),
         };
         button.on_press(move |s: &mut Window| s.turn_root(id))
     });
@@ -1465,7 +1507,7 @@ fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>)
         .items_center()
         .child(go_up)
         .child(
-            icon_button(l, key("home"), &icons::HOME, "Home folder").on_press(
+            icon_button(l, key("home"), &icons::HOME, t("Home folder")).on_press(
                 move |s: &mut Window| {
                     let home = s
                         .panel(id)
@@ -1477,25 +1519,28 @@ fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>)
             ),
         )
         .child(
-            icon_button(l, key("here"), &icons::LOCATE, "Go to terminal folder")
+            icon_button(l, key("here"), &icons::LOCATE, t("Go to terminal folder"))
                 .on_press(move |s: &mut Window| s.go_to_terminal(id)),
         )
         .child(
-            icon_button(l, key("refresh"), &icons::REFRESH_CW, "Refresh (F5)")
+            icon_button(l, key("refresh"), &icons::REFRESH_CW, t("Refresh (F5)"))
                 .on_press(move |s: &mut Window| s.refresh(id)),
         )
         .child(el().grow(1.0))
         .children(sudo)
         .child(
-            icon_button(l, key("new"), &icons::FOLDER_PLUS, "New folder").on_press(
+            icon_button(l, key("new"), &icons::FOLDER_PLUS, t("New folder")).on_press(
                 move |s: &mut Window, tx: &mut Tx| {
                     let then = Then::RemoteFolder(id);
-                    s.show(Dialog::prompt("New folder", "Name", "", "Create", then), tx);
+                    s.show(
+                        Dialog::prompt(t("New folder"), t("Name"), "", t("Create"), then),
+                        tx,
+                    );
                 },
             ),
         )
         .child(
-            icon_button(l, key("upload"), &icons::UPLOAD, "Upload")
+            icon_button(l, key("upload"), &icons::UPLOAD, t("Upload"))
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.pick_uploads(id, tx)),
         )
 }
@@ -1505,7 +1550,10 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
         l,
         format!("files-find-{}", id.0),
         &icons::SEARCH,
-        crate::keys::shown("Filter this folder (Ctrl+F)", "Filter this folder (⌘F)"),
+        crate::keys::shown(
+            t("Filter this folder (Ctrl+F)"),
+            t("Filter this folder (⌘F)"),
+        ),
     )
     .size(26.0, 26.0)
     .on_press(move |s: &mut Window, tx: &mut Tx| {
@@ -1535,7 +1583,7 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
             text_input(&panel.path, SMALL)
                 .key(format!("files-path-{}", id.0))
                 .wrap_anywhere()
-                .label("Remote path")
+                .label(t("Remote path"))
                 .color(l.muted)
                 .caret_color(l.accent)
                 .grow(1.0)
@@ -1547,14 +1595,14 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
                         .map_or(String::new(), |p| p.path.text.trim().to_owned());
                     match RemotePath::absolute(&typed) {
                         Some(folder) => s.go(id, folder),
-                        None => s.say("Enter an absolute path"),
+                        None => s.say(t("Enter an absolute path")),
                     }
                 }),
         )
         .children(
             panel
                 .loading
-                .then(|| text("Loading…").font(TINY).color(l.faint).role("status")),
+                .then(|| text(t("Loading…")).font(TINY).color(l.faint).role("status")),
         );
     row()
         .w_full()
@@ -1586,10 +1634,10 @@ fn sorting(l: &'static Look, id: PaneId, panel: &FilesPanel) -> El {
         .pb(4.0)
         .gap(12.0)
         .items_center()
-        .child(by("Name", FileSort::Name, "Sort by name"))
+        .child(by(t("Name"), FileSort::Name, t("Sort by name")))
         .child(el().grow(1.0))
-        .child(by("Date", FileSort::Date, "The newest first"))
-        .child(by("Size", FileSort::Size, "The largest first"))
+        .child(by(t("Date"), FileSort::Date, t("The newest first")))
+        .child(by(t("Size"), FileSort::Size, t("The largest first")))
 }
 
 fn list(l: &'static Look, id: PaneId, panel: &FilesPanel) -> El {
@@ -1602,7 +1650,7 @@ fn list(l: &'static Look, id: PaneId, panel: &FilesPanel) -> El {
     };
     let list = col()
         .key(list_key(id))
-        .label("Files")
+        .label(t("Files"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -1622,12 +1670,12 @@ fn list(l: &'static Look, id: PaneId, panel: &FilesPanel) -> El {
         list.child(hint(error.clone()))
     } else if panel.entries.is_empty() && !panel.all.is_empty() {
         let typed = panel.filter.as_ref().map_or("", |f| f.text.as_str());
-        list.child(hint(format!("No match for \u{201c}{typed}\u{201d}")))
+        list.child(hint(tf!("No match for \u{201c}{typed}\u{201d}", typed)))
     } else if panel.entries.is_empty() {
         list.child(hint(if panel.loading {
-            "Loading…".into()
+            t("Loading…").into()
         } else {
-            "Empty folder".into()
+            t("Empty folder").into()
         }))
     } else {
         list.child(
@@ -1749,9 +1797,9 @@ fn transfer(l: &'static Look, id: PaneId, transfer: &Transfer) -> El {
     };
     let number = transfer.id;
     let verb = if transfer.upload {
-        "Uploading"
+        t("Uploading")
     } else {
-        "Downloading"
+        t("Downloading")
     };
     col()
         .key(format!("copy-{number}"))
@@ -1775,12 +1823,16 @@ fn transfer(l: &'static Look, id: PaneId, transfer: &Transfer) -> El {
                         .min_w(0.0),
                 )
                 .child(
-                    text(format!("{} of {}", size(*done), size(*total)))
-                        .font(SMALL)
-                        .color(l.faint),
+                    text(tf!(
+                        "{done} of {total}",
+                        done = size(*done),
+                        total = size(*total)
+                    ))
+                    .font(SMALL)
+                    .color(l.faint),
                 )
                 .child(
-                    icon_button(l, "stop", &icons::CLOSE, "Stop")
+                    icon_button(l, "stop", &icons::CLOSE, t("Stop"))
                         .size(20.0, 20.0)
                         .on_press(move |s: &mut Window, tx: &mut Tx| {
                             if let Some(panel) = s.panel(id) {
@@ -1855,11 +1907,11 @@ pub fn mode_of(typed: &str) -> Option<u32> {
 pub fn age(at: SystemTime) -> String {
     let age = SystemTime::now().duration_since(at).unwrap_or_default();
     match age.as_secs() / 60 {
-        0 => "now".into(),
-        n @ 1..60 => format!("{n} min"),
-        n @ 60..1440 => format!("{} h", n / 60),
-        n @ 1440..525_600 => format!("{} d", n / 1440),
-        n => format!("{} y", n / 525_600),
+        0 => t("now").into(),
+        n @ 1..60 => tf!("{n} min", n),
+        n @ 60..1440 => tf!("{n} h", n = n / 60),
+        n @ 1440..525_600 => tf!("{n} d", n = n / 1440),
+        n => tf!("{n} y", n = n / 525_600),
     }
 }
 
@@ -1867,20 +1919,19 @@ pub fn age(at: SystemTime) -> String {
 fn ago(at: u32) -> String {
     let at = UNIX_EPOCH + Duration::from_secs(at.into());
     let Ok(age) = SystemTime::now().duration_since(at) else {
-        return "changed just now".into();
+        return t("changed just now").into();
     };
-    let minutes = age.as_secs() / 60;
-    let (count, unit) = match minutes {
-        0 => return "changed just now".into(),
-        1..60 => (minutes, "minute"),
-        60..1440 => (minutes / 60, "hour"),
-        1440..525_600 => (minutes / 1440, "day"),
-        _ => (minutes / 525_600, "year"),
-    };
-    format!(
-        "changed {count} {unit}{} ago",
-        if count == 1 { "" } else { "s" }
-    )
+    match age.as_secs() / 60 {
+        0 => t("changed just now").into(),
+        1 => t("changed 1 minute ago").into(),
+        n @ 2..60 => tf!("changed {n} minutes ago", n),
+        60..120 => t("changed 1 hour ago").into(),
+        n @ 120..1440 => tf!("changed {n} hours ago", n = n / 60),
+        1440..2880 => t("changed 1 day ago").into(),
+        n @ 2880..525_600 => tf!("changed {n} days ago", n = n / 1440),
+        525_600..1_051_200 => t("changed 1 year ago").into(),
+        n => tf!("changed {n} years ago", n = n / 525_600),
+    }
 }
 
 #[cfg(test)]

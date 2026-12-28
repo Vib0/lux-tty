@@ -1,6 +1,7 @@
 //! A light editor for text files on a server.
 
 use std::sync::Arc;
+use tty_lang::{t, tf};
 
 use rune::{CaretStyle, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::CodeEditor;
@@ -218,7 +219,7 @@ impl Editor {
 impl Editor {
     fn host_name(&self) -> String {
         let host = self.host.as_ref();
-        host.map_or_else(|| "This computer".into(), |h| h.title().to_owned())
+        host.map_or_else(|| t("This computer").into(), |h| h.title().to_owned())
     }
 }
 
@@ -313,18 +314,17 @@ impl Window {
             let (bytes, stamp) = match result {
                 Ok((bytes, stamp)) => (bytes, Some(stamp)),
                 Err(e) => {
-                    let e = e.to_string();
-                    let rights = !root && e.to_lowercase().contains("permission denied");
+                    let rights = !root && e.is_denied();
                     let hint = if rights {
-                        ". Use the shield button to open as root"
+                        t(". Use the shield button to open as root")
                     } else {
                         ""
                     };
-                    return s.say(format!("{name} was not opened. {e}{hint}"));
+                    return s.say(tf!("{name} was not opened. {e}{hint}", name, e, hint));
                 }
             };
             let Some((form, content)) = Form::read(bytes) else {
-                return s.say(format!("{name} is not a text file. Download it instead"));
+                return s.say(tf!("{name} is not a text file. Download it instead", name));
             };
             // Asked for twice before it was there.
             if let Some(id) = s.open_in(from, &path, root) {
@@ -373,7 +373,7 @@ impl Window {
             editor.search();
             let name = editor.path.name();
             s.versions.keep(place, host, old.0, &old.1);
-            s.say(format!("{name} changed on the server. Reloaded"));
+            s.say(tf!("{name} changed on the server. Reloaded", name));
         });
     }
 
@@ -418,7 +418,10 @@ impl Window {
         editor.closing = false;
         let (from, root, host) = (editor.from, editor.root, editor.host.clone());
         let (inside, user) = (editor.inside.clone(), editor.user.clone());
-        let name = host.as_ref().map_or("the host", |h| h.title()).to_owned();
+        let name = host
+            .as_ref()
+            .map_or(t("the host"), |h| h.title())
+            .to_owned();
         let fits = |pane: &Pane| {
             let same = |a: &Host, b: &Host| {
                 (&a.address, a.port(), &a.jump) == (&b.address, b.port(), &b.jump)
@@ -433,8 +436,9 @@ impl Window {
         let own = self.panes.get(&from).filter(|p| fits(p)).map(|_| from);
         let another = || self.panes.iter().find(|(_, p)| fits(p)).map(|(id, _)| *id);
         let Some(at) = own.or_else(another) else {
-            return self.say(format!(
-                "Not saved: connection lost. Reconnect to {name} as the same user"
+            return self.say(tf!(
+                "Not saved: connection lost. Reconnect to {name} as the same user",
+                name
             ));
         };
         let pane = &self.panes[&at];
@@ -449,8 +453,9 @@ impl Window {
             return self.save_file(id, over);
         }
         if root {
-            return self.say(format!(
-                "Not saved. Reopen {name} files as root (shield), then save"
+            return self.say(tf!(
+                "Not saved. Reopen {name} files as root (shield), then save",
+                name
             ));
         }
         let Some(connection) = connection else { return };
@@ -469,7 +474,7 @@ impl Window {
                     (editor.files, editor.from) = (Some(Arc::new(files)), at);
                     s.save_file(id, over);
                 }
-                Err(e) => s.say(format!("Not saved. {e}")),
+                Err(e) => s.say(tf!("Not saved. {e}", e)),
             }
         });
     }
@@ -545,14 +550,14 @@ impl Window {
                         let work = async move { files.remove(gone).await };
                         s.link.run(work, move |s, result, _| match result {
                             Ok(()) => s.refresh(from),
-                            Err(e) => s.say(format!("Backup copy remains. {e}")),
+                            Err(e) => s.say(tf!("Backup copy remains. {e}", e)),
                         });
                     }
                     if let Some(copy) = copy {
                         let name = copy.name();
                         s.say(match keep {
-                            true => format!("Saved. Old file kept as {name}"),
-                            false => format!("Saved. Old file remains as {name}"),
+                            true => tf!("Saved. Old file kept as {name}", name),
+                            false => tf!("Saved. Old file remains as {name}", name),
                         });
                     }
                 }
@@ -565,7 +570,7 @@ impl Window {
                     s.show(dialog, tx);
                 }
                 Err(e) => {
-                    let words = format!("Not saved. {e}");
+                    let words = tf!("Not saved. {e}", e);
                     if let Error::Unsaved { now, left, .. } = e {
                         editor.stamp = now.or(editor.stamp);
                         editor.left.failed(now.is_some(), left);
@@ -714,19 +719,23 @@ pub fn header(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
         icon_button(l, format!("edit-{name}-{}", id.0), symbol, help).size(26.0, 26.0)
     };
     let state = match (editor.saving, editor.unsaved) {
-        (true, _) => "Saving…",
+        (true, _) => t("Saving…"),
         // Example pictures open files that never came from a server.
-        (false, _) if editor.stamp.is_none() && !cfg!(feature = "demo") => "New file",
-        (false, true) => "Not saved",
+        (false, _) if editor.stamp.is_none() && !cfg!(feature = "demo") => t("New file"),
+        (false, true) => t("Not saved"),
         (false, false) => "",
     };
-    let save = button("save", &icons::SAVE, shown("Save (Ctrl+S)", "Save (⌘S)"));
+    let save = button(
+        "save",
+        &icons::SAVE,
+        shown(t("Save (Ctrl+S)"), t("Save (⌘S)")),
+    );
     let save = match (editor.unsaved || editor.stamp.is_none()) && !editor.saving {
         true => save.on_press(move |s: &mut Window| s.save_file(id, None)),
         false => save.disabled(true).opacity(0.4),
     };
     let earlier = s.versions.has(&editor.place()).then(|| {
-        button("versions", &icons::HISTORY, "Earlier versions")
+        button("versions", &icons::HISTORY, t("Earlier versions"))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.show_versions(Some(id), tx))
     });
     let root = editor
@@ -757,8 +766,12 @@ pub fn header(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
         )
         .child(text(state).font(SMALL).color(l.accent).role("status"))
         .child(
-            button("find", &icons::SEARCH, shown("Find (Ctrl+F)", "Find (⌘F)"))
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.open_find(id, tx)),
+            button(
+                "find",
+                &icons::SEARCH,
+                shown(t("Find (Ctrl+F)"), t("Find (⌘F)")),
+            )
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.open_find(id, tx)),
         )
         .children(earlier)
         .child(save)
@@ -766,7 +779,7 @@ pub fn header(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
             button(
                 "close",
                 &icons::CLOSE,
-                &s.hint("Close", crate::actions::Action::ClosePane),
+                &s.hint(t("Close"), crate::actions::Action::ClosePane),
             )
             .on_press(move |s: &mut Window, tx: &mut Tx| s.close_pane(id, tx)),
         )
@@ -826,12 +839,12 @@ fn bottom(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> Option<E
             let end = if editor.vim.line.is_some() { "▏" } else { "" };
             line.child(say(format!("{}{end}", editor.vim.status())).truncate())
         }
-        (EditorKeys::Nano, Some(number)) => line.child(say(format!("Go to line: {number}▏"))),
+        (EditorKeys::Nano, Some(number)) => line.child(say(tf!("Go to line: {number}▏", number))),
         (EditorKeys::Nano, None) => line.children(HELP.iter().map(|(key, what)| {
             row()
                 .gap(5.0)
                 .child(text(*key).font(SMALL).color(l.accent))
-                .child(text(*what).font(SMALL).color(l.muted))
+                .child(text(t(what)).font(SMALL).color(l.muted))
         })),
     };
     let before = &editor.text.text[..editor.text.focus];

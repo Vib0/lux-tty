@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use tty_lang::t;
 
 use futures_util::FutureExt;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -55,7 +56,7 @@ impl Talk {
         let mut random = [0; 16];
         SystemRandom::new()
             .fill(&mut random)
-            .map_err(|_| Error::Files("There is no randomness".into()))?;
+            .map_err(|_| Error::Files(t("There is no randomness").into()))?;
         let channel = connection.channel().await?;
         channel.exec(true, format!("{before} /bin/sh")).await?;
         let (from, to) = channel.split();
@@ -110,7 +111,7 @@ impl Talk {
                 }
             }
             if out.len() > most {
-                return Err(Error::Files("That is too much to show".into()));
+                return Err(Error::Files(t("That is too much to show").into()));
             }
         };
         let mut rest = Vec::new();
@@ -167,7 +168,7 @@ impl Talk {
 }
 
 fn gone() -> Error {
-    Error::Files("The connection was lost".into())
+    Error::Files(t("The connection was lost").into())
 }
 
 fn find(all: &[u8], part: &[u8]) -> Option<usize> {

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
+use tty_lang::{later, t, tf};
 
 use russh::client::{self, DisconnectReason, Handle, Msg, Session};
 use russh::keys::ssh_key::Algorithm;
@@ -45,8 +46,10 @@ const SFTP_SERVER: &str = "for f in /usr/libexec/openssh /usr/lib/openssh /usr/l
 const READY: &[u8] = b"sftp-ready";
 
 /// Said in the terminal, where the program would be started.
-const NO_WINDOWS: &str = "This server doesn't show graphical programs. It needs \"X11Forwarding yes\" \
-    in its sshd_config, and the program xauth.\r\n";
+const NO_WINDOWS: &str = later(
+    "This server doesn't show graphical programs. It needs \"X11Forwarding yes\" \
+    in its sshd_config, and the program xauth.\r\n",
+);
 
 type AskFn = Arc<dyn Fn(Ask) + Send + Sync>;
 
@@ -83,7 +86,7 @@ pub struct Client {
 fn stuck(through: &str, address: &str, port: u16) -> Error {
     Error::Tunnel {
         through: through.to_owned(),
-        reason: format!("{address} did not answer on port {port}"),
+        reason: tf!("{address} did not answer on port {port}", address, port),
     }
 }
 
@@ -96,10 +99,10 @@ fn no_way(through: &str, address: &str, port: u16, e: Error) -> Error {
         through: through.to_owned(),
         reason: match why {
             ChannelOpenFailure::AdministrativelyProhibited => {
-                "Its SSH server does not allow connections to be passed on (AllowTcpForwarding)"
+                t("Its SSH server does not allow connections to be passed on (AllowTcpForwarding)")
                     .into()
             }
-            _ => format!("No answer from {address}:{port}"),
+            _ => tf!("No answer from {address}:{port}", address, port),
         },
     }
 }
@@ -309,10 +312,10 @@ impl Connection {
         let known = known.filter(|u| !u.is_empty()).unwrap_or(&host.user);
         let user = if known.is_empty() {
             let field = Field {
-                label: "User name".into(),
+                label: t("User name").into(),
                 visible: true,
             };
-            let title = format!("Sign in to {}", host.title());
+            let title = tf!("Sign in to {host}", host = host.title());
             let whose = Whose {
                 host: host.clone(),
                 user: String::new(),
@@ -371,12 +374,12 @@ impl Connection {
         let (address, port) = (host.address.clone(), host.port());
         let unreachable = |reason: String| Error::Unreachable {
             host: match last {
-                true => format!("{address}, port {port}"),
-                false => format!("the jump host {address}, port {port}"),
+                true => tf!("{address}, port {port}", address, port),
+                false => tf!("the jump host {address}, port {port}", address, port),
             },
             reason,
         };
-        let silent = || unreachable("not an SSH server".into());
+        let silent = || unreachable(t("not an SSH server").into());
         let records = Records::read(known_hosts, &address, port).map_err(|e| Error::KeyFile {
             path: known_hosts.to_path_buf(),
             reason: e.to_string(),
@@ -401,7 +404,7 @@ impl Connection {
                 let connecting = async {
                     let places = tokio::net::lookup_host((address.as_str(), port)).await;
                     let places: Vec<_> = places
-                        .map_err(|_| "unknown host name".to_owned())?
+                        .map_err(|_| t("unknown host name").to_owned())?
                         .collect();
                     let stream = TcpStream::connect(&*places).await;
                     let stream = stream.map_err(|e| unreached(&e))?;
@@ -410,7 +413,7 @@ impl Connection {
                 };
                 let stream = timeout(CONNECT_TIME, connecting)
                     .await
-                    .unwrap_or_else(|_| Err("no answer".into()))
+                    .unwrap_or_else(|_| Err(t("no answer").into()))
                     .map_err(unreachable)?;
                 let greeting = client::connect_stream(config, stream, client);
                 greeted(GREET_TIME, greeting, &asking, silent).await?
@@ -494,7 +497,7 @@ impl Connection {
             let _ = output.send(FromProgram::Output(text)).await;
         }
         if !windows {
-            let text = NO_WINDOWS.as_bytes().to_vec();
+            let text = t(NO_WINDOWS).as_bytes().to_vec();
             let _ = output.send(FromProgram::Output(text)).await;
         }
 
@@ -506,7 +509,7 @@ impl Connection {
                 let bytes = match message {
                     ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => data,
                     ChannelMsg::Failure => {
-                        end = Some(End::Lost("The server did not start a shell".into()));
+                        end = Some(End::Lost(t("The server did not start a shell").into()));
                         break;
                     }
                     ChannelMsg::ExitStatus { exit_status } => {
@@ -514,7 +517,10 @@ impl Connection {
                         continue;
                     }
                     ChannelMsg::ExitSignal { signal_name, .. } => {
-                        end = Some(End::Lost(format!("Ended by {signal_name:?}")));
+                        end = Some(End::Lost(tf!(
+                            "Ended by {signal_name}",
+                            signal_name = format!("{signal_name:?}")
+                        )));
                         continue;
                     }
                     ChannelMsg::Close => break,
@@ -531,7 +537,7 @@ impl Connection {
             connection.terminals().open.retain(|n| *n != number);
             let lost = || {
                 let why = notes(&connection.notes).lost.clone();
-                End::Lost(why.unwrap_or_else(|| "The connection was closed".into()))
+                End::Lost(why.unwrap_or_else(|| t("The connection was closed").into()))
             };
             let _ = output
                 .send(FromProgram::Ended(end.unwrap_or_else(lost)))
@@ -593,27 +599,34 @@ impl Connection {
     /// The script goes in as input, so the user's own shell never has to read it.
     pub async fn script(&self, script: &str) -> Result<String, Error> {
         let work = async {
-            let mut channel = self.server().channel_open_session().await?;
-            channel.exec(true, "/bin/sh").await?;
-            channel.data(script.as_bytes()).await?;
-            channel.eof().await?;
-            let mut out = Vec::new();
-            while let Some(message) = channel.wait().await {
-                match message {
-                    ChannelMsg::Data { data } => out.extend_from_slice(&data),
-                    ChannelMsg::Failure | ChannelMsg::Close => break,
-                    _ => {}
-                }
-                if out.len() > SCRIPT_OUTPUT {
-                    break;
-                }
-            }
+            let mut channel = self.channel().await?;
+            let out = said(&mut channel, script).await;
             let _ = channel.close().await;
-            Ok(String::from_utf8_lossy(&out).into_owned())
+            out
         };
         timeout(SCRIPT_TIME, work)
             .await
-            .map_err(|_| Error::Files("The server did not answer in time".into()))?
+            .map_err(|_| slow_answer())?
+    }
+
+    /// The same for something small that is asked often. The channel is closed when `time` is up,
+    /// also one that the server only opens later, as it allows just a few at once.
+    pub async fn short_script(
+        self: &Arc<Self>,
+        script: &'static str,
+        time: Duration,
+    ) -> Result<String, Error> {
+        let connection = self.clone();
+        let work = tokio::spawn(async move {
+            let mut channel = connection.channel().await?;
+            let out = timeout(time, said(&mut channel, script)).await;
+            let _ = channel.close().await;
+            out.map_err(|_| slow_answer())?
+        });
+        match timeout(time, work).await {
+            Ok(done) => done.map_err(|_| Error::Cancelled)?,
+            Err(_) => Err(slow_answer()),
+        }
     }
 
     pub(crate) async fn channel(&self) -> Result<Channel<Msg>, Error> {
@@ -716,10 +729,10 @@ impl Connection {
         }
         let last = said.lines().map(str::trim).rfind(|l| !l.is_empty());
         Err(Error::Files(match last {
-            _ if !answered => "sudo did not answer in time".into(),
-            Some(l) if l.contains("not found") => "There is no sudo on this server".into(),
+            _ if !answered => t("sudo did not answer in time").into(),
+            Some(l) if l.contains("not found") => t("There is no sudo on this server").into(),
             Some(last) => last.into(),
-            None => "The server did not open its files with sudo".into(),
+            None => t("The server did not open its files with sudo").into(),
         }))
     }
 
@@ -747,6 +760,29 @@ async fn ask_for_windows(channel: &mut Channel<Msg>, gate: &Gate) -> Result<bool
 /// A command for `/bin/sh`, whatever the user's own shell is.
 pub(crate) fn sh(command: &str) -> String {
     format!("/bin/sh -c '{}'", command.replace('\'', "'\\''"))
+}
+
+fn slow_answer() -> Error {
+    Error::Files(t("The server did not answer in time").into())
+}
+
+/// What `/bin/sh` prints when it gets this script as input.
+async fn said(channel: &mut Channel<Msg>, script: &str) -> Result<String, Error> {
+    channel.exec(true, "/bin/sh").await?;
+    channel.data(script.as_bytes()).await?;
+    channel.eof().await?;
+    let mut out = Vec::new();
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { data } => out.extend_from_slice(&data),
+            ChannelMsg::Failure | ChannelMsg::Close => break,
+            _ => {}
+        }
+        if out.len() > SCRIPT_OUTPUT {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 impl Drop for Connection {

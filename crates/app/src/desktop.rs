@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use tty_lang::{t, tf};
 
 use rune::{
     Cursor, CursorImage, Drag, El, Key, KeyEvent, MagnifyEvent, Phase, Pixels, PointerButton,
@@ -99,22 +100,26 @@ impl Fault {
         match self {
             Fault::Ssh(e) => explain(e),
             Fault::Here(port, e) => (
-                "Can't connect".into(),
-                format!("Port {port} of this computer: {}.", tty_ssh::unreached(e)),
+                t("Can't connect").into(),
+                tf!(
+                    "Port {port} of this computer: {e}.",
+                    port,
+                    e = tty_ssh::unreached(e)
+                ),
             ),
             Fault::Vnc(tty_vnc::Error::Cancelled) => explain(&tty_ssh::Error::Cancelled),
             Fault::Vnc(e @ tty_vnc::Error::Password(_)) => {
-                ("Not signed in".into(), sentence(e.to_string()))
+                (t("Not signed in").into(), sentence(e.to_string()))
             }
-            Fault::Vnc(e) => ("No desktop".into(), sentence(e.to_string())),
+            Fault::Vnc(e) => (t("No desktop").into(), sentence(e.to_string())),
         }
     }
 }
 
 fn sentence(words: String) -> String {
-    match words.ends_with(['.', '!', '?']) {
+    match words.ends_with(['.', '!', '?', '。', '！', '？']) {
         true => words,
-        false => words + ".",
+        false => tf!("{words}.", words),
     }
 }
 
@@ -192,11 +197,11 @@ impl<A: Fn(Ask) + Clone + Send + Sync + 'static> Call<A> {
             }
             let (answer, typed) = oneshot::channel();
             let field = Field {
-                label: "VNC password".into(),
+                label: t("VNC password").into(),
                 visible: false,
             };
             ask(Ask::Secrets {
-                title: format!("Sign in to {}", host.title()),
+                title: tf!("Sign in to {host}", host = host.title()),
                 note,
                 said: None,
                 fields: vec![field],
@@ -217,7 +222,7 @@ impl Window {
     pub fn connect_desktop(&mut self, id: PaneId, host: Host) {
         let tunnel = match self.library.tunnel(&host) {
             Ok(tunnel) => tunnel,
-            Err(reason) => return self.fail(id, "Can't connect".into(), reason),
+            Err(reason) => return self.fail(id, t("Can't connect").into(), reason),
         };
         let Some(known_hosts) = self.known_hosts(id) else {
             return;
@@ -372,7 +377,7 @@ impl Window {
         } else if pane.and_then(Pane::remote_link).is_some() {
             self.tell_remote(tty_rdp::Order::Delete);
         } else {
-            self.say("Only for remote desktops");
+            self.say(t("Only for remote desktops"));
         }
     }
 
@@ -381,10 +386,10 @@ impl Window {
         let desktop = self.focused_pane().and_then(|p| p.desktop.as_ref());
         let copied = desktop.and_then(|d| d.copied.get());
         let Some(copied) = copied.filter(|text| !text.is_empty()) else {
-            return self.say("Remote clipboard is empty");
+            return self.say(t("Remote clipboard is empty"));
         };
         tx.copy(copied);
-        self.say("Remote clipboard copied");
+        self.say(t("Remote clipboard copied"));
     }
 
     /// Text goes in key by key. A desktop's clipboard only knows Western letters.
@@ -393,13 +398,14 @@ impl Window {
             return;
         };
         if text.chars().count() > MOST_TYPED {
-            return self.say(format!(
-                "Text too long to type. Maximum {MOST_TYPED} characters"
+            return self.say(tf!(
+                "Text too long to type. Maximum {MOST_TYPED} characters",
+                MOST_TYPED
             ));
         }
         link.type_text(text.replace("\r\n", "\n"));
         if text.len() > LONG_TEXT {
-            self.say("Typing… Escape stops");
+            self.say(t("Typing… Escape stops"));
         }
     }
 
@@ -626,15 +632,17 @@ pub fn describe(host: &Host) -> String {
         return host.target();
     }
     match host.jump.as_str() {
-        "" if tty_core::is_here(&host.address) => format!("{}, on this computer", host.target()),
-        "" => format!("{}, through SSH", host.target()),
-        jump => format!("{}, through {jump}", host.target()),
+        "" if tty_core::is_here(&host.address) => {
+            tf!("{target}, on this computer", target = host.target())
+        }
+        "" => tf!("{target}, through SSH", target = host.target()),
+        jump => tf!("{target}, through {jump}", target = host.target(), jump),
     }
 }
 
 /// What the host's dialog says about VNC.
 pub fn advice() -> String {
-    "VNC is unencrypted and only connects through SSH (the host itself or a jump host). The server can recover the first 8 password characters: do not reuse it.".to_string()
+    t("VNC is unencrypted and only connects through SSH (the host itself or a jump host). The server can recover the first 8 password characters: do not reuse it.").to_string()
 }
 
 #[cfg(feature = "demo")]

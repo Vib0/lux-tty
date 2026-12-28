@@ -1,11 +1,28 @@
 //! What runs on the hosts: looking for it, and opening a terminal in it.
 
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
 use rune::{Icon, Tx};
-use tty_core::{Found, Guest, GuestKind, Host, HostId, LOOK, Protocol, read_look};
+use tty_core::{
+    Found, Guest, GuestKind, Host, HostId, LOOK_AT_SESSIONS, Mux, MuxSession, Protocol,
+    look_without, read_look, read_sessions,
+};
+use tty_lang::{t, tf};
 
 use crate::dialogs::{Dialog, Then};
 use crate::icons;
-use crate::state::{Source, Window};
+use crate::layout::PaneId;
+use crate::pace::{Lists, Look, Pace};
+use crate::state::{Pane, Run, Source, Window};
+
+/// Until what a line does can be seen.
+const AFTER_LINE: Duration = Duration::from_millis(1500);
+const AFTER_END: Duration = Duration::from_millis(300);
+/// The longest that the connection of a closed tab waits for its last look.
+const LONGEST_KEPT: Duration = Duration::from_secs(6);
+/// A host that takes longer to list its sessions is left alone for a while.
+const SHORT_LOOK: Duration = Duration::from_secs(8);
 
 /// Names a guest across looks at its host.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,6 +47,42 @@ impl GuestId {
     }
 }
 
+/// Names a session across looks at its host.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MuxId {
+    pub host: HostId,
+    mux: Mux,
+    id: String,
+}
+
+impl MuxId {
+    pub fn new(host: HostId, session: &MuxSession) -> MuxId {
+        MuxId {
+            host,
+            mux: session.mux,
+            id: session.id().to_owned(),
+        }
+    }
+
+    /// For the element that shows it.
+    pub fn key(&self) -> String {
+        format!("mux-{}-{:?}-{}", self.host.0, self.mux, self.id)
+    }
+}
+
+pub fn session_fits(session: &MuxSession, words: &[String]) -> bool {
+    let text = format!("{} {}", session.name, session.mux.name()).to_lowercase();
+    words.iter().all(|w| text.contains(w))
+}
+
+pub fn session_symbol(session: &MuxSession) -> &'static Icon {
+    let own = match session.mux {
+        Mux::Screen => &icons::WINDOW,
+        _ => &icons::GRID,
+    };
+    crate::logos::of(session.mux.name()).unwrap_or(own)
+}
+
 pub fn symbol(guest: &Guest) -> &'static Icon {
     match guest.kind {
         GuestKind::Lxc => crate::logos::of(&guest.about).unwrap_or(&icons::BOX),
@@ -41,10 +94,10 @@ pub fn symbol(guest: &Guest) -> &'static Icon {
 /// What a guest is, in a few words.
 pub fn describe(guest: &Guest) -> String {
     let kind = match guest.kind {
-        GuestKind::Lxc => format!("Proxmox container {}", guest.id()),
-        GuestKind::Vm => format!("Proxmox VM {}", guest.id()),
-        GuestKind::Podman => "Podman container".into(),
-        GuestKind::Docker => "Docker container".into(),
+        GuestKind::Lxc => tf!("Proxmox container {id}", id = guest.id()),
+        GuestKind::Vm => tf!("Proxmox VM {id}", id = guest.id()),
+        GuestKind::Podman => t("Podman container").into(),
+        GuestKind::Docker => t("Docker container").into(),
     };
     match guest.about.as_str() {
         "" => kind,
@@ -65,6 +118,48 @@ impl Window {
     pub fn guest(&self, id: &GuestId) -> Option<&Guest> {
         let mut guests = self.found(id.host)?.guests.iter();
         guests.find(|g| g.kind == id.kind && g.id() == id.id)
+    }
+
+    pub fn mux_session(&self, id: &MuxId) -> Option<&MuxSession> {
+        let mut sessions = self.found(id.host)?.sessions.iter();
+        sessions.find(|s| s.mux == id.mux && s.id() == id.id)
+    }
+
+    /// The first session with all the words in it, in the order of the hosts.
+    pub fn session_with(&self, query: &str) -> Option<MuxId> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let hosts = self.library.search("").into_iter();
+        let first = |host: &Host| {
+            let mut sessions = self.finds.of(host)?.sessions.iter();
+            let found = sessions.find(|s| session_fits(s, &words))?;
+            Some(MuxId::new(host.id, found))
+        };
+        hosts.filter_map(first).next().filter(|_| !words.is_empty())
+    }
+
+    /// The tab that is attached to a session, or about to be.
+    pub fn attached_to(&self, id: &MuxId) -> Option<PaneId> {
+        let is_it = |p: &Pane| match &p.source {
+            Source::Mux(host, m) => {
+                let over = matches!(p.run, Run::Ended(_) | Run::Failed { .. });
+                !over && MuxId::new(host.id, m) == *id
+            }
+            _ => false,
+        };
+        let mut panes = self.panes.iter();
+        panes.find(|(_, p)| is_it(p)).map(|(id, _)| *id)
+    }
+
+    /// Attaches to a session in a new tab, or goes to the one that is.
+    pub fn open_mux_session(&mut self, id: &MuxId, tx: &mut Tx) {
+        if let Some(pane) = self.attached_to(id) {
+            return self.focus_pane(pane, tx);
+        }
+        let (Some(host), Some(session)) = (self.library.host(id.host), self.mux_session(id)) else {
+            return;
+        };
+        let source = Source::Mux(Box::new(host.clone()), Box::new(session.clone()));
+        self.open_tab(source, tx);
     }
 
     /// Guests with all the words in them, with their hosts.
@@ -98,9 +193,9 @@ impl Window {
         let (Some(host), Some(guest)) = (self.library.host(id.host), self.guest(id)) else {
             return;
         };
-        let (value, label) = (host.start_in(guest), "Startup command");
+        let (value, label) = (host.start_in(guest), t("Startup command"));
         let then = Then::ContainerStart(id.clone());
-        let dialog = Dialog::prompt(&guest.name, label, value, "Save", then);
+        let dialog = Dialog::prompt(&guest.name, label, value, t("Save"), then);
         self.show(dialog, tx);
     }
 
@@ -129,7 +224,7 @@ impl Window {
         };
         self.look_loud = Some(id);
         if self.shared_connection(&host).is_some() {
-            self.look_at(id);
+            self.look_now(id);
         } else {
             self.open(host, tx);
         }
@@ -142,48 +237,182 @@ impl Window {
             .host(host.id)
             .is_some_and(|h| h.target() == host.target());
         if kept && (self.settings.look_for_guests || self.look_loud == Some(host.id)) {
-            self.look_at(host.id);
+            self.look_now(host.id);
         }
     }
 
-    /// Asks a connected host what runs on it.
-    fn look_at(&mut self, id: HostId) {
-        let Some(host) = self.library.host(id).cloned() else {
-            return;
-        };
-        let Some(connection) = self.shared_connection(&host) else {
-            return;
-        };
-        if host.protocol != Protocol::Ssh || !self.looking.insert(id) {
+    fn look_now(&mut self, id: HostId) {
+        self.paces.entry(id).or_default().ask(Instant::now());
+        self.look_when_due(id);
+    }
+
+    /// Looks again by itself at a host that is connected, not more often than [`Pace`] lets it.
+    pub fn look_soon(&mut self, id: HostId, wait: Duration) {
+        let host = self.library.host(id);
+        let connected = host.is_some_and(|h| self.shared_connection(h).is_some());
+        if self.settings.look_for_guests && connected {
+            let pace = self.paces.entry(id).or_default();
+            pace.want(Instant::now() + wait);
+            self.look_when_due(id);
+        }
+    }
+
+    /// The same for the hosts whose lists are in sight.
+    pub fn look_in_sight(&mut self) {
+        if !self.settings.sidebar_open {
             return;
         }
-        let work = async move { connection.script(LOOK).await };
+        let shown = self.files_pane().filter(|_| self.is_files_in_sight());
+        let panes = self.panes.iter();
+        let panes = panes.filter(|(id, p)| match shown {
+            Some(shown) => **id == shown,
+            None => p.connection.is_some(),
+        });
+        let hosts: BTreeSet<HostId> = panes.filter_map(|(_, p)| Some(p.host()?.id)).collect();
+        for id in hosts {
+            self.look_soon(id, Duration::ZERO);
+        }
+    }
+
+    /// After Enter or Ctrl+D in the terminals `panes`, which may start or end something.
+    pub fn look_after_line(&mut self, panes: &[PaneId]) {
+        for id in panes {
+            if let Some(Source::Remote(host) | Source::Mux(host, _)) =
+                self.panes.get(id).map(|p| &p.source)
+            {
+                self.look_soon(host.id, AFTER_LINE);
+            }
+        }
+    }
+
+    /// Called before a terminal lets go of its connection. A session that ended, or was started
+    /// just before, is still looked for, as there may be no connection later.
+    pub fn look_at_end(&mut self, id: PaneId) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let (host, is_session) = match &pane.source {
+            Source::Mux(host, _) => (host.id, true),
+            Source::Remote(host) => (host.id, false),
+            _ => return,
+        };
+        let connection = pane.connection.clone().filter(|c| !c.is_closed());
+        let wanted = self.paces.get(&host).is_some_and(Pace::is_wanted);
+        let Some(connection) = connection.filter(|_| is_session || wanted) else {
+            return;
+        };
+        self.look_soon(host, AFTER_END);
+        if let Some(pace) = self.paces.get_mut(&host)
+            // Without a time, one is under way.
+            && pace.next().is_none_or(|(at, _)| at < Instant::now() + LONGEST_KEPT)
+        {
+            pace.kept = Some(connection);
+        }
+    }
+
+    /// Looks if it is time to, or sets a timer for when it is.
+    fn look_when_due(&mut self, id: HostId) {
+        let now = Instant::now();
+        let Some(pace) = self.paces.get_mut(&id) else {
+            return;
+        };
+        if let Some((look, skips)) = pace.begin(now) {
+            return self.look_at(id, look, skips);
+        }
+        let Some((at, _)) = pace.next() else { return };
+        if at > now + LONGEST_KEPT {
+            pace.kept = None;
+        }
+        if pace.timer.is_some_and(|timer| timer <= at) {
+            return;
+        }
+        pace.timer = Some(at);
+        let wait = async move { tokio::time::sleep_until(at.into()).await };
+        self.link.run(wait, move |s, (), tx| {
+            tx.live_only();
+            if let Some(pace) = s.paces.get_mut(&id) {
+                pace.timer = None;
+            }
+            s.look_when_due(id);
+        });
+    }
+
+    /// Asks a connected host what runs on it. This never opens a connection.
+    fn look_at(&mut self, id: HostId, look: Look, skips: bool) {
+        let kept = self.paces.get_mut(&id).and_then(|p| p.kept.take());
+        let host = self.library.host(id).cloned();
+        let host = host.filter(|h| h.protocol == Protocol::Ssh);
+        let connection = host.as_ref().and_then(|h| self.shared_connection(h));
+        let (Some(host), Some(connection)) = (host, connection.or(kept)) else {
+            if let Some(pace) = self.paces.get_mut(&id) {
+                pace.give_up();
+            }
+            return;
+        };
+        if look == Look::Sessions {
+            let work = async move {
+                let said = connection.short_script(LOOK_AT_SESSIONS, SHORT_LOOK).await;
+                said.ok().and_then(|text| read_sessions(&text))
+            };
+            self.link.run(work, move |s, sessions, _| {
+                let pace = s.paces.entry(id).or_default();
+                match sessions {
+                    Some(sessions) => {
+                        pace.saw_sessions(sessions.has_program);
+                        // Its address may have changed meanwhile.
+                        let same = |h: &Host| h.target() == host.target();
+                        if s.library.host(id).is_some_and(same)
+                            && s.finds.put_sessions(&host, sessions)
+                        {
+                            s.save_finds();
+                        }
+                    }
+                    None => pace.failed(Instant::now()),
+                }
+                s.look_when_due(id);
+            });
+            return;
+        }
+        let refused = self.finds.of(&host).filter(|_| skips);
+        let skipped = refused.map_or_else(Vec::new, |f| f.refused.clone());
+        let script = look_without(&skipped);
+        let work = async move { connection.script(&script).await };
         self.link.run(work, move |s, result, _| {
-            s.looking.remove(&id);
             let loud = s.look_loud == Some(id);
             if loud {
                 s.look_loud = None;
             }
             let title = host.title();
-            let news = match result.map(|text| read_look(&text)) {
+            let found = result.map(|text| read_look(&text));
+            let pace = s.paces.entry(id).or_default();
+            match &found {
+                Ok(Some(found)) if found.listed => pace.saw_all(Lists::Some),
+                Ok(Some(found)) if found.refused.is_empty() && skipped.is_empty() => {
+                    pace.saw_all(Lists::None);
+                }
+                Ok(Some(_)) => pace.saw_all(Lists::Refused),
+                _ => pace.failed(Instant::now()),
+            }
+            let news = match found {
                 Ok(Some(found)) => {
                     let news = summary(title, &found);
-                    s.keep_found(&host, found);
+                    s.keep_found(&host, found, &skipped);
                     news
                 }
-                Ok(None) => format!("{title}: no container or VM list"),
-                Err(e) => format!("Check of {title} failed. {e}"),
+                Ok(None) => tf!("{title}: no container or VM list", title),
+                Err(e) => tf!("Check of {title} failed. {e}", title, e),
             };
             if loud {
                 s.say(news);
             }
+            s.look_when_due(id);
         });
     }
 
-    pub fn keep_found(&mut self, host: &Host, found: Found) {
+    /// `skipped` are the programs that were not asked, as they had refused before.
+    pub fn keep_found(&mut self, host: &Host, found: Found, skipped: &[String]) {
         // It may have been deleted meanwhile. If it was changed, this shows with its old address.
-        if self.library.host(host.id).is_some() {
-            self.finds.put(host, found);
+        if self.library.host(host.id).is_some() && self.finds.put(host, found, skipped) {
             self.save_finds();
         }
     }
@@ -191,19 +420,254 @@ impl Window {
 
 pub fn summary(title: &str, found: &Found) -> String {
     let count = found.guests.len();
+    let sessions = found.sessions.len();
     let found_some = match count {
-        0 => format!("No containers or VMs on {title}"),
-        1 => format!("Found 1 container or VM on {title}"),
-        _ => format!("Found {count} containers and VMs on {title}"),
+        0 if sessions == 1 => tf!("Found 1 session on {title}", title),
+        0 if sessions > 1 => tf!("Found {sessions} sessions on {title}", sessions, title),
+        0 => tf!("No containers or VMs on {title}", title),
+        1 => tf!("Found 1 container or VM on {title}", title),
+        _ => tf!("Found {count} containers and VMs on {title}", count, title),
     };
     match refusal(found) {
-        Some(refusal) => format!("{found_some}. {refusal}"),
+        Some(refusal) => tf!("{found_some}. {refusal}", found_some, refusal),
         None => found_some,
     }
 }
 
 /// Which programs kept their list to themselves.
 pub fn refusal(found: &Found) -> Option<String> {
-    let names = found.refused.join(" and ");
-    (!names.is_empty()).then(|| format!("No {names} list for this user"))
+    let names = found.refused.join(t(" and "));
+    (!names.is_empty()).then(|| tf!("No {names} list for this user", names))
+}
+
+/// Against a real server, tmux and screen, and a `docker` made here that prints what it is told.
+#[cfg(all(test, unix, feature = "demo"))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::Arc;
+
+    use rune::{App, AppSpec, Env, KeyEvent, Runtime};
+    use tty_core::NAME;
+    use tty_session::Size;
+    use tty_ssh::{Ask, Connection};
+
+    use super::*;
+    use crate::layout::Layout;
+    use crate::state::Link;
+
+    struct Server(Child);
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn has(program: &str, arg: &str) -> bool {
+        Command::new(program).arg(arg).output().is_ok()
+    }
+
+    fn mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn serve(dir: &Path) -> (Server, Host) {
+        for key in ["host_key", "key"] {
+            let mut keygen = Command::new("ssh-keygen");
+            let keygen = keygen.args(["-qt", "ed25519", "-N", "", "-f"]);
+            assert!(keygen.arg(dir.join(key)).status().unwrap().success());
+        }
+        fs::create_dir(dir.join("bin")).unwrap();
+        fs::create_dir(dir.join("screens")).unwrap();
+        mode(&dir.join("screens"), 0o700);
+        let d = dir.display();
+        let docker = format!(
+            "#!/bin/sh\n[ \"$1\" = ps ] || exit 0\necho >> {d}/calls\ncat {d}/containers\n"
+        );
+        fs::write(dir.join("bin/docker"), docker).unwrap();
+        mode(&dir.join("bin/docker"), 0o755);
+        fs::write(dir.join("calls"), "").unwrap();
+        fs::write(
+            dir.join("containers"),
+            "0123456789ab|db|postgres|Up 1 day\n",
+        )
+        .unwrap();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+        let port = free.unwrap().port();
+        let config = format!(
+            "ListenAddress 127.0.0.1:{port}\nHostKey {d}/host_key\nAuthorizedKeysFile {d}/key.pub\n\
+             PidFile none\nStrictModes no\nUsePAM no\nPermitRootLogin yes\n\
+             Subsystem sftp internal-sftp\n\
+             SetEnv PATH={d}/bin:/usr/bin:/bin TMUX_TMPDIR={d} SCREENDIR={d}/screens\n"
+        );
+        fs::write(dir.join("config"), config).unwrap();
+        let _ = fs::create_dir_all("/run/sshd");
+        let server = Command::new("/usr/sbin/sshd")
+            .args(["-D", "-e", "-f"])
+            .arg(dir.join("config"))
+            .stderr(Stdio::null())
+            .spawn();
+        let server = Server(server.unwrap());
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let me = Command::new("id").arg("-un").output().unwrap().stdout;
+        let host = Host {
+            name: "one".into(),
+            address: "127.0.0.1".into(),
+            port,
+            user: String::from_utf8(me).unwrap().trim().into(),
+            key_file: dir.join("key").display().to_string(),
+            ..Host::default()
+        };
+        (server, host)
+    }
+
+    fn until(run: &mut Runtime<Window>, what: &str, secs: u64, is: impl Fn(&Window) -> bool) {
+        let begin = Instant::now();
+        while !is(&run.state) {
+            let found: Vec<_> = run.state.library.search("").into_iter().cloned().collect();
+            let found: Vec<_> = found.iter().map(|h| run.state.finds.of(h)).collect();
+            assert!(begin.elapsed().as_secs() < secs, "no {what}: {found:?}");
+            run.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn line(run: &mut Runtime<Window>, id: PaneId, text: &str) {
+        let session = run.state.panes[&id].session.as_ref().unwrap();
+        session.text(text.into());
+        run.update(move |s, tx| {
+            let enter = KeyEvent {
+                key: rune::Key::Enter,
+                mods: rune::Mods::NONE,
+            };
+            assert!(s.term_key(id, &enter, tx));
+        });
+    }
+
+    #[test]
+    fn lists_stay_fresh_while_a_host_is_connected() {
+        if !has("/usr/sbin/sshd", "-V") || !has("tmux", "-V") || !has("screen", "-v") {
+            eprintln!("skipped: no sshd, tmux or screen");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, host) = serve(dir.path());
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut s = Window::new(link, None);
+        let host = {
+            s.library.put(host);
+            s.library.by_title("one").unwrap().clone()
+        };
+        let ask = |ask| match ask {
+            Ask::NewHost { answer, .. } => _ = answer.send(true),
+            Ask::Account { answer, .. } => _ = answer.send(None),
+            _ => {}
+        };
+        let known = dir.path().join("known_hosts");
+        let opening = Connection::open(vec![host.clone()], known, None, ask);
+        let connection = Arc::new(threads.block_on(opening).unwrap());
+        let cells = Size {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let shell = connection.terminal(None, cells);
+        let (wire, _) = threads.block_on(shell).unwrap();
+        let first = s.add_pane(Source::Remote(Box::new(host.clone())));
+        let tab = s.new_tab(Layout::Pane(first), first);
+        s.tabs.push(tab);
+        let pane = s.panes.get_mut(&first).unwrap();
+        pane.size = Some(cells);
+        pane.connection = Some(connection);
+        s.attach(first, wire);
+        let mut run = app.with_state(s).headless_runtime(size, Env::default());
+
+        let names = |s: &Window| -> Vec<String> {
+            let found = s.finds.of(&s.library.by_title("one").unwrap().clone());
+            let sessions = found.map_or(&[][..], |f| &f.sessions);
+            sessions.iter().map(|m| m.name.clone()).collect()
+        };
+        let calls = || fs::read_to_string(dir.path().join("calls")).unwrap().len();
+        let up = |s: &Window| {
+            let found = s.finds.of(&s.library.by_title("one").unwrap().clone());
+            found.is_some_and(|f| f.guests.iter().any(|g| g.running))
+        };
+        // Before anyone signed in through Lux, nothing is known.
+        run.update({
+            let host = host.clone();
+            move |s, _| s.look_after_sign_in(&host)
+        });
+        until(&mut run, "container", 10, up);
+        assert_eq!((names(&run.state).len(), calls()), (0, 1));
+
+        let begin = Instant::now();
+        line(&mut run, first, "tmux new-session -d -s work");
+        until(&mut run, "tmux session", 9, |s| names(s) == ["work"]);
+        fs::write(
+            dir.path().join("containers"),
+            "0123456789ab|db|postgres|Exited (0) 1 second ago\n",
+        )
+        .unwrap();
+        line(&mut run, first, "screen -dmS logs");
+        until(&mut run, "screen session", 9, |s| {
+            names(s) == ["work", "logs"]
+        });
+        // The container is looked at less often, and shows as stopped then.
+        until(&mut run, "stopped container", 25, |s| !up(s));
+        assert!(begin.elapsed() > Duration::from_secs(15));
+        assert_eq!(calls(), 2);
+
+        // Attached to, and ended in there.
+        let found = run.state.finds.of(&host).unwrap().sessions.clone();
+        for (at, session) in found.iter().enumerate() {
+            let id = MuxId::new(host.id, session);
+            for _ in 0..2 {
+                let id = id.clone();
+                run.update(move |s, tx| s.open_mux_session(&id, tx));
+                run.frame(0.02);
+            }
+            assert_eq!(run.state.tabs.len(), 2);
+            let pane = run.state.attached_to(&id).unwrap();
+            until(&mut run, "prompt", 10, |s| {
+                let screen = s.panes[&pane].screen.as_ref();
+                screen.is_some_and(|s| s.rows.iter().any(|r| r.text.contains(['#', '$'])))
+            });
+            // One that ends at once stays to be seen.
+            let wait = Instant::now();
+            until(&mut run, "time", 9, |_| wait.elapsed().as_secs() >= 4);
+            line(&mut run, pane, "exit");
+            until(&mut run, "end", 12, |s| names(s).len() == 1 - at);
+            assert!(run.state.attached_to(&id).is_none());
+        }
+
+        // Closed right after one was started, the last tab still brings it.
+        line(&mut run, first, "screen -dmS last");
+        let wait = Instant::now();
+        until(&mut run, "time", 2, |_| wait.elapsed().as_millis() > 500);
+        run.update(move |s, tx| s.drop_pane(first, tx));
+        assert!(run.state.shared_connection(&host).is_none());
+        until(&mut run, "session of a closed tab", 9, |s| {
+            names(s) == ["last"]
+        });
+        assert!(run.state.paces[&host.id].kept.is_none());
+
+        let d = dir.path().display();
+        let end = format!(
+            "export SCREENDIR={d}/screens TMUX_TMPDIR={d}; screen -S last -X quit; tmux kill-server"
+        );
+        let _ = Command::new("sh").args(["-c", &end]).output();
+    }
 }

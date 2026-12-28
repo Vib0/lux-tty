@@ -18,6 +18,7 @@ mod remember;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use tty_lang::{t, tf};
 
 pub use guard::{is_readable, session_locked, shield_process};
 pub use lend::{Lent, lend, take_all_back};
@@ -78,17 +79,17 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Sealed => f.write_str("Wrong master password"),
-            Error::NotASafe => f.write_str("Not a password safe, or damaged"),
-            Error::TooNew => f.write_str("Safe is from a newer version"),
-            Error::Exists => f.write_str("A safe already exists"),
+            Error::Sealed => f.write_str(t("Wrong master password")),
+            Error::NotASafe => f.write_str(t("Not a password safe, or damaged")),
+            Error::TooNew => f.write_str(t("Safe is from a newer version")),
+            Error::Exists => f.write_str(t("A safe already exists")),
             Error::ChangedElsewhere => {
-                f.write_str("Safe changed in another window. Lock, unlock and retry")
+                f.write_str(t("Safe changed in another window. Lock, unlock and retry"))
             }
-            Error::NoSuchAccount => f.write_str("Identity no longer exists"),
-            Error::TooLong => f.write_str("Too long for the safe"),
+            Error::NoSuchAccount => f.write_str(t("Identity no longer exists")),
+            Error::TooLong => f.write_str(t("Too long for the safe")),
             Error::System(e) => f.write_str(e),
-            Error::Io(e) => write!(f, "The safe file: {e}"),
+            Error::Io(e) => f.write_str(&tf!("The safe file: {e}", e)),
         }
     }
 }

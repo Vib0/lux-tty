@@ -3,6 +3,7 @@
 //! Only the layout changes. The panes and their sessions stay where they are, in `Window::panes`.
 
 use std::time::Duration;
+use tty_lang::{t, tf};
 
 use rune::{DragPayload, El, PayloadDragOutcome, PayloadHover, Tx, el, row, text};
 
@@ -186,14 +187,14 @@ impl Window {
         if shown.is_some_and(|tab| what == Carried::Tab(tab.id)) {
             return match self.tabs.len() {
                 0 | 1 => Ok(None),
-                _ => Err("Hold over another tab to combine".to_owned()),
+                _ => Err(t("Hold over another tab to combine").to_owned()),
             };
         }
         let before = shown.map_or(0, |tab| tab.layout.panes().len());
         let after = spot.and_then(|spot| self.layout_with(what, spot));
         match after {
             Some(after) if after.panes().len() > before.max(MOST) => {
-                Err(format!("Maximum {MOST} panes per tab"))
+                Err(tf!("Maximum {MOST} panes per tab", MOST))
             }
             after => Ok(after),
         }
@@ -205,7 +206,7 @@ impl Window {
         let name = self.panes.get(&focus)?.name();
         Some(match layout.panes().len() {
             1 => name.to_owned(),
-            n => format!("{name} and {} more", n - 1),
+            n => tf!("{name} and {n} more", name, n = n - 1),
         })
     }
 

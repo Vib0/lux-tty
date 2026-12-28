@@ -3,10 +3,11 @@
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{MenuEntry, MenuItem, context_menu};
 use tty_core::{GuestKind, Host, HostId, Protocol};
+use tty_lang::{t, tf};
 
 use crate::actions::Action;
 use crate::dialogs::Dialog;
-use crate::guests::GuestId;
+use crate::guests::{GuestId, MuxId};
 use crate::icons;
 use crate::layout::PaneId;
 use crate::state::Window;
@@ -15,6 +16,7 @@ use crate::state::Window;
 pub enum About {
     Host(HostId),
     Guest(GuestId),
+    Mux(MuxId),
     Folder(String),
     /// Everything selected in the list of hosts.
     Picks,
@@ -72,7 +74,7 @@ fn tags(s: &Window, hosts: &[HostId]) -> MenuItem {
         let mut hosts = hosts.iter().filter_map(|id| s.library.host(*id));
         hosts.all(|h| h.tag == name)
     };
-    let none = then("None", |s, _| s.mark_picks("")).radio(have(""));
+    let none = then(t("None"), |s, _| s.mark_picks("")).radio(have(""));
     let mut entries = vec![MenuEntry::item(none.key("no-tag"))];
     for (at, tag) in s.library.tags().iter().enumerate() {
         let name = tag.name.clone();
@@ -84,10 +86,10 @@ fn tags(s: &Window, hosts: &[HostId]) -> MenuItem {
     }
     entries.push(MenuEntry::Separator);
     entries.push(MenuEntry::item(
-        then("Edit tags…", Window::show_tags).icon(&icons::PENCIL),
+        then(t("Edit tags…"), Window::show_tags).icon(&icons::PENCIL),
     ));
     let open = s.menu.as_ref().is_some_and(|m| m.tags);
-    MenuItem::new("Tag")
+    MenuItem::new(t("Tag"))
         .icon(&icons::TAG)
         .submenu(entries, open)
         .on_submenu(|s: &mut Window, open| {
@@ -102,7 +104,7 @@ fn pin(s: &Window, hosts: &[HostId]) -> MenuItem {
     let mut listed = hosts.iter().filter_map(|id| s.library.host(*id));
     let on = !listed.all(|h| h.pinned);
     let hosts = hosts.to_vec();
-    let name = if on { "Pin to top" } else { "Unpin" };
+    let name = if on { t("Pin to top") } else { t("Unpin") };
     let pin = move |s: &mut Window, _: &mut Tx| s.change_hosts(|l| l.pin(&hosts, on));
     then(name, pin).icon(&icons::PIN)
 }
@@ -114,7 +116,7 @@ fn pick_identity(s: &mut Window, tx: &mut Tx) {
 }
 
 fn beside() -> MenuItem {
-    then("Connect side by side", Window::open_picks_beside).icon(&icons::GRID)
+    then(t("Connect side by side"), Window::open_picks_beside).icon(&icons::GRID)
 }
 
 /// An item that closes the menu and then does something.
@@ -127,7 +129,7 @@ fn then(name: &str, f: impl Fn(&mut Window, &mut Tx) + 'static) -> MenuItem {
 
 fn keep(host: Host) -> MenuItem {
     let keep = move |s: &mut Window, tx: &mut Tx| s.show(Dialog::for_host(host.clone()), tx);
-    then("Save to hosts…", keep).icon(&icons::ADD)
+    then(t("Save to hosts…"), keep).icon(&icons::ADD)
 }
 
 pub fn view(s: &Window, layer: &mut Vec<El>) {
@@ -139,21 +141,25 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let Some(host) = s.library.host(id) else {
                 return;
             };
-            menu = menu.item(then("Connect", move |s, tx| s.open_host(id, tx)).icon(&icons::PLAY));
+            menu =
+                menu.item(then(t("Connect"), move |s, tx| s.open_host(id, tx)).icon(&icons::PLAY));
             if let Some(pane) = s.open_at(id) {
                 let show = move |s: &mut Window, tx: &mut Tx| s.focus_pane(pane, tx);
-                menu = menu.item(then("Go to tab", show).icon(&icons::TERMINAL));
+                menu = menu.item(then(t("Go to tab"), show).icon(&icons::TERMINAL));
             }
             if host.protocol == Protocol::Ssh {
                 let target = host.target();
                 menu = menu.item(
-                    then("Copy address", move |_, tx| tx.copy(target.clone())).icon(&icons::COPY),
+                    then(t("Copy address"), move |_, tx| tx.copy(target.clone()))
+                        .icon(&icons::COPY),
                 );
                 menu = menu.item(
-                    then("Detect containers and VMs", move |s, tx| s.ask_look(id, tx))
-                        .icon(&icons::REFRESH),
+                    then(t("Detect containers and VMs"), move |s, tx| {
+                        s.ask_look(id, tx)
+                    })
+                    .icon(&icons::REFRESH),
                 );
-                let by_itself = then("Detect at every start", move |s, _| s.toggle_look(id));
+                let by_itself = then(t("Detect at every start"), move |s, _| s.toggle_look(id));
                 menu = menu.item(by_itself.icon(&icons::MONITOR).checked(host.look_at_start));
             }
             let account = host.clone();
@@ -161,15 +167,18 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 s.show_safe(vec![account.clone()], tx);
             };
             menu = menu
-                .item(then("Identity…", identity).icon(&icons::KEY))
-                .item(then("Edit…", move |s, tx| s.edit_host(id, tx)).icon(&icons::PENCIL))
-                .item(then("Duplicate…", move |s, tx| s.duplicate_host(id, tx)).icon(&icons::FILES))
+                .item(then(t("Identity…"), identity).icon(&icons::KEY))
+                .item(then(t("Edit…"), move |s, tx| s.edit_host(id, tx)).icon(&icons::PENCIL))
+                .item(
+                    then(t("Duplicate…"), move |s, tx| s.duplicate_host(id, tx))
+                        .icon(&icons::FILES),
+                )
                 .item(pin(s, &[id]))
                 .item(tags(s, &[id]))
-                .item(then("Move to…", Window::ask_move).icon(&icons::FOLDER))
+                .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
                 .separator()
                 .item(
-                    then("Delete…", |s, tx| s.ask_delete_picks(tx))
+                    then(t("Delete…"), |s, tx| s.ask_delete_picks(tx))
                         .icon(&icons::TRASH)
                         .danger(true),
                 );
@@ -184,17 +193,33 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let (host, id) = (id.host, id.clone());
             menu = menu
                 .item(
-                    then("Open terminal", move |s, tx| s.open_guest(&id, tx))
+                    then(t("Open terminal"), move |s, tx| s.open_guest(&id, tx))
                         .icon(&icons::TERMINAL),
                 )
-                .item(then("Copy name", move |_, tx| tx.copy(name.clone())).icon(&icons::COPY));
+                .item(then(t("Copy name"), move |_, tx| tx.copy(name.clone())).icon(&icons::COPY));
             if types {
                 let ask = move |s: &mut Window, tx: &mut Tx| s.ask_container_start(&start, tx);
-                menu = menu.item(then("Startup command…", ask).icon(&icons::KEYBOARD));
+                menu = menu.item(then(t("Startup command…"), ask).icon(&icons::KEYBOARD));
             }
             menu = menu
                 .separator()
-                .item(then("Refresh", move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+                .item(then(t("Refresh"), move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+        }
+        About::Mux(id) => {
+            let Some(session) = s.mux_session(id) else {
+                return;
+            };
+            let name = session.name.clone();
+            let open = match s.attached_to(id) {
+                Some(_) => t("Go to tab"),
+                None => t("Open terminal"),
+            };
+            let (host, id) = (id.host, id.clone());
+            menu = menu
+                .item(then(open, move |s, tx| s.open_mux_session(&id, tx)).icon(&icons::TERMINAL))
+                .item(then(t("Copy name"), move |_, tx| tx.copy(name.clone())).icon(&icons::COPY))
+                .separator()
+                .item(then(t("Refresh"), move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
         }
         About::Folder(path) => {
             let of = || path.clone();
@@ -204,31 +229,31 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             }
             menu = menu
                 .item(
-                    then("New host…", move |s, tx| {
+                    then(t("New host…"), move |s, tx| {
                         s.show(Dialog::new_host(a.clone()), tx)
                     })
                     .icon(&icons::ADD),
                 )
                 .item(
-                    then("New folder…", move |s, tx| {
+                    then(t("New folder…"), move |s, tx| {
                         s.show(Dialog::new_folder(b.clone()), tx)
                     })
                     .icon(&icons::FOLDER_PLUS),
                 )
                 .separator();
             if !s.picked_hosts().is_empty() {
-                menu = menu.item(then("Identity…", pick_identity).icon(&icons::KEY));
+                menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
             menu = menu
                 .item(
-                    then("Rename…", move |s, tx| {
+                    then(t("Rename…"), move |s, tx| {
                         s.show(Dialog::rename_folder(&c), tx)
                     })
                     .icon(&icons::PENCIL),
                 )
-                .item(then("Move to…", Window::ask_move).icon(&icons::FOLDER))
+                .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
                 .item(
-                    then("Delete…", |s, tx| s.ask_delete_picks(tx))
+                    then(t("Delete…"), |s, tx| s.ask_delete_picks(tx))
                         .icon(&icons::TRASH)
                         .danger(true),
                 );
@@ -236,24 +261,24 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         About::Picks => {
             let hosts = s.picked_to_open().len();
             if hosts > 0 {
-                let name = format!("Connect to {hosts}");
+                let name = tf!("Connect to {hosts}", hosts);
                 menu = menu.item(then(&name, Window::open_picks).icon(&icons::PLAY));
             }
             if s.picked_to_connect().len() > 1 {
                 menu = menu.item(beside());
             }
             if !s.picked_hosts().is_empty() {
-                menu = menu.item(then("Identity…", pick_identity).icon(&icons::KEY));
+                menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
             let hosts = s.sidebar.picks.batch().hosts;
             if !hosts.is_empty() {
                 menu = menu.item(pin(s, &hosts)).item(tags(s, &hosts));
             }
             menu = menu
-                .item(then("Move to…", Window::ask_move).icon(&icons::FOLDER))
+                .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
                 .separator()
                 .item(
-                    then("Delete…", Window::ask_delete_picks)
+                    then(t("Delete…"), Window::ask_delete_picks)
                         .icon(&icons::TRASH)
                         .danger(true),
                 );
@@ -264,26 +289,26 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             };
             let (opened, hidden) = (shell.clone(), name.clone());
             let open = move |s: &mut Window, tx: &mut Tx| s.open_shell(Some(opened.clone()), tx);
-            menu = menu.item(then("Open", open).icon(&icons::PLAY));
+            menu = menu.item(then(t("Open"), open).icon(&icons::PLAY));
             if tty_session::can_be_admin(shell) {
                 let name = name.clone();
                 let open = move |s: &mut Window, _: &mut Tx| s.open_admin(&name);
-                menu = menu.item(then("Open as administrator", open).icon(&icons::SHIELD));
+                menu = menu.item(then(t("Open as administrator"), open).icon(&icons::SHIELD));
             }
             let hide = move |s: &mut Window, _: &mut Tx| s.hide_shell(&hidden);
             menu = menu
                 .separator()
-                .item(then("Remove", hide).icon(&icons::TRASH).danger(true));
+                .item(then(t("Remove"), hide).icon(&icons::TRASH).danger(true));
         }
         About::Shells => {
             let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);
-            menu = menu.item(then("Local shells…", choose).icon(&icons::TERMINAL));
+            menu = menu.item(then(t("Local shells…"), choose).icon(&icons::TERMINAL));
         }
         About::Hosts => {
             let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);
             menu = menu
                 .item(item(s, Action::NewHost).icon(&icons::ADD))
-                .item(then("Local shells…", choose).icon(&icons::TERMINAL))
+                .item(then(t("Local shells…"), choose).icon(&icons::TERMINAL))
                 .item(item(s, Action::NewFolder).icon(&icons::FOLDER_PLUS))
                 .separator()
                 .item(item(s, Action::Import).icon(&icons::IMPORT));
@@ -313,8 +338,8 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .item(item(s, Action::Find).icon(&icons::SEARCH))
                 .item(item(s, Action::Commands).icon(&icons::KEYBOARD));
             let log = match s.panes.get(id).is_some_and(|p| p.log.is_some()) {
-                true => "Stop logging",
-                false => "Start logging",
+                true => t("Stop logging"),
+                false => t("Start logging"),
             };
             let id = *id;
             menu = menu
@@ -344,7 +369,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         About::Desktop(id) => {
             menu = match s.panes.get(id).is_some_and(|p| p.remote.is_some()) {
                 true => menu.item(
-                    then("Full screen", |s, _| {
+                    then(t("Full screen"), |s, _| {
                         s.tell_remote(tty_rdp::Order::FullScreen)
                     })
                     .icon(&icons::MONITOR),

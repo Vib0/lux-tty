@@ -1,6 +1,7 @@
 //! Ports of this computer that lead to a server, or to what it can reach.
 
 use std::sync::{Arc, Weak};
+use tty_lang::{t, tf};
 
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
@@ -39,8 +40,8 @@ pub struct PortsForm {
 fn reason(e: &std::io::Error) -> String {
     use std::io::ErrorKind;
     match e.kind() {
-        ErrorKind::AddrInUse => "Port in use".into(),
-        ErrorKind::PermissionDenied => "Port not permitted by the system".into(),
+        ErrorKind::AddrInUse => t("Port in use").into(),
+        ErrorKind::PermissionDenied => t("Port not permitted by the system").into(),
         _ => e.to_string(),
     }
 }
@@ -48,10 +49,10 @@ fn reason(e: &std::io::Error) -> String {
 impl Window {
     pub fn show_ports(&mut self, tx: &mut Tx) {
         let Some(id) = self.focused() else {
-            return self.say("Connect to a host first");
+            return self.say(t("Connect to a host first"));
         };
         if self.connection_of(id).is_none() && !cfg!(feature = "demo") {
-            return self.say("Connect to a server first");
+            return self.say(t("Connect to a server first"));
         }
         self.show(Dialog::ports(id), tx);
     }
@@ -84,7 +85,7 @@ impl Window {
         let link: Link = self.link.clone();
         let place = forward.target();
         let refused = move |e| {
-            let words = format!("Server could not reach {place}. {e}");
+            let words = tf!("Server could not reach {place}. {e}", place, e);
             link.app.update(move |s, _| s.say(words));
         };
         let connection = connection.clone();
@@ -100,7 +101,7 @@ impl Window {
                 Err(e) => {
                     let reason = reason(&e);
                     port.state = State::Failed(reason.clone());
-                    s.say(format!("Port {here} is not open. {reason}"));
+                    s.say(tf!("Port {here} is not open. {reason}", here, reason));
                 }
             }
         });
@@ -127,12 +128,12 @@ impl Window {
             Err(reason) => return form.error = Some(reason.into()),
         };
         let Some(connection) = self.connection_of(id) else {
-            return self.port_error("The connection has ended");
+            return self.port_error(t("The connection has ended"));
         };
         let taken =
             |p: &Port| p.forward.here == forward.here && !matches!(p.state, State::Failed(_));
         if self.ports.iter().any(taken) {
-            return self.port_error(&format!("Port {} already open", forward.here));
+            return self.port_error(&tf!("Port {here} already open", here = forward.here));
         }
         // One that did not open before gets another try.
         let same = |p: &Port| p.leads(&connection) && p.forward == forward;
@@ -184,7 +185,7 @@ impl Window {
             host: host.into(),
             port,
         };
-        let taken = State::Failed("Port in use".into());
+        let taken = State::Failed(t("Port in use").into());
         for (forward, state) in [
             (forward(8080, "localhost", 8080), State::Opening),
             (forward(15432, "db-01.example", 5432), taken),
@@ -224,13 +225,13 @@ pub fn view(s: &Window, l: &'static Look, form: &PortsForm, layer: &mut Vec<El>)
     };
     let server = pane.host().map_or(pane.name(), |h| h.title());
     let kept = pane.host().is_some_and(|h| s.library.host(h.id).is_some());
-    let words = format!(
-        "Local forwards through {server}, this computer only.{}",
-        match kept {
-            true => format!(" Opened on every connection to {server}."),
-            false => String::new(),
-        }
+    let mut words = tf!(
+        "Local forwards through {server}, this computer only.",
+        server
     );
+    if kept {
+        words += &tf!(" Opened on every connection to {server}.", server);
+    }
     let input =
         |edit: &TextEdit, label: &str, hint: &str, of: fn(&mut PortsForm) -> &mut TextEdit| {
             TextInput::new(edit)
@@ -243,11 +244,14 @@ pub fn view(s: &Window, l: &'static Look, form: &PortsForm, layer: &mut Vec<El>)
                 .on_submit(Window::add_port)
                 .build(&l.kit)
         };
-    let to = input(&form.to, "Target", "8080, db.example:5432, or socks", |f| {
-        &mut f.to
-    });
-    let here = input(&form.here, "Local port", "Same", |f| &mut f.here);
-    let add = Button::new("Open")
+    let to = input(
+        &form.to,
+        t("Target"),
+        t("8080, db.example:5432, or socks"),
+        |f| &mut f.to,
+    );
+    let here = input(&form.here, t("Local port"), t("Same"), |f| &mut f.here);
+    let add = Button::new(t("Open"))
         .variant(ButtonVariant::Neutral)
         .on_press(Window::add_port)
         .build(&l.kit);
@@ -259,9 +263,9 @@ pub fn view(s: &Window, l: &'static Look, form: &PortsForm, layer: &mut Vec<El>)
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(labelled(l, "Target", to.key(s.first()))),
+                .child(labelled(l, t("Target"), to.key(s.first()))),
         )
-        .child(col().w(96.0).child(labelled(l, "Local port", here)))
+        .child(col().w(96.0).child(labelled(l, t("Local port"), here)))
         .child(add);
     let connection = pane.connection.as_ref();
     let mine = s.ports.iter().filter(|p| match connection {
@@ -284,14 +288,14 @@ pub fn view(s: &Window, l: &'static Look, form: &PortsForm, layer: &mut Vec<El>)
         body = body.child(error.role("alert"));
     }
     s.frame(
-        &format!("Ports through {server}"),
+        &tf!("Ports through {server}", server),
         460.0,
         Window::close_dialog,
     )
     .child(body)
     .footer(buttons(vec![primary(
         l,
-        "Done",
+        t("Done"),
         false,
         Window::close_dialog,
     )]))
@@ -316,15 +320,15 @@ fn port_row(l: &'static Look, port: &Port) -> El {
         )
         .child(
             text(match port.forward.is_anywhere() {
-                true => "SOCKS proxy".into(),
-                false => format!("to {}", port.forward.target()),
+                true => t("SOCKS proxy").into(),
+                false => tf!("to {target}", target = port.forward.target()),
             })
             .font(SMALL)
             .color(l.muted)
             .truncate(),
         )
         .children(failed.map(|reason| text(reason).font(SMALL).color(l.prod).wrap()));
-    let close = icon_button(l, format!("port-{id}"), &icons::CLOSE, "Close this port")
+    let close = icon_button(l, format!("port-{id}"), &icons::CLOSE, t("Close this port"))
         .on_press(move |s: &mut Window| s.remove_port(id));
     row()
         .key(format!("port-row-{id}"))

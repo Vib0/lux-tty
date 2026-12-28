@@ -13,6 +13,7 @@ mod stream;
 
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use tty_lang::{t, tf};
 
 use tokio::net::TcpStream;
 
@@ -81,15 +82,17 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Password(said) if said.is_empty() => f.write_str("Wrong password"),
-            Error::Password(said) => write!(f, "The password was not accepted. {said}"),
-            Error::Cancelled => f.write_str("Cancelled"),
-            Error::SignIn => f.write_str(
+            Error::Password(said) if said.is_empty() => f.write_str(t("Wrong password")),
+            Error::Password(said) => {
+                f.write_str(&tf!("The password was not accepted. {said}", said))
+            }
+            Error::Cancelled => f.write_str(t("Cancelled")),
+            Error::SignIn => f.write_str(t(
                 "Unsupported authentication. Enable VNC password authentication on the server",
-            ),
-            Error::Refused(said) => write!(f, "The server refused. {said}"),
-            Error::NotVnc => f.write_str("Not a VNC server"),
-            Error::Silent => f.write_str("The server did not answer in time"),
+            )),
+            Error::Refused(said) => f.write_str(&tf!("The server refused. {said}", said)),
+            Error::NotVnc => f.write_str(t("Not a VNC server")),
+            Error::Silent => f.write_str(t("The server did not answer in time")),
         }
     }
 }

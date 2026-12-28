@@ -1,5 +1,6 @@
 //! Is a master password good enough, and a suggestion for one that is.
 
+use tty_lang::t;
 use zeroize::Zeroizing;
 
 use crate::Error;
@@ -20,10 +21,10 @@ pub fn weakness(master: &str) -> Option<&'static str> {
         return Some("");
     }
     if master.chars().count() < 12 {
-        return Some("Use at least 12 characters");
+        return Some(t("Use at least 12 characters"));
     }
     let estimate = zxcvbn::zxcvbn(master, &["lux", "safe", "master"]);
-    (estimate.guesses_log10() < ENOUGH).then_some("Too weak. Use several random words")
+    (estimate.guesses_log10() < ENOUGH).then_some(t("Too weak. Use several random words"))
 }
 
 /// Six random words, 66 bits.

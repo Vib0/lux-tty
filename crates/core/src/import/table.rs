@@ -2,6 +2,7 @@
 
 use super::Imported;
 use crate::hosts::{Host, Library, Protocol};
+use tty_lang::t;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Column {
@@ -125,7 +126,7 @@ fn list(text: &str) -> Result<Imported, String> {
             continue;
         };
         let Some(mut host) = Host::parse_target(address) else {
-            return Err("Unsupported file format".into());
+            return Err(t("Unsupported file format").into());
         };
         host.name = words.next().unwrap_or_default().to_owned();
         out.add(host);
@@ -133,7 +134,7 @@ fn list(text: &str) -> Result<Imported, String> {
     // A sentence has words that could be hosts, but hardly ever only one or two in each line.
     let long = |l: &&str| l.split_whitespace().count() > 6;
     match text.lines().filter(long).count() * 2 > out.hosts.len() {
-        true => Err("Unsupported file format".into()),
+        true => Err(t("Unsupported file format").into()),
         false => Ok(out),
     }
 }

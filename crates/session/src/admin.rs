@@ -17,7 +17,10 @@ pub fn open_as_admin(name: &str) -> Result<bool, String> {
     #[cfg(windows)]
     return windows::open(name);
     #[cfg(not(windows))]
-    Err(format!("{name} can't be opened as administrator here"))
+    Err(tty_lang::tf!(
+        "{name} can't be opened as administrator here",
+        name
+    ))
 }
 
 #[cfg(windows)]
@@ -62,7 +65,7 @@ mod windows {
     }
 
     pub fn open(name: &str) -> Result<bool, String> {
-        let missing = || format!("{name} was not found");
+        let missing = || tty_lang::tf!("{name} was not found", name);
         let system = folder(&FOLDERID_System).ok_or_else(missing)?;
         let (program, args) = match name {
             "PowerShell" => {

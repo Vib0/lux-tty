@@ -2,6 +2,7 @@
 //! host it is in, and that one stays in the file as it is.
 
 use std::collections::BTreeSet;
+use tty_lang::{t, tf};
 
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -107,7 +108,7 @@ pub(crate) fn title(host: &Value) -> String {
     let word = |key| host.get(key).and_then(words).filter(|w| !w.is_empty());
     word("name")
         .or_else(|| word("address"))
-        .unwrap_or_else(|| "A host".into())
+        .unwrap_or_else(|| t("A host").into())
 }
 
 /// Which value of a broken host makes no sense.
@@ -120,15 +121,15 @@ fn reason(host: &Value) -> String {
         let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
         let bad = Value::Table(alone).try_into::<Host>().is_err();
         bad.then(|| {
-            format!(
-                "{} can't be {}",
-                short(key.clone()),
-                short(value.to_string())
+            tf!(
+                "{key} can't be {value}",
+                key = short(key.clone()),
+                value = short(value.to_string())
             )
         })
     };
     let mut wrong = host.as_table().into_iter().flatten().filter_map(wrong);
-    wrong.next().unwrap_or_else(|| "it can't be read".into())
+    wrong.next().unwrap_or_else(|| t("it can't be read").into())
 }
 
 impl Library {

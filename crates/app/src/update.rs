@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tty_lang::{t, tf};
 
 use rune::{El, Tx, col, el, icon, row, text};
 use tty_core::NAME;
@@ -234,7 +235,7 @@ impl Window {
         let start = async move { aside(move || Ok(tty_update::start(&program)?)).await };
         self.link.run(start, |s, started, tx| match started {
             Ok(()) => tx.close_window(),
-            Err(Error::Io(e)) => s.updates.error = Some(format!("Restart failed. {e}")),
+            Err(Error::Io(e)) => s.updates.error = Some(tf!("Restart failed. {e}", e)),
             Err(e) => s.updates.error = Some(e.to_string()),
         });
     }
@@ -254,9 +255,9 @@ fn look_later(link: &Link, wait: Duration) {
 /// A line in the sidebar, only while there is something to do.
 pub fn line(s: &Window, l: &Look) -> Option<El> {
     let words = match &s.updates.step {
-        Step::Ready(update) => format!("Update to {}", update.version),
-        Step::Fetching(..) => "Updating…".into(),
-        Step::Installed(_) => "Restart to update".into(),
+        Step::Ready(update) => tf!("Update to {version}", version = update.version),
+        Step::Fetching(..) => t("Updating…").into(),
+        Step::Installed(_) => t("Restart to update").into(),
         _ => return None,
     };
     let line = row()
@@ -269,7 +270,7 @@ pub fn line(s: &Window, l: &Look) -> Option<El> {
         .radius(6.0)
         .hover_fill(l.hover)
         .role("button")
-        .label("Update")
+        .label(t("Update"))
         .child(icon(&icons::DOWNLOAD, 14.0).color(l.accent))
         .child(text(words).font(BODY).color(l.text).truncate().grow(1.0))
         .on_press(Window::show_updates);
@@ -280,10 +281,10 @@ pub fn line(s: &Window, l: &Look) -> Option<El> {
 pub fn setting(s: &Window, l: &Look) -> Option<El> {
     s.updates.github.as_ref()?;
     let words = match &s.updates.step {
-        Step::Ready(_) => "Update",
-        Step::Fetching(..) => "Updating…",
-        Step::Installed(_) => "Restart",
-        _ => "Check now",
+        Step::Ready(_) => t("Update"),
+        Step::Fetching(..) => t("Updating…"),
+        Step::Installed(_) => t("Restart"),
+        _ => t("Check now"),
     };
     let button = row()
         .key("updates")
@@ -295,7 +296,7 @@ pub fn setting(s: &Window, l: &Look) -> Option<El> {
         .fill(l.hover)
         .hover_fill(l.active)
         .role("button")
-        .label("Updates")
+        .label(t("Updates"))
         .child(text(words).font(BODY).color(l.text))
         .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(l.muted))
         .on_press(Window::show_updates);
@@ -303,7 +304,7 @@ pub fn setting(s: &Window, l: &Look) -> Option<El> {
 }
 
 pub fn about() -> String {
-    format!("This is {NAME} {VERSION}.")
+    tf!("This is {NAME} {VERSION}.", NAME, VERSION)
 }
 
 pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
@@ -316,25 +317,26 @@ pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
     let foot;
     match &u.step {
         Step::Looking => {
-            body = body.child(say("Checking…"));
+            body = body.child(say(t("Checking…")));
             foot = vec![first(cancel(l, close))];
         }
         Step::Idle => {
-            let again = primary(l, "Try again", false, |s, _| s.look_for_update());
+            let again = primary(l, t("Try again"), false, |s, _| s.look_for_update());
             foot = vec![cancel(l, close), first(again)];
         }
         Step::UpToDate => {
-            body = body.child(say(&format!("{} Up to date.", about())));
-            foot = vec![first(later("Close"))];
+            body = body.child(say(&tf!("{about} Up to date.", about = about())));
+            foot = vec![first(later(t("Close")))];
         }
         Step::Ready(update) => {
-            body = body.child(say(&format!(
-                "{NAME} {} available, {} MB. {} Sessions stay open until restart.",
-                update.version,
-                update.size.div_ceil(1_000_000),
-                about(),
+            body = body.child(say(&tf!(
+                "{NAME} {version} available, {size} MB. {about} Sessions stay open until restart.",
+                NAME,
+                version = update.version,
+                size = update.size.div_ceil(1_000_000),
+                about = about(),
             )));
-            let go = primary(l, "Update", false, Window::fetch_update);
+            let go = primary(l, t("Update"), false, Window::fetch_update);
             foot = vec![cancel(l, close), first(go)];
         }
         Step::Fetching(update, size) => {
@@ -342,25 +344,32 @@ pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             let full = el().h_full().w_frac(part.clamp(0.0, 1.0)).radius(2.5);
             let bar = el().w_full().h(5.0).radius(2.5).clip_rounded(2.5);
             body = body
-                .child(say(&format!("Downloading {NAME} {}…", update.version)))
+                .child(say(&tf!(
+                    "Downloading {NAME} {version}…",
+                    NAME,
+                    version = update.version
+                )))
                 .child(bar.fill(l.active).child(full.fill(l.accent)));
-            foot = vec![cancel(l, Window::stop_fetching), first(later("Hide"))];
+            foot = vec![cancel(l, Window::stop_fetching), first(later(t("Hide")))];
         }
         Step::Installed(version) => {
             let (live, unsaved) = (s.live_panes(), s.unsaved_panes());
             let ends = match (unsaved, live) {
                 (0, 0) => String::new(),
-                (0, 1) => " Restart ends 1 session.".into(),
-                (0, n) => format!(" Restart ends {n} sessions."),
-                (1, _) => " Restart discards 1 unsaved file.".into(),
-                (n, _) => format!(" Restart discards {n} unsaved files."),
+                (0, 1) => t(" Restart ends 1 session.").into(),
+                (0, n) => tf!(" Restart ends {n} sessions.", n),
+                (1, _) => t(" Restart discards 1 unsaved file.").into(),
+                (n, _) => tf!(" Restart discards {n} unsaved files.", n),
             };
-            body = body.child(say(&format!(
-                "{NAME} {version} installed. Active after restart.{ends}"
+            body = body.child(say(&tf!(
+                "{NAME} {version} installed. Active after restart.{ends}",
+                NAME,
+                version,
+                ends
             )));
             let loses = live + unsaved > 0;
-            let again = primary(l, "Restart now", loses, Window::restart);
-            let wait = rune_kit::Button::new("Later")
+            let again = primary(l, t("Restart now"), loses, Window::restart);
+            let wait = rune_kit::Button::new(t("Later"))
                 .variant(rune_kit::ButtonVariant::Ghost)
                 .on_press(close)
                 .build(&l.kit);
@@ -375,7 +384,7 @@ pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         let error = text(error.as_str()).font(SMALL).color(l.prod).wrap();
         body = body.child(error.role("alert"));
     }
-    s.frame("Updates", 420.0, close)
+    s.frame(t("Updates"), 420.0, close)
         .child(body)
         .footer(buttons(foot))
         .build(&l.kit, layer);

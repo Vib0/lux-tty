@@ -10,6 +10,8 @@ After connecting, the sidebar shows the files of the host or container. "Hosts" 
 - Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.
 - The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. Use it after `sudo -i` or `su`.
 
+Below the files are the host's [sessions and containers](containers.md).
+
 ### Files follow sudo
 
 With "Files follow sudo" on (Settings, off by default), the list opens as root while the shell in front is root, and goes back to your own files after `exit`. Turned off meanwhile, the list stays root's until you press the shield.

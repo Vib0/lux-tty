@@ -3,6 +3,7 @@
 
 use rune::{El, Icon, col, icon, row, text};
 use rune_kit::{MenuItem, Switch};
+use tty_lang::{t, tf};
 use tty_session::{Shell, can_be_admin, local_shells, open_as_admin};
 
 use crate::actions::Action;
@@ -61,7 +62,7 @@ pub fn to_open(s: &Window) -> Vec<MenuItem> {
     });
     let admin = admin.map(|shell| {
         let name = shell.name.clone();
-        MenuItem::new(format!("{name} as administrator"))
+        MenuItem::new(tf!("{name} as administrator", name))
             .icon(&icons::SHIELD)
             .on_select_tx(move |s: &mut Window, _| {
                 s.menu = None;
@@ -98,7 +99,7 @@ impl Window {
     pub fn hide_shell(&mut self, name: &str) {
         self.list_shell(name, false);
         self.sidebar.picks.clear();
-        self.say(format!("Removed {name}. New host > Local adds it again"));
+        self.say(tf!("Removed {name}. New host > Local adds it again", name));
     }
 
     /// In a window of its own, after Windows' question.
@@ -107,7 +108,7 @@ impl Window {
         let open = async { tokio::task::spawn_blocking(move || open_as_admin(&name)).await };
         self.link.run(open, |s, opened, _| {
             if let Ok(Err(reason)) = opened {
-                s.say(format!("Not opened as administrator. {reason}"));
+                s.say(tf!("Not opened as administrator. {reason}", reason));
             }
         });
     }
@@ -133,7 +134,7 @@ pub fn choice(s: &Window, l: &'static Look) -> El {
             .child(text(shell.name.as_str()).font(BODY).color(l.text).grow(1.0))
             .child(switch)
     };
-    let none = || text("No shells found").font(SMALL).color(l.muted);
+    let none = || text(t("No shells found")).font(SMALL).color(l.muted);
     col()
         .w_full()
         .children(s.shells.iter().map(line))

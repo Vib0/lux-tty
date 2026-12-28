@@ -3,6 +3,7 @@
 use rune::{Cursor, Curve, Cx, Easing, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{ScrollBar as _, ScrollBarStyle};
 use tty_core::{Appearance, NAME};
+use tty_lang::{t, tf};
 
 use crate::actions::Action;
 use crate::icons;
@@ -78,6 +79,15 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if lowered != s.lowered {
         s.link.app.update(move |s, _| s.lowered = lowered);
     }
+    // Pictures have no window of the system, so room is left for its buttons to be drawn in.
+    #[cfg(feature = "demo")]
+    let caption = {
+        let mut caption = caption;
+        if std::env::var_os("LUX_DEMO_BUTTONS").is_some() {
+            caption.trailing = 138.0;
+        }
+        caption
+    };
     let side = (s.settings.sidebar_open).then(|| sidebar::view(s, caption.leading));
     let main = col()
         .key("main")
@@ -134,6 +144,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     rune_kit::root(window, layer).on_window_focus(|s: &mut Window, front, tx| {
         if front {
             s.look_at_files(tx);
+            s.look_in_sight();
         }
     })
 }
@@ -187,7 +198,7 @@ pub fn icon_inked(
 
 fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
     let show = (!s.settings.sidebar_open).then(|| {
-        icon_button(l, "sidebar-show", &icons::PANEL_LEFT, "Show hosts")
+        icon_button(l, "sidebar-show", &icons::PANEL_LEFT, t("Show hosts"))
             .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Sidebar, tx))
     });
     let left = if s.settings.sidebar_open {
@@ -223,7 +234,7 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
     let first = line_of(first, 0).key("tabs-first");
     // What is beside the tabs stays in the first line.
     let bar = |inner: El| row().h(BAR).items_center().child(inner);
-    let help = s.hint("New terminal…", Action::NewTerminal);
+    let help = s.hint(t("New terminal…"), Action::NewTerminal);
     let add = icon_button(l, "tab-add", &icons::ADD, &help)
         .on_press(|_: &mut Window, tx: &mut Tx| menu_under(tx, "tab-add", About::New))
         .on_secondary_press(|_: &mut Window, _, tx| menu_under(tx, "tab-add", About::New));
@@ -302,7 +313,7 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
             l,
             "search",
             &icons::SEARCH,
-            &s.hint("Search hosts and commands", Action::Palette),
+            &s.hint(t("Search hosts and commands"), Action::Palette),
         )
         .on_press(|s: &mut Window, tx: &mut Tx| {
             s.act(Action::Palette, tx)
@@ -311,7 +322,7 @@ fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
             l,
             "settings",
             &icons::SETTINGS,
-            &s.hint("Settings", Action::Settings),
+            &s.hint(t("Settings"), Action::Settings),
         )
         .on_press(|s: &mut Window, tx: &mut Tx| {
             s.act(Action::Settings, tx)
@@ -385,7 +396,7 @@ fn tab_mark(s: &Window, l: &Look, tab: &Tab, pane: &Pane, on: bool) -> El {
             .radius(9.0)
             .fill(look.fill)
             .role("status")
-            .label(format!("{count} sessions"))
+            .label(tf!("{count} sessions", count))
             .child(number.color(look.ink));
     }
     let ink = match (&pane.run, s.tag_of(pane)) {
@@ -414,7 +425,7 @@ fn close_button(l: &Look, id: u64, rest: f32) -> El {
         .radius(5.0)
         .hover_fill(l.active)
         .role("button")
-        .label("Close tab")
+        .label(t("Close tab"))
         .group_opacity(rest, 1.0)
         .child(icon(&icons::CLOSE, 12.0).color(l.muted))
         .on_press(move |s: &mut Window, tx: &mut Tx| close_tab(s, id, tx))

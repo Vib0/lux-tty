@@ -2,6 +2,7 @@
 //! saved commands. What it says is only taken over after a look, as anyone can write such a file.
 
 use std::collections::{HashMap, HashSet};
+use tty_lang::{t, tf};
 
 use serde::{Deserialize, Serialize};
 
@@ -167,9 +168,13 @@ pub fn read_host_list(bytes: &[u8]) -> Result<Setup, String> {
     let text = decode(bytes);
     let bad = |e: toml::de::Error| {
         let before = e.span().and_then(|at| text.get(..at.start));
-        let line = before.map(|t| format!(" in line {}", t.matches('\n').count() + 1));
+        let line = before.map(|t| tf!(" in line {count}", count = t.matches('\n').count() + 1));
         let line = line.unwrap_or_default();
-        format!("Host list unreadable{line}. {}", e.message())
+        tf!(
+            "Host list unreadable{line}. {message}",
+            line,
+            message = e.message()
+        )
     };
     let written: toml::Table = toml::from_str(&text).map_err(bad)?;
     let mut out = Setup {
@@ -189,11 +194,11 @@ pub fn read(bytes: &[u8]) -> Result<Setup, String> {
     struct Version {
         setup: u32,
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| "Backup is damaged")?;
+    let text = std::str::from_utf8(bytes).map_err(|_| t("Backup is damaged"))?;
     let text = text.trim_start_matches('\u{feff}');
-    let bad = |e: toml::de::Error| format!("Backup unreadable. {}", e.message());
+    let bad = |e: toml::de::Error| tf!("Backup unreadable. {message}", message = e.message());
     if toml::from_str::<Version>(text).map_err(bad)?.setup > VERSION {
-        return Err(format!("Backup is from a newer {NAME} version"));
+        return Err(tf!("Backup is from a newer {NAME} version", NAME));
     }
     let file: File = toml::from_str(text).map_err(bad)?;
     let mut out = Setup {
@@ -283,10 +288,10 @@ impl Setup {
     /// Keeps what is valid in a list of hosts that anyone can have written.
     fn take_hosts(&mut self, mut library: Library) -> Result<(), String> {
         if library.hosts.len() + library.broken.len() > MOST || library.folders.len() > MOST {
-            return Err("Too many hosts in file".into());
+            return Err(t("Too many hosts in file").into());
         }
         if library.tags.len() > MOST_TAGS {
-            return Err("Too many tags in file".into());
+            return Err(t("Too many tags in file").into());
         }
         library.folders.retain(|path| is_folder(path));
         let broken = library.broken.iter().map(crate::written::title);
@@ -454,7 +459,7 @@ impl Setup {
         for tag in after.tags() {
             let was = here.tag(&tag.name).is_none_or(|t| t.production);
             if was && !tag.production && Tag::usual(&tag.name).production {
-                out.push(format!("Tag {}: no longer production", tag.name));
+                out.push(tf!("Tag {tag}: no longer production", tag = tag.name));
             }
         }
         for old in here.hosts() {
@@ -463,18 +468,18 @@ impl Setup {
             };
             let name = old.title();
             if here.is_prod(old) && !after.is_prod(new) {
-                out.push(format!("{name}: no longer production"));
+                out.push(tf!("{name}: no longer production", name));
             }
             if old.protocol == Protocol::Rdp && old.own_clipboard && !new.own_clipboard {
-                out.push(format!("{name}: clipboard sharing on"));
+                out.push(tf!("{name}: clipboard sharing on", name));
             }
             let stops = after.stops(new);
             if here.stops(old) != stops {
                 let way = stops.unwrap_or_default();
                 let way: Vec<&str> = way.iter().map(|(at, _)| at.as_str()).collect();
                 out.push(match way.is_empty() {
-                    true => format!("{name}: jump host removed"),
-                    false => format!("{name}: now via {}", way.join(", ")),
+                    true => tf!("{name}: jump host removed", name),
+                    false => tf!("{name}: now via {way}", name, way = way.join(", ")),
                 });
             }
         }
@@ -524,6 +529,8 @@ impl Setup {
             shell: here.shell.clone(),
             hidden_shells: here.hidden_shells.clone(),
             shells_closed: here.shells_closed,
+            sessions_closed: here.sessions_closed,
+            containers_closed: here.containers_closed,
             background_image: here.background_image.clone(),
             commands: here.commands.clone(),
             sidebar_width: here.sidebar_width,

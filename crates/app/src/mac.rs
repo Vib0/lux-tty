@@ -2,6 +2,7 @@
 //! key first, and only what it leaves goes to the menu.
 
 use rune::{App, MenuItem};
+use tty_lang::{later, t};
 
 use crate::actions::Action;
 use crate::hotkeys::{self, Own};
@@ -9,7 +10,7 @@ use crate::state::Window;
 
 const MENUS: &[(&str, &[Action])] = &[
     (
-        "File",
+        later("File"),
         &[
             Action::NewTerminal,
             Action::NewHost,
@@ -21,7 +22,7 @@ const MENUS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "Terminal",
+        later("Terminal"),
         &[
             Action::Find,
             Action::Commands,
@@ -36,7 +37,7 @@ const MENUS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "View",
+        later("View"),
         &[
             Action::Palette,
             Action::Sidebar,
@@ -53,7 +54,7 @@ const MENUS: &[(&str, &[Action])] = &[
 fn items(own: &Own) -> Vec<MenuItem<Window>> {
     let mut items = vec![item(Action::Settings, own), item(Action::Safe, own)];
     for (name, actions) in MENUS {
-        items.extend(actions.iter().map(|a| item(*a, own).menu(*name)));
+        items.extend(actions.iter().map(|a| item(*a, own).menu(t(name))));
     }
     items
 }

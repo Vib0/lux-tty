@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
+use tty_lang::{t, t_in, tf};
 
 use rune::{
     El, FileDialogOptions, ImageLimits, Pixels, RasterFormat, SurfaceFit, Tx, el,
@@ -103,19 +104,19 @@ impl Window {
 
     pub fn choose_background(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions::new()
-            .filter("Images", &["png", "jpg", "jpeg"])
+            .filter(t("Images"), &["png", "jpg", "jpeg"])
             .add_to_recent(false);
         let options = FileDialogOptions {
-            title: "Background image".into(),
+            title: t("Background image").into(),
             ..options
         };
         tx.open_file(options, |s: &mut Window, picked, _| match picked {
             Ok(Some(path)) => match path.to_str() {
                 Some(path) => s.use_background(path.to_owned()),
-                None => s.say("Image not readable"),
+                None => s.say(t("Image not readable")),
             },
             Ok(None) => {}
-            Err(e) => s.say(format!("The file dialog did not open. {e}")),
+            Err(e) => s.say(tf!("The file dialog did not open. {e}", e)),
         });
     }
 
@@ -206,9 +207,9 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
         .fill(l.hover)
         .hover_fill(l.active)
         .role("button")
-        .label("Choose a background image")
+        .label(t("Choose a background image"))
         .child(
-            text(name.unwrap_or("Choose…".into()))
+            text(name.unwrap_or(t("Choose…").into()))
                 .font(BODY)
                 .color(l.text)
                 .truncate_middle()
@@ -216,19 +217,19 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
         )
         .on_press(Window::choose_background);
     let remove = chosen.then(|| {
-        icon_button(l, "background-remove", &icons::CLOSE, "Remove image")
+        icon_button(l, "background-remove", &icons::CLOSE, t("Remove image"))
             .on_press(|s: &mut Window| s.remove_background())
     });
     let file = row().gap(4.0).items_center().children(remove);
     let about = s.background.error.unwrap_or_default();
-    let mut rows = vec![setting(l, "Background image", about, file.child(choose))];
+    let mut rows = vec![setting(l, t("Background image"), about, file.child(choose))];
     if !chosen {
         return rows;
     }
     let areas = [ImageArea::Terminal, ImageArea::Window];
     let at = areas.iter().position(|a| *a == set.background_area);
-    let area = SegmentedControl::new(&["Terminal", "Window"], at)
-        .label("Image area")
+    let area = SegmentedControl::new(&[t("Terminal"), t("Window")], at)
+        .label(t("Image area"))
         .fit()
         .on_pick(move |s: &mut Window, at, _| {
             s.settings.background_area = areas[at];
@@ -239,7 +240,7 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
     let opacity = Slider::new("background-opacity", percent as f32)
         .range(LEAST as f32..=100.0)
         .step(5.0)
-        .label("Image opacity")
+        .label(t("Image opacity"))
         .hide_label()
         .value_text(format!("{percent}%"))
         .on_change(|s: &mut Window, value, done| {
@@ -257,8 +258,8 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
         .child(row().w(38.0).justify_end().child(number));
     let blurs = [Blur::Off, Blur::Light, Blur::Strong];
     let at = blurs.iter().position(|b| *b == set.background_blur);
-    let blur = SegmentedControl::new(&["Off", "Light", "Strong"], at)
-        .label("Image blur")
+    let blur = SegmentedControl::new(&[t("Off"), t_in("strength", "Light"), t("Strong")], at)
+        .label(t("Image blur"))
         .fit()
         .on_pick(move |s: &mut Window, at, _| {
             s.settings.background_blur = blurs[at];
@@ -267,18 +268,18 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
         .build(&l.kit);
     let fits = [ImageFit::Fill, ImageFit::Fit, ImageFit::Tile];
     let at = fits.iter().position(|f| *f == set.background_fit);
-    let fit = SegmentedControl::new(&["Fill", "Fit", "Tile"], at)
-        .label("Image fit")
+    let fit = SegmentedControl::new(&[t("Fill"), t("Fit"), t("Tile")], at)
+        .label(t("Image fit"))
         .fit()
         .on_pick(move |s: &mut Window, at, _| {
             s.settings.background_fit = fits[at];
             s.save_settings();
         })
         .build(&l.kit);
-    rows.push(setting(l, "Image area", "", area));
-    rows.push(setting(l, "Image opacity", "", opacity));
-    rows.push(setting(l, "Image blur", "", blur));
-    rows.push(setting(l, "Image fit", "", fit));
+    rows.push(setting(l, t("Image area"), "", area));
+    rows.push(setting(l, t("Image opacity"), "", opacity));
+    rows.push(setting(l, t("Image blur"), "", blur));
+    rows.push(setting(l, t("Image fit"), "", fit));
     rows
 }
 
@@ -286,28 +287,28 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
 async fn prepare(source: Source) -> Result<Image, &'static str> {
     let work = move || make(&read(&source.0)?, source.1);
     let made = tokio::task::spawn_blocking(work).await;
-    made.unwrap_or(Err("Image is damaged"))
+    made.unwrap_or(Err(t("Image is damaged")))
 }
 
 fn read(path: &str) -> Result<Vec<u8>, &'static str> {
     // Windows would sign in to another computer to open it, at every start.
     if is_elsewhere(path) {
-        return Err("Image must be on this computer");
+        return Err(t("Image must be on this computer"));
     }
     let bad = |e: std::io::Error| match e.kind() {
-        ErrorKind::NotFound => "Image not found",
-        _ => "Image not readable",
+        ErrorKind::NotFound => t("Image not found"),
+        _ => t("Image not readable"),
     };
     // Looked at first, as opening a pipe waits for someone to write to it.
     if !Path::new(path).metadata().map_err(bad)?.is_file() {
-        return Err("Image not readable");
+        return Err(t("Image not readable"));
     }
     let file = File::open(path).map_err(bad)?;
     let mut bytes = Vec::new();
     let mut some = file.take(LARGEST_FILE + 1);
     some.read_to_end(&mut bytes).map_err(bad)?;
     match bytes.len() as u64 > LARGEST_FILE {
-        true => Err("Image larger than 32 MB"),
+        true => Err(t("Image larger than 32 MB")),
         false => Ok(bytes),
     }
 }
@@ -317,14 +318,14 @@ fn make(bytes: &[u8], blur: Blur) -> Result<Image, &'static str> {
     let any = ImageLimits::new()
         .with_max_source_side(u32::MAX)
         .with_max_source_pixels(u64::MAX);
-    let format = "Only PNG and JPEG images";
+    let format = t("Only PNG and JPEG images");
     let (info, kind) = probe_raster_with_format(bytes, any).map_err(|_| format)?;
     if !matches!(kind, RasterFormat::Png | RasterFormat::Jpeg) {
         return Err(format);
     }
     let [w, h] = info.upright_size.unwrap_or(info.encoded_size);
     if u64::from(w) * u64::from(h) > MOST_PIXELS {
-        return Err("Image larger than 50 megapixels");
+        return Err(t("Image larger than 50 megapixels"));
     }
     let limits = ImageLimits::new()
         .with_max_source_side(w.max(h))
@@ -335,7 +336,7 @@ fn make(bytes: &[u8], blur: Blur) -> Result<Image, &'static str> {
     };
     let [max_w, max_h] = within([w, h], kept);
     let (w_now, h_now, mut rgba) =
-        raster_rgba_contain(bytes, max_w, max_h, limits).map_err(|_| "Image is damaged")?;
+        raster_rgba_contain(bytes, max_w, max_h, limits).map_err(|_| t("Image is damaged"))?;
     let longer = w_now.max(h_now) as usize;
     match blur {
         Blur::Off => {}

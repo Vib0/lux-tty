@@ -8,6 +8,7 @@ mod table;
 mod xml;
 
 use std::collections::BTreeSet;
+use tty_lang::t;
 
 use crate::hosts::{Host, Protocol};
 
@@ -64,15 +65,15 @@ pub fn is_elsewhere(path: &str) -> bool {
 pub fn any(name: &str, bytes: &[u8]) -> Result<Imported, String> {
     // A CSV export with passwords comes packed.
     if bytes.starts_with(b"PK\x03\x04") {
-        return Err("Zip file. Unpack it or export without passwords".into());
+        return Err(t("Zip file. Unpack it or export without passwords").into());
     }
     let text = decode(bytes);
     let start = text.trim_start();
     if start.starts_with('{') && text.contains("\"ConnectionType\"") {
-        return Err("Export from Remote Desktop Manager as .rdm or CSV, not as JSON".into());
+        return Err(t("Export from Remote Desktop Manager as .rdm or CSV, not as JSON").into());
     }
     if name.to_ascii_lowercase().ends_with(".rdm") && !start.starts_with('<') {
-        return Err(rdm::LOCKED.into());
+        return Err(t(rdm::LOCKED).into());
     }
     let has = |start: &str| text.lines().any(|l| l.trim_start().starts_with(start));
     let found = if text.trim_start().starts_with('<') {
@@ -93,7 +94,7 @@ pub fn any(name: &str, bytes: &[u8]) -> Result<Imported, String> {
         table(&text)?
     };
     if found == Imported::default() {
-        return Err("No hosts in file".into());
+        return Err(t("No hosts in file").into());
     }
     Ok(found)
 }
@@ -109,10 +110,10 @@ fn remote_desktop(name: &str, text: &str) -> Imported {
     let gateway = value("gatewayhostname:s:");
     // 0 and 4: not to be used.
     if !gateway.is_empty() && !matches!(value("gatewayusagemethod:i:").as_str(), "0" | "4") {
-        out.ignored.insert("the Remote Desktop gateway");
+        out.ignored.insert(t("the Remote Desktop gateway"));
     }
     if value("remoteapplicationmode:i:") == "1" {
-        out.ignored.insert("the RemoteApp");
+        out.ignored.insert(t("the RemoteApp"));
     }
     out.add(Host {
         name: name.rsplit_once('.').map_or(name, |(stem, _)| stem).into(),
@@ -225,16 +226,16 @@ fn moba_session(
         host.jump = jumps.join(", ");
         host.key_file = moba_path(&field(14));
         if host.key_file.is_empty() && !field(14).is_empty() {
-            ignored.insert("the private key");
+            ignored.insert(t("the private key"));
         }
         if !field(15).trim_matches('|').is_empty() {
-            ignored.insert("the gateway's private key");
+            ignored.insert(t("the gateway's private key"));
         }
         if !field(7).is_empty() {
-            ignored.insert("the command at login");
+            ignored.insert(t("the command at login"));
         }
     } else if protocol == Protocol::Rdp && !(field(13).is_empty() && field(20).is_empty()) {
-        ignored.insert("the Remote Desktop gateway");
+        ignored.insert(t("the Remote Desktop gateway"));
     }
     host.check().ok()?;
     Some(host)

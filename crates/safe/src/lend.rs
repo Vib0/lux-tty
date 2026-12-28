@@ -2,6 +2,7 @@
 //! of Windows. It is there for the moments a connection needs to start, as the kind that Windows
 //! hands to its own sign-in but to no program that asks, and never past the end of the session.
 
+use tty_lang::t;
 use zeroize::Zeroizing;
 
 use crate::Error;
@@ -31,7 +32,7 @@ const NOTE: &str = "Lent by the password safe ";
 pub fn lend(address: &str, user: &str, password: &str) -> Result<Option<Lent>, Error> {
     // Windows would hand it to every computer that fits.
     if address.contains(['*', '?']) {
-        return Err(Error::System("Invalid address".into()));
+        return Err(Error::System(t("Invalid address").into()));
     }
     let target = format!("TERMSRV/{address}");
     let note = format!("{NOTE}{:016x}", u64::from_le_bytes(crate::file::random()?));
@@ -46,7 +47,7 @@ pub fn lend(address: &str, user: &str, password: &str) -> Result<Option<Lent>, E
     {
         let _ = (target, note, user, Zeroizing::new(password.to_owned()));
         Err(Error::System(
-            "Passwords can be lent on Windows only".into(),
+            t("Passwords can be lent on Windows only").into(),
         ))
     }
 }
@@ -97,9 +98,9 @@ mod store {
     }
 
     fn failed() -> Error {
-        Error::System(format!(
-            "Windows did not take the password. {}",
-            std::io::Error::last_os_error()
+        Error::System(tty_lang::tf!(
+            "Windows did not take the password. {e}",
+            e = std::io::Error::last_os_error()
         ))
     }
 

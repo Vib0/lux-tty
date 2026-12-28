@@ -7,6 +7,7 @@ mod actions;
 mod arrange;
 mod attached;
 mod background;
+mod below;
 mod boxes;
 mod cheatsheet;
 mod checks;
@@ -23,6 +24,7 @@ mod hotkeys;
 mod icons;
 mod identity;
 mod keys;
+mod language;
 mod layout;
 mod links;
 mod logos;
@@ -33,6 +35,7 @@ mod mark;
 mod menus;
 mod nano;
 mod offer;
+mod pace;
 mod palette;
 mod pane;
 mod peek;
@@ -80,6 +83,8 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     // a file that can't be read is reported then.
     let settings = paths.as_ref().map(|p| tty_core::load(&p.settings));
     let settings: Settings = settings.and_then(Result::ok).unwrap_or_default();
+    language::find_system();
+    language::settle(settings.language);
     let mono = fonts::terminal(&settings.font).leak();
     let spec = AppSpec {
         min_size: Some((560.0, 360.0)),
@@ -152,6 +157,7 @@ fn main() {
     // leaves everything of Lux alone.
     #[cfg(windows)]
     if std::env::args_os().skip(1).eq([tty_rdp::ARGUMENT]) {
+        tty_lang::set_from_parent();
         return tty_rdp::run();
     }
     // An update on a Mac asks the new version before it takes the place of this one.

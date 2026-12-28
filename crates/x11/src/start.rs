@@ -15,6 +15,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc;
 use std::time::Duration;
+use tty_lang::t;
 
 use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation, WAIT_TIMEOUT,
@@ -366,9 +367,9 @@ impl Process {
         });
         let line = heard
             .recv_timeout(PATIENCE)
-            .map_err(|_| io::Error::other("The X server did not get ready in time"))??;
+            .map_err(|_| io::Error::other(t("The X server did not get ready in time")))??;
         let number = line.trim().parse();
-        let number = number.map_err(|_| io::Error::other("The X server did not start"))?;
+        let number = number.map_err(|_| io::Error::other(t("The X server did not start")))?;
         Ok((process, number))
     }
 

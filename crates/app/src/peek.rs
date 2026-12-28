@@ -2,6 +2,7 @@
 //! itself never moves for it.
 
 use std::time::Duration;
+use tty_lang::{t, t_in};
 
 use rune::{Curve, Easing, El, TextStyle, Tx, col, el, icon, row, text};
 use tty_core::HostId;
@@ -109,17 +110,17 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
     let known = [
         // Its line is not in the folder.
         (
-            "Folder",
+            t("Folder"),
             match host.pinned {
                 true => host.folder.clone(),
                 false => String::new(),
             },
         ),
-        ("Address", login),
-        ("Port", host.port().to_string()),
-        ("Through", host.jump.clone()),
-        ("Tag", tag),
-        ("System", system),
+        (t("Address"), login),
+        (t("Port"), host.port().to_string()),
+        (t("Through"), host.jump.clone()),
+        (t("Tag"), tag),
+        (t_in("host", "System"), system),
     ];
     let known = known.into_iter().filter(|(_, what)| !what.is_empty());
     let known = known.map(|(name, what)| line(l, name, &what));

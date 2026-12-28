@@ -8,6 +8,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+use tty_lang::tf;
 
 use data_encoding::BASE64;
 use ring::hmac;
@@ -242,7 +243,7 @@ pub fn forget(path: &Path, host: &str, port: u16) -> io::Result<()> {
         if !gone.contains(&(i + 1)) {
             kept.extend_from_slice(line);
         } else if line.iter().any(|b| matches!(b, b'*' | b'?' | b'!')) {
-            let words = format!("line {} covers several servers. Edit manually", i + 1);
+            let words = tf!("line {i} covers several servers. Edit manually", i = i + 1);
             return Err(io::Error::other(words));
         }
     }

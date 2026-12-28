@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use tty_lang::t;
 
 use data_encoding::HEXLOWER;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -78,7 +79,7 @@ impl Manifest {
             .ok()
             .and_then(|text| toml::from_str::<Manifest>(text).ok())
             .filter(|m| m.size <= LARGEST)
-            .ok_or_else(|| Error::Answer("a release that can't be read".into()))
+            .ok_or_else(|| Error::Answer(t("a release that can't be read").into()))
     }
 }
 

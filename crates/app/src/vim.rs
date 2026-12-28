@@ -3,6 +3,7 @@
 //! In insert mode the text field works as always. In every other mode each key comes here.
 
 use std::ops::Range;
+use tty_lang::tf;
 
 use regex::RegexBuilder;
 use rune::TextEdit;
@@ -1310,7 +1311,7 @@ impl Vim {
                                 self.go(e, to);
                                 Effect::Done
                             }
-                            _ => Effect::Say(format!("{what} was not found")),
+                            _ => Effect::Say(tf!("{what} was not found", what)),
                         }
                     }
                     None => Effect::Done,
@@ -1375,7 +1376,7 @@ impl Vim {
             Some(rest) if rest.starts_with(|c: char| c.is_ascii_punctuation()) => {
                 self.substitute(rest, range, e)
             }
-            _ => Effect::Say(format!(":{command} is not a command here")),
+            _ => Effect::Say(tf!(":{command} is not a command here", command)),
         }
     }
 
@@ -1404,7 +1405,7 @@ impl Vim {
             _ => what.clone(),
         };
         let Some(pattern) = pattern(&what, flags.contains('i')) else {
-            return Effect::Say(format!("{what} can't be searched for"));
+            return Effect::Say(tf!("{what} can't be searched for", what));
         };
         // `&` and `\1` stand for what was found, as in Vim.
         let mut new = String::new();
@@ -1437,7 +1438,7 @@ impl Vim {
             out.push(pattern.replacen(line, most, new.as_str()).into_owned());
         }
         let Some(last) = last else {
-            return Effect::Say(format!("{what} was not found"));
+            return Effect::Say(tf!("{what} was not found", what));
         };
         let before: usize = out[..last].iter().map(|l| l.len() + 1).sum();
         e.undo_group(|e| replace(e, range.clone(), &out.join("\n")));
@@ -1445,7 +1446,7 @@ impl Vim {
         self.search = Some((what, true));
         match count {
             1 => Effect::Done,
-            n => Effect::Say(format!("{n} replaced")),
+            n => Effect::Say(tf!("{n} replaced", n)),
         }
     }
 }

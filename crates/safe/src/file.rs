@@ -14,6 +14,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
+use tty_lang::{t, tf};
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
@@ -120,14 +121,16 @@ impl Header {
 }
 
 fn derive(cost: Cost, master: &[u8], salt: &[u8], out: &mut [u8]) -> Result<(), Error> {
-    let failed = |e: argon2::Error| Error::System(format!("The key could not be made: {e}"));
+    let failed = |e: argon2::Error| Error::System(tf!("The key could not be made: {e}", e));
     let params = Params::new(cost.memory, cost.passes, cost.lanes, Some(out.len()));
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params.map_err(failed)?);
     // The working memory leads to the key as well, and the library would leave it as it is.
     let mut memory = Zeroizing::new(Vec::new());
     let count = argon.params().block_count();
     if memory.try_reserve_exact(count).is_err() {
-        return Err(Error::System("Not enough memory to open the safe".into()));
+        return Err(Error::System(
+            t("Not enough memory to open the safe").into(),
+        ));
     }
     memory.resize(count, Block::default());
     argon
@@ -313,7 +316,7 @@ pub fn write(path: &Path, bytes: &[u8], new: bool) -> Result<(), Error> {
     file.sync_all()?;
     drop(file);
     if read(&temp)? != bytes {
-        return Err(Error::System("Safe write failed".into()));
+        return Err(Error::System(t("Safe write failed").into()));
     }
     if new && path.try_exists().unwrap_or(true) {
         return Err(Error::Exists);
