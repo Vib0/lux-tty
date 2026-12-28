@@ -7,7 +7,8 @@ use rune::{Curve, Easing, El, TextStyle, Tx, col, el, icon, row, text};
 use tty_core::HostId;
 
 use crate::guests;
-use crate::look::{Look, SMALL, STRONG};
+use crate::logos;
+use crate::look::{Look, SMALL, STRONG, Under};
 use crate::sidebar::{host_key, symbol};
 use crate::state::Window;
 
@@ -125,12 +126,13 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
     let notes = found.and_then(guests::refusal).into_iter();
     let notes = notes.chain(s.about_check(host));
     let notes = notes.map(|note| text(note).font(SMALL).color(l.muted).wrap());
+    let mark = symbol(s, host);
     let logo = el()
         .size(26.0, 26.0)
         .center()
         .radius(7.0)
         .fill(l.hover)
-        .child(icon(symbol(s, host), 15.0).color(l.muted));
+        .child(icon(mark, 15.0).color(logos::ink(s, mark, Under::Card, l.muted)));
     let name = text(host.title()).font(STRONG).color(l.text).truncate();
     let card = col()
         .key("host-card")

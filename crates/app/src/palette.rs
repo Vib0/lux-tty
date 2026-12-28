@@ -9,7 +9,7 @@ use tty_core::{Host, HostId, Theme};
 use crate::actions::Action;
 use crate::guests::GuestId;
 use crate::icons;
-use crate::look::{BODY, Look, SMALL, TINY};
+use crate::look::{BODY, Look, SMALL, TINY, Under};
 use crate::picks::Batch;
 use crate::state::{Pane, Tab, Window, field};
 
@@ -486,7 +486,7 @@ fn line(s: &Window, l: &'static Look, i: usize, item: &Item, on: bool) -> El {
     };
     let mark = match theme {
         Some(theme) => crate::themes::sample(l, theme),
-        None => icon(symbol, 15.0).color(l.faint),
+        None => icon(symbol, 15.0).color(crate::logos::ink(s, symbol, Under::Card, l.faint)),
     };
     let picked = item.clone();
     let base = row()

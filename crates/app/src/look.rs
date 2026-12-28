@@ -49,7 +49,25 @@ pub struct Look {
     pub counts: [Count; 4],
     /// Of tags, in the order of [`TagColor::ALL`].
     tags: [Color; 8],
+    /// What a logo can be drawn on, in the order of [`Under::ALL`].
+    under: [u32; 3],
     pub term: tty_ghostty::Theme,
+}
+
+/// Where a logo is drawn.
+#[derive(Clone, Copy, Debug)]
+pub enum Under {
+    /// A line of the list, also under the pointer.
+    Row,
+    /// A selected line of the list.
+    Picked,
+    /// The palette, a card or a dialog.
+    Card,
+}
+
+impl Under {
+    #[cfg(test)]
+    pub const ALL: [Under; 3] = [Under::Row, Under::Picked, Under::Card];
 }
 
 /// A number on a filled circle. Neither lets anything through, so that it can always be read.
@@ -81,6 +99,21 @@ impl Look {
             true => self.muted,
             false => self.tag(tag.color),
         }
+    }
+
+    /// A brand's colour, made lighter or darker where it could not be seen. Its hue stays.
+    pub fn brand(&self, color: u32, under: Under) -> Color {
+        let back = self.under(under);
+        if contrast(0x000000, back) > contrast(0xffffff, back) {
+            return Color::srgb(readable(color, back, 0x000000, 3.0));
+        }
+        // As bright as its hue goes before any white, which would wash it out.
+        let color = readable(color, back, brightest(color), 3.0);
+        Color::srgb(readable(color, back, 0xffffff, 3.0))
+    }
+
+    pub fn under(&self, under: Under) -> u32 {
+        self.under[under as usize]
     }
 
     pub fn tag(&self, color: TagColor) -> Color {
@@ -296,8 +329,16 @@ fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
     // of what is behind it.
     let edge = if clear && MAC { pane } else { edge };
     let [hover, active] = if clear { [0.08, 0.16] } else { [0.05, 0.09] };
+    let kit = kit(theme.background, a.tint, accent, a.text);
+    // As if nothing showed through.
+    let under = [
+        mix(a.behind, a.text, hover),
+        mix(a.behind, accent, 0.24),
+        mix(number(kit.c.layer_02), a.text, active),
+    ];
     Look {
-        kit: kit(theme.background, a.tint, accent, a.text),
+        kit,
+        under,
         bg: Color::srgb(a.behind).alpha(behind),
         edge: Color::srgb(a.behind).alpha(edge),
         card,
@@ -323,6 +364,20 @@ fn make(theme: &Theme, grays: Grays, through: Through, clear: bool) -> Look {
             ansi: ansi.map(Rgb::hex),
         },
     }
+}
+
+/// `color` with its strongest part full. The hue stays.
+fn brightest(color: u32) -> u32 {
+    let parts = [16, 8, 0].map(|shift| color >> shift & 0xff);
+    let most = parts.into_iter().fold(1, u32::max);
+    parts
+        .into_iter()
+        .fold(0, |out, part| (out << 8) | (part * 255 / most))
+}
+
+/// An opaque colour as `0xRRGGBB`.
+fn number(color: Color) -> u32 {
+    u32::from_str_radix(&color.hex()[1..7], 16).unwrap_or_default()
 }
 
 fn kit(bg: u32, fg: u32, accent: u32, text: u32) -> Kit {
@@ -387,9 +442,9 @@ mod tests {
         }
     }
 
-    fn number(color: Color) -> u32 {
+    fn solid(color: Color) -> u32 {
         assert_eq!(color.a, 1.0, "nothing shows through");
-        u32::from_str_radix(&color.hex()[1..7], 16).unwrap()
+        number(color)
     }
 
     #[test]
@@ -405,10 +460,10 @@ mod tests {
                 };
                 let look = make(&theme, grays, Through::Strong, true);
                 for (at, count) in look.counts.iter().enumerate() {
-                    let [fill, ink] = [count.fill, count.ink].map(number);
+                    let [fill, ink] = [count.fill, count.ink].map(solid);
                     let got = contrast(fill, ink);
                     assert!(got >= 4.5, "{}, {grays:?}, {at}: {got}", theme.name);
-                    let beside = contrast(fill, number(look.bg.alpha(1.0)));
+                    let beside = contrast(fill, solid(look.bg.alpha(1.0)));
                     assert!(beside >= 2.5, "{}, {at}: {beside}", theme.name);
                 }
             }
