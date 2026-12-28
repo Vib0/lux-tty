@@ -3,6 +3,7 @@
 use rune::{El, Tx, icon};
 use rune_kit::{Select, SelectAppearance, SelectOption};
 use tty_core::{Host, HostId, Protocol};
+use tty_lang::{later, t};
 use tty_safe::AccountId;
 
 use crate::dialogs::{Dialog, HostForm};
@@ -173,18 +174,18 @@ impl Window {
 
 /// The field to choose with.
 pub fn field(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>) -> El {
-    const SAFE: &str = "Password safe";
+    const SAFE: &str = later("Password safe");
     let ssh = form.host.protocol == Protocol::Ssh;
     let mut options = match form.host.protocol {
         Protocol::Ssh => vec![
-            SelectOption::new("usual", "SSH keys or prompt"),
-            SelectOption::new("file", "A key file…"),
+            SelectOption::new("usual", t("SSH keys or prompt")),
+            SelectOption::new("file", t("A key file…")),
         ],
         Protocol::Rdp if form.host.own_window || !tty_rdp::is_here() => {
-            vec![SelectOption::new("usual", "Windows prompt")]
+            vec![SelectOption::new("usual", t("Windows prompt"))]
         }
-        Protocol::Rdp => vec![SelectOption::new("usual", "Prompt for password")],
-        Protocol::Vnc => vec![SelectOption::new("usual", "Prompt for VNC password")],
+        Protocol::Rdp => vec![SelectOption::new("usual", t("Prompt for password"))],
+        Protocol::Vnc => vec![SelectOption::new("usual", t("Prompt for VNC password"))],
     };
     match s.safe.opened_safe() {
         Some(safe) => {
@@ -193,17 +194,18 @@ pub fn field(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
                     true => a.name.clone(),
                     false => format!("{} ({})", a.name, a.user),
                 };
-                SelectOption::new(SignIn::Account(a.id).id(), label).group(SAFE)
+                SelectOption::new(SignIn::Account(a.id).id(), label).group(t(SAFE))
             }));
-            options.push(SelectOption::new("new", "New identity…").group(SAFE));
+            options.push(SelectOption::new("new", t("New identity…")).group(t(SAFE)));
         }
         None if s.safe.exists() => {
             if form.sign.is_account() {
-                options.push(SelectOption::new("locked", "Identity (safe locked)").group(SAFE));
+                options
+                    .push(SelectOption::new("locked", t("Identity (safe locked)")).group(t(SAFE)));
             }
-            options.push(SelectOption::new("unlock", "Unlock safe…").group(SAFE));
+            options.push(SelectOption::new("unlock", t("Unlock safe…")).group(t(SAFE)));
         }
-        None => options.push(SelectOption::new("new", "New identity…").group(SAFE)),
+        None => options.push(SelectOption::new("new", t("New identity…")).group(t(SAFE))),
     }
     let current = match (form.sign, s.safe.is_open()) {
         // The safe locked itself while the dialog was open.
@@ -213,7 +215,7 @@ pub fn field(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
     };
     let ink = l.faint;
     Select::options("sign-in", &options)
-        .label("Identity")
+        .label(t("Identity"))
         .current(Some(&current.id()))
         .appearance(SelectAppearance::Field)
         .width(FIELD)

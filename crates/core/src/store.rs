@@ -4,6 +4,7 @@ use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use tty_lang::tf;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -28,8 +29,12 @@ impl fmt::Display for StoreError {
         match self {
             StoreError::Io(path, e) => write!(f, "{}: {e}", path.display()),
             StoreError::Parse(path, e) => write!(f, "{}: {e}", path.display()),
-            StoreError::Changed(path) => write!(f, "{} was changed elsewhere", path.display()),
-            StoreError::Unread(path) => write!(f, "{} could not be read", path.display()),
+            StoreError::Changed(path) => {
+                f.write_str(&tf!("{path} was changed elsewhere", path = path.display()))
+            }
+            StoreError::Unread(path) => {
+                f.write_str(&tf!("{path} could not be read", path = path.display()))
+            }
         }
     }
 }

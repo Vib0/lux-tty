@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use tty_lang::tf;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::sync::mpsc;
@@ -226,7 +227,7 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
             ended.store(true, Ordering::Release);
             let end = match result {
                 Ok(status) => match status.signal() {
-                    Some(signal) => End::Lost(format!("Ended by {signal}")),
+                    Some(signal) => End::Lost(tf!("Ended by {signal}", signal)),
                     None => End::Exited(status.exit_code()),
                 },
                 Err(e) => End::Lost(e.to_string()),

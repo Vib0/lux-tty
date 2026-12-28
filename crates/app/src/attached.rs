@@ -5,6 +5,7 @@
 //! Whose it is gets worked out from `Editor::from` each time, so moving panes can't break it.
 
 use std::time::Duration;
+use tty_lang::{later, t, tf};
 
 use rune::{El, Tx, col, el, icon, row, text};
 
@@ -25,8 +26,8 @@ const REST: Duration = Duration::from_millis(350);
 const LINGER: Duration = Duration::from_millis(250);
 const CARD: f32 = 300.0;
 /// Why a terminal that is done is still there.
-pub const ENDED: &str = "Ended. Files still open";
-pub const COPYING: &str = "Ended. Copy in progress";
+pub const ENDED: &str = later("Ended. Files still open");
+pub const COPYING: &str = later("Ended. Copy in progress");
 
 /// The list of files under another server's tab.
 #[derive(Default)]
@@ -259,7 +260,7 @@ impl Window {
             return self.drop_pane(id, tx);
         }
         if reason == COPYING {
-            "Ended".clone_into(reason);
+            later("Ended").clone_into(reason);
         }
         pane.connection = None;
         pane.let_go_of_files();
@@ -348,9 +349,9 @@ pub fn badge(s: &Window, l: &Look, root: &Tab) -> Option<El> {
     let (all, unsaved) = s.files_of(root);
     let ink = if unsaved > 0 { l.accent } else { l.faint };
     let words = match (all, unsaved) {
-        (1, 0) => "1 open file".to_owned(),
-        (n, 0) => format!("{n} open files"),
-        (n, unsaved) => format!("{n} open files, {unsaved} unsaved"),
+        (1, 0) => t("1 open file").to_owned(),
+        (n, 0) => tf!("{n} open files", n),
+        (n, unsaved) => tf!("{n} open files, {unsaved} unsaved", n, unsaved),
     };
     let badge = row()
         .key("files")
@@ -439,7 +440,7 @@ pub fn line(s: &Window, l: &'static Look) -> Option<El> {
             .radius(4.0)
             .hover_fill(l.active)
             .role("button")
-            .label("Close file")
+            .label(t("Close file"))
             .group_opacity(rest, 1.0)
             .child(icon(&icons::CLOSE, 11.0).color(l.muted))
             .on_press(shut);
@@ -455,10 +456,10 @@ pub fn line(s: &Window, l: &'static Look) -> Option<El> {
         let more = tab.layout.panes().len() - 1;
         let name = match more {
             0 => pane.name().to_owned(),
-            n => format!("{} and {n} more", pane.name()),
+            n => tf!("{pane} and {n} more", pane = pane.name(), n),
         };
         let help = match unsaved {
-            true => format!("{}, unsaved", pane.tab_help()),
+            true => tf!("{pane}, unsaved", pane = pane.tab_help()),
             false => pane.tab_help(),
         };
         let base = base
@@ -564,7 +565,7 @@ pub fn peek(s: &Window, layer: &mut Vec<El>) {
             )
             .children(
                 pane.is_unsaved()
-                    .then(|| dot(l).role("status").label("Unsaved")),
+                    .then(|| dot(l).role("status").label(t("Unsaved"))),
             )
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 s.close_peek();

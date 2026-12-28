@@ -1,4 +1,6 @@
-use tty_core::{Finds, Guest, GuestKind, Host, HostId, Library, read_look};
+use tty_core::{
+    Finds, Guest, GuestKind, Host, HostId, Library, Mux, look_without, read_look, read_sessions,
+};
 
 const PROXMOX: &str = r#"Welcome!
 ==look 1
@@ -145,9 +147,9 @@ fn finds_belong_to_the_address_they_were_made_at() {
         ..Host::default()
     };
     let mut finds = Finds::default();
-    finds.put(&host, read_look(PROXMOX).unwrap());
+    finds.put(&host, read_look(PROXMOX).unwrap(), &[]);
     finds.toggle(host.id);
-    finds.put(&host, read_look(PROXMOX).unwrap());
+    finds.put(&host, read_look(PROXMOX).unwrap(), &[]);
     assert!(finds.of(&host).unwrap().closed);
     let saved: Finds = toml::from_str(&toml::to_string_pretty(&finds).unwrap()).unwrap();
     let again = saved.of(&host).unwrap();
@@ -198,4 +200,261 @@ fn nothing_is_typed_at_the_login_of_a_vm() {
     let by_hand = "[[host]]\naddress = \"pve\"\n[[host.container]]\nkind = \"vm\"\nguest = 200\nstart = \"root\"\n";
     let library: Library = toml::from_str(by_hand).unwrap();
     assert_eq!(library.hosts()[0].start_in(&vm), "");
+}
+
+#[test]
+fn reads_sessions_with_odd_names() {
+    let text = "==look 1\n==tmux\n$0 my \"work\" 'it' ;$(x)\n$12 a\u{202e}b\u{7}\n$3 \n\
+                @4 window\n$x bad\n$5; bad\nno server\n==end 0\n==herdr\n\
+                {\"sessions\":[{\"name\":\"api\",\"running\":true},{\"name\":\"old\",\"running\":false},\
+                {\"name\":\"a b\"},{\"name\":\"$(x)\"},{\"name\":\"-rf\"},{\"name\":\"a'b\"},\
+                {\"name\":\"a\\nb\"},{\"name\":7},3]}\n==end 0\n==done\n";
+    let found = read_look(text).unwrap();
+    let names: Vec<_> = found
+        .sessions
+        .iter()
+        .map(|s| (s.mux, s.id(), s.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (Mux::Tmux, "$3", "$3"),
+            (Mux::Tmux, "$12", "ab"),
+            (Mux::Tmux, "$0", "my \"work\" 'it' ;$(x)"),
+            (Mux::Herdr, "api", "api"),
+        ]
+    );
+    assert_eq!(
+        found.sessions[2].command().unwrap(),
+        "tmux -u attach-session -t '$0'"
+    );
+    assert_eq!(
+        found.sessions[3].command().unwrap(),
+        "/bin/sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; exec herdr session attach api'"
+    );
+}
+
+const SCREENS: &str = "There are screens on:\r\n\t30387.pts-0.web\t(12/28/26 19:55:43)\t(Attached)\r\n\
+                       \t30374.a b;$(x)\u{202e}\t(Detached)\r\n\t1.\t(Multi, detached)\r\n\
+                       \t44.gone\t(Dead ???)\r\n\t45.far\t(Remote or dead)\r\n\t-5.x\t(Detached)\r\n\
+                       \t1234567890.x\t(Detached)\r\n\tno.number\t(Detached)\r\n\
+                       Remove dead screens with 'screen -wipe'.\r\n8 Sockets in /run/screen/S-me.\r\n";
+
+fn screens(code: u32, said: &str) -> String {
+    format!("==look 1\n\n==screen\n{said}\n==end {code}\n==done\n")
+}
+
+#[test]
+fn reads_the_list_of_screen_whatever_its_exit_code() {
+    for code in [0, 1, 9] {
+        let found = read_look(&screens(code, SCREENS)).unwrap();
+        let list: Vec<_> = found
+            .sessions
+            .iter()
+            .map(|s| (s.id(), s.name.as_str()))
+            .collect();
+        let expected = [("1", "1"), ("30374", "a b;$(x)"), ("30387", "pts-0.web")];
+        assert_eq!(list, expected);
+        assert_eq!(found.sessions[1].command().unwrap(), "screen -U -x 30374.");
+    }
+    let none = screens(1, "No Sockets found in /run/screen/S-me.\r\n");
+    let none = read_sessions(&none).unwrap();
+    assert!(none.list.is_empty() && none.has_program);
+}
+
+#[test]
+fn a_failed_look_keeps_the_sessions_and_an_empty_one_does_not() {
+    let host = Host::parse_target("me@one.example").unwrap();
+    const TMUX: &str = "$1 work\n==end 0";
+    const SCREEN: &str = "1 Socket in x.\n\t7.log\t(Detached)\n==end 0";
+    let part = |name: &str, code: u32, body: &str| {
+        let both = format!("==look 1\n==tmux\n{TMUX}\n==screen\n{SCREEN}\n==done\n");
+        let changed = if name == "tmux" { TMUX } else { SCREEN };
+        both.replace(changed, &format!("{body}\n==end {code}"))
+    };
+    let both = part("tmux", 0, "$1 work");
+    // Which are left after a second look that said this.
+    let after = |text: &str| {
+        let mut finds = Finds::default();
+        assert!(finds.put_sessions(&host, read_sessions(&both).unwrap()));
+        assert!(!finds.put_sessions(&host, read_sessions(&both).unwrap()));
+        let mut whole = finds.clone();
+        finds.put_sessions(&host, read_sessions(text).unwrap());
+        whole.put(&host, read_look(text).unwrap(), &[]);
+        let names = |f: &Finds| -> Vec<String> {
+            let sessions = &f.of(&host).unwrap().sessions;
+            sessions.iter().map(|s| s.name.clone()).collect()
+        };
+        assert_eq!(names(&finds), names(&whole));
+        names(&finds).join(" ")
+    };
+    assert_eq!(after(&both), "work log");
+    // Without a server tmux says so and fails, which is an answer.
+    assert_eq!(after(&part("tmux", 1, "")), "log");
+    assert_eq!(after(&part("tmux", 124, "")), "work log");
+    assert_eq!(after(&part("screen", 124, "")), "work log");
+    let refused = "Directory '/run/screen' must have mode 777.";
+    assert_eq!(after(&part("screen", 1, refused)), "work log");
+    let none = "No Sockets found in /run/screen/S-me.";
+    assert_eq!(after(&part("screen", 1, none)), "work");
+    // Uninstalled.
+    assert_eq!(after("==look 1\n==done\n"), "");
+    assert!(read_sessions(&both.replace("==done", "")).is_none());
+}
+
+#[test]
+fn a_look_at_sessions_leaves_all_else_and_the_other_way_round() {
+    let host = Host::parse_target("me@one.example").unwrap();
+    let mut finds = Finds::default();
+    finds.put(&host, read_look(PROXMOX).unwrap(), &[]);
+    let guests = finds.of(&host).unwrap().guests.clone();
+    let text = look("==tmux\n$1 work\n==end 0\n");
+    finds.put_sessions(&host, read_sessions(&text).unwrap());
+    let found = finds.of(&host).unwrap();
+    assert_eq!((&found.guests, found.sessions.len()), (&guests, 1));
+    // Refused before and not asked again: what it is called stays, and so does the refusal.
+    let system = found.system.clone();
+    let skipped = ["Proxmox".to_owned()];
+    finds.put(&host, read_look(&look("")).unwrap(), &skipped);
+    let found = finds.of(&host).unwrap();
+    assert_eq!((&found.system, &found.refused[..]), (&system, &skipped[..]));
+
+    let docker = |code: u32, body: &str| {
+        let text = look(&format!("==docker\n{body}\n==end {code}\n"));
+        read_look(&text).unwrap()
+    };
+    let runs = "0123456789ab|shop-db|postgres:18|Up 3 days";
+    assert!(finds.put(&host, docker(0, runs), &[]));
+    assert!(!finds.put(&host, docker(0, runs), &[]));
+    // Too slow is not the same as none.
+    assert!(!finds.put(&host, docker(124, ""), &[]));
+    assert_eq!(finds.of(&host).unwrap().guests.len(), 1);
+    assert!(finds.put(&host, docker(0, &runs.replace("Up", "Exited (0)")), &[]));
+    assert!(!finds.of(&host).unwrap().guests[0].running);
+    assert!(finds.put(&host, docker(1, ""), &[]));
+    assert!(finds.of(&host).unwrap().guests.is_empty());
+}
+
+#[test]
+fn programs_are_skipped_only_by_their_names() {
+    let names = ["Docker", "x'; rm -rf /", "Podman"].map(str::to_owned);
+    let script = look_without(&names);
+    assert!(script.starts_with("skip='Docker Podman'\n{\n"));
+}
+
+/// Runs a script with a `docker` that only writes down that it was called.
+#[cfg(unix)]
+#[test]
+fn a_program_that_refused_is_not_called() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let dir = std::env::temp_dir().join(format!("lux-docker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("docker");
+    let calls = dir.join("calls");
+    let text = format!("#!/bin/sh\necho \"$1\" >> {}\nexit 1\n", calls.display());
+    std::fs::write(&program, text).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |script: &str| {
+        let path = format!("{}:/usr/bin:/bin", dir.display());
+        let mut command = Command::new("/bin/sh");
+        let out = command.args(["-c", script]).env("PATH", path).output();
+        String::from_utf8_lossy(&out.unwrap().stdout).into_owned()
+    };
+    let first = read_look(&run(&look_without(&[]))).unwrap();
+    assert_eq!(first.refused, ["Docker"]);
+    let count = || std::fs::read_to_string(&calls).unwrap().lines().count();
+    let before = count();
+    assert!(before > 0);
+    read_look(&run(&look_without(&first.refused))).unwrap();
+    read_sessions(&run(tty_core::LOOK_AT_SESSIONS)).unwrap();
+    assert_eq!(count(), before);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn no_sessions_without_a_server_and_not_too_many() {
+    let none = read_look("==look 1\n==tmux\n\n==end 1\n==herdr\nhuh\n==end 0\n==done\n").unwrap();
+    assert!(none.sessions.is_empty() && none.refused.is_empty());
+    let lines: String = (0..80).map(|n| format!("${n} s{n}\n")).collect();
+    let many = read_look(&format!("==look 1\n==tmux\n{lines}==end 0\n==done\n")).unwrap();
+    assert_eq!(many.sessions.len(), 50);
+}
+
+#[cfg(unix)]
+#[test]
+fn lists_the_sessions_of_a_real_tmux() {
+    use std::process::Command;
+
+    if Command::new("tmux").arg("-V").output().is_err() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("lux-tmux-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Its own server, so that the sessions of whoever runs this are left alone.
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .env("TMUX_TMPDIR", &dir)
+            .env_remove("TMUX");
+        command.output().unwrap()
+    };
+    let before = read_look(&String::from_utf8_lossy(
+        &run("/bin/sh", &["-c", tty_core::LOOK]).stdout,
+    ));
+    let started = run("tmux", &["has-session"]).status.success();
+    let name = "né 'q' \"d\" ;$(x)\n==done";
+    let made = run("tmux", &["new-session", "-d", "-s", name, "sleep 60"]);
+    let after = read_look(&String::from_utf8_lossy(
+        &run("/bin/sh", &["-c", tty_core::LOOK]).stdout,
+    ));
+    run("tmux", &["kill-server"]);
+    std::fs::remove_dir_all(&dir).ok();
+
+    assert!(before.unwrap().sessions.is_empty());
+    assert!(!started, "looking started a server");
+    assert!(made.status.success());
+    let sessions = after.unwrap().sessions;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id(), "$0");
+    assert!(
+        sessions[0].name.starts_with("né 'q' \"d\" ;$(x)"),
+        "{:?}",
+        sessions[0].name
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn lists_the_sessions_of_a_real_screen() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    if Command::new("screen").arg("-v").output().is_err() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("lux-screen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args).env("SCREENDIR", &dir).env_remove("STY");
+        command.output().unwrap()
+    };
+    let look = || {
+        let said = run("/bin/sh", &["-c", tty_core::LOOK_AT_SESSIONS]).stdout;
+        read_sessions(&String::from_utf8_lossy(&said)).unwrap()
+    };
+    let before = look();
+    run("screen", &["-dmS", "né 'q' ;$(x)", "sleep", "60"]);
+    let after = look();
+    for session in &after.list {
+        run("screen", &["-S", session.id(), "-X", "quit"]);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(before.list.is_empty() && before.has_program);
+    assert_eq!(after.list.len(), 1);
+    assert_eq!(after.list[0].name, "né 'q' ;$(x)");
 }

@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use tty_lang::t;
 
 use crate::StoreError;
 use crate::store::write_atomic;
@@ -141,17 +142,17 @@ pub fn bad_theme_name(name: &str) -> Option<&'static str> {
     let stem = name.split('.').next().unwrap_or("").trim().to_lowercase();
     let device = TAKEN.contains(&stem.trim_end_matches(|c: char| c.is_ascii_digit()));
     if name.trim().is_empty() {
-        Some("Theme name required")
+        Some(t("Theme name required"))
     } else if name.len() > 60 {
-        Some("Name too long")
+        Some(t("Name too long"))
     } else if name.contains(|c: char| c.is_control() || "\\/:*?\"<>|".contains(c))
         || name.starts_with('.')
         || name.ends_with(['.', ' '])
         || device
     {
-        Some("Invalid file name")
+        Some(t("Invalid file name"))
     } else if BUILT_IN.iter().any(|b| b.name.eq_ignore_ascii_case(name)) {
-        Some("Name used by a built-in theme")
+        Some(t("Name used by a built-in theme"))
     } else {
         None
     }

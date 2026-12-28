@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tty_lang::{t, tf};
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -269,7 +270,7 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
             let step = tokio::select! {
                 event = self.client.recv_event() => match event {
                     Ok(event) => self.event(event),
-                    Err(_) => Some("The connection was closed".to_owned()),
+                    Err(_) => Some(t("The connection was closed").to_owned()),
                 },
                 input = inputs.recv() => {
                     let Some(input) = input else { return };
@@ -294,11 +295,14 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
     fn lost(&self, e: &VncError) -> String {
         match e {
             // The task that reads knows more, and it closes the connection as well.
-            VncError::ClientNotRunning => "The connection was closed".into(),
+            VncError::ClientNotRunning => t("The connection was closed").into(),
             VncError::General(said) if said == "Channel closed" => {
-                "The connection was closed".into()
+                t("The connection was closed").into()
             }
-            _ => format!("The connection was lost: {}", printable(&e.to_string())),
+            _ => tf!(
+                "The connection was lost: {e}",
+                e = printable(&e.to_string())
+            ),
         }
     }
 
@@ -370,7 +374,7 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
             VncEvent::Bell => self.extras.bell = true,
             VncEvent::Text(text) => self.extras.copied = Some(text),
             VncEvent::Error(why) => {
-                return Some(format!("The connection was lost: {}", printable(&why)));
+                return Some(tf!("The connection was lost: {why}", why = printable(&why)));
             }
             _ => {}
         }

@@ -21,6 +21,48 @@ use crate::usage::Monitor;
 type Scene = (&'static str, fn(&mut Window));
 
 pub const SCENES: &[Scene] = &[
+    ("readme-files", |s| {
+        work(s);
+        calm(s);
+    }),
+    ("readme-editor", |s| {
+        site_editor(s, "Default dark");
+        s.settings.sidebar_open = false;
+    }),
+    ("readme-image", |s| {
+        s.settings.background_area = ImageArea::Window;
+        s.settings.background_blur = Blur::Light;
+        dawn(s);
+        one(s);
+        let shown: String = REQUESTS.lines().take(6).map(|l| format!("{l}\n")).collect();
+        let shown = screen(s, 70, 40, &shown, None);
+        s.panes.clear();
+        s.tabs.clear();
+        s.open_picture(remote(s, "web-01"), shown, None);
+    }),
+    ("readme-light", |s| {
+        wear(s, "Catppuccin Latte");
+        one(s);
+    }),
+    ("readme-theme", |s| {
+        wear(s, "Nord");
+        one(s);
+    }),
+    ("readme-sessions", sessions),
+    ("readme-cover", |s| {
+        sessions(s);
+        s.panes.clear();
+        s.tabs.clear();
+        // Its gray is hard to read once a bright scene shows through.
+        let log = REQUESTS.replace("\x1b[90m", "\x1b[38;5;247m");
+        let shown = screen(s, 70, 40, &log, None);
+        s.open_picture(remote(s, "web-01"), shown, None);
+    }),
+    ("readme-tiles", |s| {
+        site_tiles(s, "Default dark");
+        s.settings.sidebar_open = false;
+        s.tab_room = 500.0;
+    }),
     ("empty", |s| s.library = Library::default()),
     ("start", hosts),
     ("work", work),
@@ -66,6 +108,11 @@ pub const SCENES: &[Scene] = &[
         s.dark = false;
         s.settings.appearance = Appearance::Light;
         as_root(s, false);
+    }),
+    ("files-below", files_below),
+    ("files-below-folded", |s| {
+        files_below(s);
+        s.settings.containers_closed = true;
     }),
     ("files-light", |s| {
         s.dark = false;
@@ -1041,7 +1088,7 @@ fn listed(s: &mut Window) {
         let look = format!("==look 1\n==system\n{system}\n==end 0\n==done\n");
         let host = s.library.by_title(title).cloned();
         if let (Some(host), Some(found)) = (host, tty_core::read_look(&look)) {
-            s.finds.put(&host, found);
+            s.finds.put(&host, found, &[]);
         }
     }
     if let Some(id) = s.library.by_title("web-02").map(|h| h.id) {
@@ -1253,6 +1300,96 @@ fn links(s: &mut Window) {
     s.open_picture(remote(s, "web-01"), picture, None);
 }
 
+/// One terminal, small, for the pictures of the README.
+fn one(s: &mut Window) {
+    hosts(s);
+    s.library.toggle_folder("Work");
+    calm(s);
+    s.tab_room = tab_room();
+    let picture = screen(s, 70, 40, REQUESTS, None);
+    s.open_picture(remote(s, "web-01"), picture, None);
+}
+
+/// Hosts with their systems, and what runs on them.
+fn sessions(s: &mut Window) {
+    s.library = Library::default();
+    for (folder, name) in [
+        ("Home", "nas"),
+        ("Shop", "web-01"),
+        ("Shop", "web-02"),
+        ("Shop", "db-01"),
+        ("Shop", "build"),
+        ("Shop", "mirror"),
+    ] {
+        s.library.put(Host {
+            name: name.into(),
+            folder: folder.into(),
+            address: format!("{name}.example"),
+            user: "deploy".into(),
+            ..Host::default()
+        });
+    }
+    let system = |id: &str, name: &str| format!("==system\nNAME=\"{name}\"\nID={id}\n==end 0\n");
+    let guest = |id: u32, name: &str| {
+        format!(r#"{{"name":"{name}","node":"pve","status":"running","type":"lxc","vmid":{id}}}"#)
+    };
+    let looks = [
+        (
+            "nas",
+            format!(
+                "{}==node\npve\n==end 0\n==proxmox\npve-manager/9.1.6/1\n==end 0\n\
+                 ==guests\n[{},{}]\n==end 0\n",
+                system("debian", "Debian GNU/Linux"),
+                guest(100, "homebridge"),
+                guest(102, "nextcloud"),
+            ),
+        ),
+        (
+            "web-01",
+            format!(
+                "{}==docker\na1|storefront|nginx|Up 2 days\nb2|redis|redis|Up 2 days\n==end 0\n\
+                 ==tmux\n$0 deploy\n$1 logs\n==end 0\n\
+                 ==herdr\n{{\"sessions\":[{{\"name\":\"review\"}}]}}\n==end 0\n",
+                system("ubuntu", "Ubuntu")
+            ),
+        ),
+        ("web-02", system("ubuntu", "Ubuntu")),
+        ("db-01", system("rhel", "Red Hat Enterprise Linux")),
+        ("build", system("fedora", "Fedora Linux")),
+        ("mirror", system("arch", "Arch Linux")),
+    ];
+    for (name, look) in looks {
+        let host = s.library.by_title(name).cloned();
+        let found = tty_core::read_look(&format!("==look 1\n{look}==done\n"));
+        if let (Some(host), Some(mut found)) = (host, found) {
+            found.fresh = true;
+            s.finds.put(&host, found, &[]);
+        }
+    }
+    s.tab_room = tab_room();
+    let shown = screen(s, 70, 40, PODS, None);
+    s.open_picture(remote(s, "nas"), shown, None);
+}
+
+/// Light hills at dawn, as a background image.
+fn dawn(s: &mut Window) {
+    let (width, height) = (1600, 1000);
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
+            let crest = |n: f32| 0.5 + n * 0.13 + (x * (6.0 + n) + n * 2.0).sin() * 0.05;
+            let hills = [0xc4bede, 0xa4c4d6, 0x94c2ba, 0x7aaca0];
+            let hill = (0..4).rev().find(|n| y > crest(*n as f32));
+            let sky = tty_core::mix(0x96c4e8, 0xfcdebc, (y / 0.65).min(1.0));
+            let [_, r, g, b] = hill.map_or(sky, |n| hills[n]).to_be_bytes();
+            rgba.extend([r, g, b, 255]);
+        }
+    }
+    let image = rune::Pixels::from_rgba(width as u32, height as u32, rgba);
+    s.picture_background(&image.to_png().unwrap_or_default());
+}
+
 /// Hills behind hills in the evening, as a background image.
 fn background(s: &mut Window, dark: bool, blur: Blur, scene: fn(&mut Window)) {
     let (width, height) = (1600, 1000);
@@ -1442,13 +1579,37 @@ fn guests(s: &mut Window) {
     ];
     let look = format!(
         "==look 1\n==node\npve\n==end 0\n==proxmox\npve-manager/9.1.6/1 (running)\n==end 0\n\
-         ==guests\n[{}]\n==end 0\n==done\n",
+         ==guests\n[{}]\n==end 0\n==tmux\n$0 deploy\n$1 logs\n==end 0\n\
+         ==herdr\n{{\"sessions\":[{{\"name\":\"review\"}}]}}\n==end 0\n==done\n",
         all.join(",")
     );
     let host = s.library.by_title("nas").cloned();
     if let (Some(host), Some(mut found)) = (host, tty_core::read_look(&look)) {
         found.fresh = true;
-        s.finds.put(&host, found);
+        s.finds.put(&host, found, &[]);
+    }
+}
+
+/// The files of a host, and below them what runs on it.
+fn files_below(s: &mut Window) {
+    with_files(s);
+    let look = "==look 1\n==system\nNAME=\"Debian GNU/Linux\"\nID=debian\nVERSION_ID=\"13\"\n==end 0\n\
+         ==docker\n0123456789ab|shop-db|postgres:18|Up 3 days\n\
+         0123456789ac|shop-cache|valkey:9|Up 3 days\n\
+         0123456789ad|shop-import|shop/import:2|Exited (0) 2 hours ago\n==end 0\n\
+         ==tmux\n$0 deploy\n==end 0\n\
+         ==screen\nThere is a screen on:\n\t4711.backup\t(Detached)\n1 Socket in /run/screen/S-deploy.\n==end 0\n\
+         ==herdr\n{\"sessions\":[{\"name\":\"review\"}]}\n==end 0\n==done\n";
+    let host = s.library.by_title("web-01").cloned();
+    if let (Some(host), Some(found)) = (host, tty_core::read_look(look)) {
+        s.finds.put(&host, found, &[]);
+    }
+    s.show_tab(0, &mut rune::Tx::default());
+    s.settings.sidebar_files = true;
+    let panel = files(s);
+    if let Some(pane) = s.focused().and_then(|id| s.panes.get_mut(&id)) {
+        pane.files = Some(panel);
+        pane.turns = false;
     }
 }
 
@@ -1979,6 +2140,125 @@ mod tests {
             let line = run.presented(format!("host-{id}").as_str());
             assert!(line.is_some(), "{title}");
         }
+    }
+
+    fn window(threads: &tokio::runtime::Runtime, scene: fn(&mut Window)) -> Runtime<Window> {
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut s = Window::new(link, None);
+        scene(&mut s);
+        let mut run = app.with_state(s).headless_runtime(size, Env::default());
+        (0..60).for_each(|_| _ = run.frame(0.016));
+        run
+    }
+
+    #[test]
+    fn what_runs_on_a_host_shows_below_its_files() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, files_below);
+        let settle = |run: &mut Runtime<Window>| (0..60).for_each(|_| _ = run.frame(0.016));
+        let place = |run: &Runtime<Window>, key: &str| run.presented(key).map(|(at, _)| at);
+        let web = run.state.library.by_title("web-01").unwrap().id;
+        let [_, side, _, h] = place(&run, "side-body").unwrap();
+        let [_, top, _, below] = place(&run, "below-files").unwrap();
+        assert!(below <= h * crate::below::SHARE && top + below <= side + h + 0.5);
+        assert!(place(&run, "safe").unwrap()[1] >= top + below);
+
+        // Each group folds by itself, and that is kept.
+        let session = {
+            let host = run.state.library.host(web).unwrap();
+            let found = run.state.finds.of(host).unwrap();
+            crate::guests::MuxId::new(web, &found.sessions[0]).key()
+        };
+        assert!(place(&run, &session).is_some());
+        press(&mut run, "part-containers");
+        settle(&mut run);
+        let folded = |s: &Window| (s.settings.sessions_closed, s.settings.containers_closed);
+        assert_eq!(folded(&run.state), (false, true));
+        assert!(place(&run, &session).is_some());
+        press(&mut run, "part-sessions");
+        settle(&mut run);
+        assert_eq!(folded(&run.state), (true, true));
+        assert!(place(&run, &session).is_none());
+        // Two short lines.
+        assert!(place(&run, "below-files").unwrap()[3] < 80.0);
+        // With the keyboard, from the one pressed last.
+        let key = |run: &mut Runtime<Window>, key: Key| {
+            let mods = rune::Mods::NONE;
+            run.update(move |s, tx| _ = s.below_key(&rune::KeyEvent { key, mods }, tx));
+            (0..60).for_each(|_| _ = run.frame(0.016));
+        };
+        key(&mut run, Key::Right);
+        assert_eq!(folded(&run.state), (false, true));
+        key(&mut run, Key::Down);
+        key(&mut run, Key::Left);
+        key(&mut run, Key::Left);
+        assert_eq!(folded(&run.state), (true, true));
+        run.update(|s, _| s.fold_part(crate::below::Part::Sessions));
+
+        // A group without lines is not there.
+        run.update(move |s, _| {
+            let host = s.library.host(web).unwrap().clone();
+            let none = tty_core::read_sessions("==look 1\n==done\n").unwrap();
+            s.finds.put_sessions(&host, none);
+        });
+        settle(&mut run);
+        assert!(place(&run, "part-sessions").is_none());
+        assert!(place(&run, "part-containers").is_some());
+
+        // A window that is too low is left to the files.
+        run.set_viewport((1180.0, 340.0), 1.0);
+        settle(&mut run);
+        assert!(place(&run, "below-files").is_none());
+        run.set_viewport((1180.0, 760.0), 1.0);
+        settle(&mut run);
+        assert!(place(&run, "below-files").is_some());
+
+        // Nothing to show, nothing there.
+        run.state.finds.forget(web);
+        run.update(|_, _| {});
+        settle(&mut run);
+        assert!(place(&run, "below-files").is_none());
+    }
+
+    #[test]
+    fn a_session_that_is_open_is_not_opened_again() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, files_below);
+        let web = run.state.library.by_title("web-01").unwrap().clone();
+        let found = run.state.finds.of(&web).unwrap().clone();
+        let id = crate::guests::MuxId::new(web.id, &found.sessions[0]);
+        let double = |run: &mut Runtime<Window>, key: &str| {
+            let ([left, top, w, h], _) = run.presented(key).unwrap();
+            let (x, y) = (left + w / 2.0, top + h / 2.0);
+            for _ in 0..2 {
+                run.pointer_move(x, y);
+                run.pointer_down(x, y);
+                run.pointer_up(x, y);
+                run.frame(0.016);
+            }
+            (0..60).for_each(|_| _ = run.frame(0.016));
+        };
+        let tabs = run.state.tabs.len();
+        double(&mut run, &id.key());
+        assert_eq!(run.state.tabs.len(), tabs + 1);
+        let pane = run.state.focused().unwrap();
+        // As if it had connected.
+        run.state.panes.get_mut(&pane).unwrap().run = Run::Live;
+        assert_eq!(run.state.attached_to(&id), Some(pane));
+        run.update(|s, tx| s.show_tab(0, tx));
+        run.state.settings.sidebar_files = true;
+        (0..60).for_each(|_| _ = run.frame(0.016));
+        double(&mut run, &id.key());
+        assert_eq!(run.state.tabs.len(), tabs + 1);
+        assert_eq!(run.state.focused(), Some(pane));
+        // One that has ended is opened anew.
+        run.state.panes.get_mut(&pane).unwrap().run = Run::Ended(String::new());
+        assert_eq!(run.state.attached_to(&id), None);
     }
 
     #[test]

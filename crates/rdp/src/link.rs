@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
+use tty_lang::t;
 
 use crate::wire::{Connect, End, News, Order};
 
@@ -200,8 +201,8 @@ fn hear(
     }
     if !ended {
         let words = match missed.load(Ordering::Relaxed) >= MISSED {
-            true => "Remote Desktop stopped responding",
-            false => "Remote Desktop ended unexpectedly",
+            true => t("Remote Desktop stopped responding"),
+            false => t("Remote Desktop ended unexpectedly"),
         };
         news(News::Ended(End {
             code: 0,

@@ -1,30 +1,67 @@
-//! What runs on a host: its system, Proxmox guests, and Podman and Docker containers.
+//! What runs on a host: its system, Proxmox guests, Podman and Docker containers, and the tmux,
+//! screen and herdr sessions of the user who is signed in.
 //!
 //! A host is asked with one fixed script, [`LOOK`], that only reads. Everything it answers is
 //! someone else's text: names are cleaned before they show, and an id has to look like one
-//! before it goes into the only other command there is, [`Guest::command`].
+//! before it goes into the only other commands there are, [`Guest::command`] and
+//! [`MuxSession::command`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tty_lang::tf;
 
 use crate::{Host, HostId, MARK};
+
+macro_rules! begin {
+    ($limit:literal) => {
+        concat!(
+            r#"{
+PATH="$PATH:/usr/sbin:/sbin"
+LC_ALL=C
+export PATH LC_ALL
+have() { command -v "$1" >/dev/null 2>&1; }
+part() { echo; echo "==$1"; shift; "$@"; code=$?; echo; echo "==end $code"; }
+limit=
+have timeout && limit="timeout "#,
+            $limit,
+            r#""
+echo "==look 1"
+"#
+        )
+    };
+}
+
+macro_rules! sessions {
+    () => {
+        r#"
+# Listing never starts a tmux server. -u keeps names that are not ASCII.
+if have tmux; then
+  part tmux $limit tmux -u list-sessions -F '#{session_id} #{session_name}'
+fi
+if have screen; then
+  part screen $limit screen -ls
+fi
+# Its installer puts it where only a login shell looks.
+PATH="$PATH:$HOME/.local/bin"
+if have herdr; then
+  part herdr $limit herdr session list --json
+fi
+echo "==done"
+} </dev/null 2>/dev/null
+"#
+    };
+}
 
 /// Sent to `/bin/sh` on the host. Each part begins with a line of its own that starts with `==`,
 /// and ends with one that has the command's exit code.
 ///
 /// It never asks for more rights. Podman is left alone for someone who has not used it, because
 /// it would set up its storage in their home folder to say that there is nothing.
-pub const LOOK: &str = r#"{
-PATH="$PATH:/usr/sbin:/sbin"
-LC_ALL=C
-export PATH LC_ALL
-have() { command -v "$1" >/dev/null 2>&1; }
-part() { echo; echo "==$1"; shift; "$@"; echo; echo "==end $?"; }
-limit=
-have timeout && limit="timeout 10"
-echo "==look 1"
-part system cat /etc/os-release
-if have pvesh && have pct; then
+pub const LOOK: &str = concat!(
+    begin!("10"),
+    r#"part system cat /etc/os-release
+may() { case " $skip " in *" $1 "*) return 1 ;; esac; }
+if have pvesh && have pct && may Proxmox; then
   part node hostname
   part proxmox pveversion
   part guests $limit pvesh get /cluster/resources --type vm --output-format json
@@ -35,19 +72,153 @@ fi
 store="${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage"
 [ "$(id -u)" = 0 ] && store=/var/lib/containers
 list='{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}'
-if have podman && [ -d "$store" ]; then
+if have podman && may Podman && [ -d "$store" ]; then
   part podman $limit podman ps -a --format "$list"
 fi
-if have docker && ! docker --version 2>/dev/null | grep -qi podman; then
+if have docker && may Docker && ! docker --version 2>/dev/null | grep -qi podman; then
   part docker $limit docker ps -a --format "$list"
-fi
-echo "==done"
-} </dev/null 2>/dev/null
-"#;
+fi"#,
+    sessions!()
+);
+
+/// Only the part of [`LOOK`] that lists sessions. It costs the host little, so it can run often.
+/// For [`read_sessions`].
+pub const LOOK_AT_SESSIONS: &str = concat!(begin!("3"), sessions!());
+
+/// [`LOOK`] without the programs in `skip`, by the names in [`Found::refused`].
+pub fn look_without(skip: &[String]) -> String {
+    let known = |name: &&String| ["Proxmox", "Podman", "Docker"].contains(&name.as_str());
+    let skip: Vec<&str> = skip.iter().filter(known).map(String::as_str).collect();
+    format!("skip='{}'\n{LOOK}", skip.join(" "))
+}
 
 /// More than anyone looks through in a sidebar.
 const MOST: usize = 500;
 const LONGEST: usize = 80;
+const PROXMOX: &str = "Proxmox";
+const MOST_SESSIONS: usize = 50;
+
+/// What keeps a session running on its host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mux {
+    Tmux,
+    Screen,
+    Herdr,
+}
+
+impl Mux {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mux::Tmux => "tmux",
+            Mux::Screen => "screen",
+            Mux::Herdr => "herdr",
+        }
+    }
+}
+
+/// A running terminal session on a host. It is not a machine of its own: its files are the host's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuxSession {
+    pub mux: Mux,
+    /// `$3` for tmux, which no name can be mistaken for, and the process for screen, as `1234`.
+    /// herdr only knows names.
+    id: String,
+    pub name: String,
+}
+
+impl MuxSession {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The command that attaches to it, to be run on its host. Others that are attached stay.
+    pub fn command(&self) -> Result<String, String> {
+        let id = &self.id;
+        // A saved list may have been changed by hand.
+        if !is_session_id(self.mux, id) {
+            return Err(tf!("{name} has an invalid ID", name = self.name));
+        }
+        Ok(match self.mux {
+            Mux::Tmux => format!("tmux -u attach-session -t '{id}'"),
+            // It takes what a session begins with. The point keeps 1234 from also being 12345.
+            Mux::Screen => format!("screen -U -x {id}."),
+            Mux::Herdr => format!(
+                "/bin/sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; exec herdr session attach {id}'"
+            ),
+        })
+    }
+}
+
+fn is_session_id(mux: Mux, id: &str) -> bool {
+    match mux {
+        Mux::Tmux => id.strip_prefix('$').is_some_and(is_short_number),
+        Mux::Screen => is_short_number(id),
+        Mux::Herdr => {
+            (1..=64).contains(&id.len())
+                && !id.starts_with('-')
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        }
+    }
+}
+
+fn is_short_number(text: &str) -> bool {
+    (1..=9).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn tmux_sessions(lines: &[&str]) -> Vec<MuxSession> {
+    let session = |line: &&str| {
+        let (id, name) = line.split_once(' ')?;
+        is_session_id(Mux::Tmux, id).then(|| MuxSession {
+            mux: Mux::Tmux,
+            id: id.to_owned(),
+            name: named(name, id),
+        })
+    };
+    lines.iter().filter_map(session).collect()
+}
+
+/// Lines such as `\t1234.name\t(Detached)`, some with a date before the state. `None` when it did
+/// not get to say what there is. Its exit code differs from version to version.
+fn screen_sessions(lines: &[&str]) -> Option<Vec<MuxSession>> {
+    let says = |line: &&str| {
+        let known = ["There is a screen", "There are screens", "No Sockets found"];
+        known.iter().any(|k| line.starts_with(k)) || line.contains(" Socket")
+    };
+    if !lines.iter().any(says) {
+        return None;
+    }
+    let session = |line: &&str| {
+        let (whole, state) = line.strip_prefix('\t')?.split_once('\t')?;
+        let (id, name) = whole.split_once('.')?;
+        let state = state.to_lowercase();
+        let gone = state.contains("dead") || state.contains("removed");
+        (!gone && is_session_id(Mux::Screen, id)).then(|| MuxSession {
+            mux: Mux::Screen,
+            id: id.to_owned(),
+            name: named(name, id),
+        })
+    };
+    Some(lines.iter().filter_map(session).collect())
+}
+
+/// A list of objects with a `name`, by itself or as `sessions`. `None` when it is something else.
+fn herdr_sessions(json: &str) -> Option<Vec<MuxSession>> {
+    let value = serde_json::from_str::<Value>(json).ok()?;
+    let list = value.get("sessions").unwrap_or(&value).as_array();
+    let session = |v: &Value| {
+        let id = v.get("name")?.as_str()?;
+        let stopped = v.get("running").and_then(Value::as_bool) == Some(false);
+        (!stopped && is_session_id(Mux::Herdr, id)).then(|| MuxSession {
+            mux: Mux::Herdr,
+            id: id.to_owned(),
+            name: id.to_owned(),
+        })
+    };
+    Some(list?.iter().filter_map(session).collect())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -108,8 +279,9 @@ impl Guest {
                 "/usr/sbin/pct exec {id} -- env TERM=xterm-256color su -l root"
             )),
             GuestKind::Vm if self.serial => Ok(format!("/usr/sbin/qm terminal {id}")),
-            GuestKind::Vm => Err(format!(
-                "{name} has no serial console. Add it as an SSH host"
+            GuestKind::Vm => Err(tf!(
+                "{name} has no serial console. Add it as an SSH host",
+                name
             )),
             GuestKind::Podman => Ok(inside("podman")),
             GuestKind::Docker => Ok(inside("docker")),
@@ -147,11 +319,11 @@ impl Guest {
         let name = &self.name;
         // A saved list may have been changed by hand.
         if !is_id(self.kind, &self.id) {
-            return Err(format!("{name} has an invalid ID"));
+            return Err(tf!("{name} has an invalid ID", name));
         }
         if !self.node.is_empty() {
             let node = &self.node;
-            return Err(format!("{name} runs on {node}. Connect there"));
+            return Err(tf!("{name} runs on {node}. Connect there", name, node));
         }
         Ok(())
     }
@@ -171,12 +343,74 @@ pub struct Found {
     /// The guests are folded away in the list.
     pub closed: bool,
     pub guests: Vec<Guest>,
+    pub sessions: Vec<MuxSession>,
     /// Programs that are there but did not let this user see their list.
     #[serde(skip)]
     pub refused: Vec<String>,
+    /// At least one of Proxmox, Podman and Docker gave its list.
+    #[serde(skip)]
+    pub listed: bool,
+    /// What gave no answer in time, or none that makes sense, so what was known of it stands.
+    #[serde(skip)]
+    silent: Vec<GuestKind>,
+    #[serde(skip)]
+    silent_sessions: Vec<Mux>,
     /// Looked up since the app started, so what is running is known.
     #[serde(skip)]
     pub fresh: bool,
+    /// The same for the sessions, which are looked at more often.
+    #[serde(skip)]
+    pub fresh_sessions: bool,
+}
+
+/// What [`LOOK_AT_SESSIONS`] brought.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sessions {
+    pub list: Vec<MuxSession>,
+    /// There is a program that keeps sessions.
+    pub has_program: bool,
+    silent: Vec<Mux>,
+}
+
+/// The exit code of a command that was stopped for taking too long, or that never ran.
+fn is_silent(code: &str) -> bool {
+    code.parse().map_or(true, |code: u32| code >= 124)
+}
+
+impl Sessions {
+    fn read(&mut self, part: &str, code: &str, body: &[&str]) {
+        let worked = code == "0";
+        let (mux, list) = match part {
+            // Without a server, tmux fails. That is no sessions, not an error.
+            "tmux" if worked => (Mux::Tmux, Some(tmux_sessions(body))),
+            "tmux" => (Mux::Tmux, (!is_silent(code)).then(Vec::new)),
+            "screen" if is_silent(code) => (Mux::Screen, None),
+            "screen" => (Mux::Screen, screen_sessions(body)),
+            "herdr" if worked => (Mux::Herdr, herdr_sessions(&body.concat())),
+            "herdr" => (Mux::Herdr, None),
+            _ => return,
+        };
+        self.has_program = true;
+        match list {
+            Some(list) => self.list.extend(list),
+            None => self.silent.push(mux),
+        }
+    }
+
+    fn settle(&mut self) {
+        let key = |s: &MuxSession| (s.mux, s.name.to_lowercase(), s.id.clone());
+        self.list.sort_by_key(key);
+        self.list.dedup_by(|a, b| a.mux == b.mux && a.id == b.id);
+        self.list.truncate(MOST_SESSIONS);
+    }
+
+    /// Keeps the sessions in `before` of a program that did not answer.
+    fn fill(&mut self, before: &[MuxSession]) {
+        let kept = before.iter().filter(|s| self.silent.contains(&s.mux));
+        let kept: Vec<_> = kept.cloned().collect();
+        self.list.extend(kept);
+        self.settle();
+    }
 }
 
 /// `found.toml`: what the last look at each host brought.
@@ -193,13 +427,68 @@ impl Finds {
         hosts.find(|f| f.host == host.id && f.target == target)
     }
 
-    /// Keeps what was found on `host` in place of what was known before.
-    pub fn put(&mut self, host: &Host, mut found: Found) {
+    /// Keeps what was found on `host` in place of what was known before. Programs that were
+    /// skipped, or did not answer, keep what they had. True when that is news worth saving.
+    pub fn put(&mut self, host: &Host, mut found: Found, skipped: &[String]) -> bool {
         found.host = host.id;
         found.target = host.target();
-        found.closed = self.of(host).is_some_and(|f| f.closed);
+        let before = self.of(host).cloned();
+        if let Some(before) = &before {
+            found.closed = before.closed;
+            let kept = before.guests.iter();
+            let kept = kept.filter(|g| found.silent.contains(&g.kind));
+            let kept: Vec<_> = kept.cloned().collect();
+            found.guests.extend(kept);
+            found.guests.sort_by_key(order);
+            let mut sessions = Sessions {
+                list: std::mem::take(&mut found.sessions),
+                has_program: true,
+                silent: std::mem::take(&mut found.silent_sessions),
+            };
+            sessions.fill(&before.sessions);
+            found.sessions = sessions.list;
+            if skipped.iter().any(|s| s == PROXMOX) {
+                found.system.clone_from(&before.system);
+                found.system_name.clone_from(&before.system_name);
+            }
+        }
+        found.refused.extend_from_slice(skipped);
+        let news = before.is_none_or(|b| {
+            (&b.system, &b.system_name, &b.guests, &b.sessions)
+                != (
+                    &found.system,
+                    &found.system_name,
+                    &found.guests,
+                    &found.sessions,
+                )
+        });
         self.forget(host.id);
         self.hosts.push(found);
+        news
+    }
+
+    /// Keeps the sessions found on `host`, and leaves all else as it is. True when that is news
+    /// worth saving.
+    pub fn put_sessions(&mut self, host: &Host, mut sessions: Sessions) -> bool {
+        let target = host.target();
+        let mut hosts = self.hosts.iter_mut();
+        if let Some(found) = hosts.find(|f| f.host == host.id && f.target == target) {
+            sessions.fill(&found.sessions);
+            found.fresh_sessions = true;
+            let news = found.sessions != sessions.list;
+            found.sessions = sessions.list;
+            return news;
+        }
+        let news = !sessions.list.is_empty();
+        if news {
+            let found = Found {
+                sessions: sessions.list,
+                fresh_sessions: true,
+                ..Found::default()
+            };
+            self.put(host, found, &[]);
+        }
+        news
     }
 
     pub fn toggle(&mut self, id: HostId) {
@@ -218,54 +507,102 @@ impl Finds {
     }
 }
 
-/// Reads what [`LOOK`] printed. Nothing when the script did not get to run to its end, as on a
-/// host without a Unix shell.
-pub fn read_look(text: &str) -> Option<Found> {
+/// The parts of what a script printed: the name, the exit code and the lines of each. Nothing when
+/// it did not get to run to its end, as on a host without a Unix shell.
+fn parts(text: &str) -> Option<Vec<(&str, &str, Vec<&str>)>> {
     let (_, text) = text.split_once("==look 1\n")?;
-    let mut found = Found::default();
-    let mut done = false;
-    let (mut node, mut proxmox) = (String::new(), String::new());
-    let mut notes: Vec<(GuestKind, String, String, bool)> = Vec::new();
+    let mut parts = Vec::new();
     let mut lines = text.lines();
-    while let Some(line) = lines.next() {
+    loop {
+        let line = lines.next()?;
         if line == "==done" {
-            done = true;
-            break;
+            return Some(parts);
         }
         let Some(part) = line.strip_prefix("==") else {
             continue;
         };
         let mut body = Vec::new();
-        let mut worked = false;
+        let mut code = "";
         for line in lines.by_ref() {
-            if let Some(code) = line.strip_prefix("==end ") {
-                worked = code == "0";
+            if let Some(end) = line.strip_prefix("==end ") {
+                code = end;
                 break;
             }
             body.push(line);
         }
-        match part {
-            "system" => (found.system, found.system_name) = system(&body),
+        parts.push((part, code, body));
+    }
+}
+
+/// Reads what [`LOOK_AT_SESSIONS`] printed. Nothing when it did not get to run to its end.
+pub fn read_sessions(text: &str) -> Option<Sessions> {
+    let mut sessions = Sessions::default();
+    for (part, code, body) in parts(text)? {
+        sessions.read(part, code, &body);
+    }
+    sessions.settle();
+    Some(sessions)
+}
+
+/// Reads what [`LOOK`] printed. Nothing when it did not get to run to its end.
+pub fn read_look(text: &str) -> Option<Found> {
+    let mut found = Found::default();
+    let (mut node, mut proxmox) = (String::new(), String::new());
+    let mut notes: Vec<(GuestKind, String, String, bool)> = Vec::new();
+    let mut sessions = Sessions::default();
+    for (part, code, body) in parts(text)? {
+        let guests = |kind| (code == "0").then(|| containers(kind, &body));
+        let (name, kinds, guests) = match part {
+            "system" => {
+                (found.system, found.system_name) = system(&body);
+                continue;
+            }
             "node" => {
                 let name = body.first().map_or("", |l| l.trim());
                 node = clean(name.split('.').next().unwrap_or(""));
+                continue;
             }
             // pve-manager/9.1.6/0123abcd (running kernel: 6.17.2-1-pve)
             "proxmox" => {
                 let line = body.first().unwrap_or(&"");
                 proxmox = clean(line.split('/').nth(1).unwrap_or(""));
+                continue;
             }
-            "guests" if worked => found.guests.extend(proxmox_guests(&body.concat(), &node)),
-            "guests" => found.refused.push("Proxmox".into()),
-            "podman" if worked => found.guests.extend(containers(GuestKind::Podman, &body)),
-            "podman" => found.refused.push("Podman".into()),
-            "docker" if worked => found.guests.extend(containers(GuestKind::Docker, &body)),
-            "docker" => found.refused.push("Docker".into()),
-            _ => notes.extend(config(part, &body)),
+            "guests" => {
+                let list = (code == "0").then(|| proxmox_guests(&body.concat(), &node));
+                (PROXMOX, &[GuestKind::Lxc, GuestKind::Vm][..], list)
+            }
+            "podman" => (
+                "Podman",
+                &[GuestKind::Podman][..],
+                guests(GuestKind::Podman),
+            ),
+            "docker" => (
+                "Docker",
+                &[GuestKind::Docker][..],
+                guests(GuestKind::Docker),
+            ),
+            "tmux" | "screen" | "herdr" => {
+                sessions.read(part, code, &body);
+                continue;
+            }
+            _ => {
+                notes.extend(config(part, &body));
+                continue;
+            }
+        };
+        match guests {
+            Some(guests) => {
+                found.guests.extend(guests);
+                found.listed = true;
+            }
+            None => {
+                found.refused.push(name.into());
+                if is_silent(code) {
+                    found.silent.extend(kinds);
+                }
+            }
         }
-    }
-    if !done {
-        return None;
     }
     for (kind, id, about, serial) in notes {
         let mut guests = found.guests.iter_mut();
@@ -280,7 +617,10 @@ pub fn read_look(text: &str) -> Option<Found> {
     }
     found.guests.sort_by_key(order);
     found.guests.truncate(MOST);
-    found.fresh = true;
+    sessions.settle();
+    found.sessions = sessions.list;
+    found.silent_sessions = sessions.silent;
+    (found.fresh, found.fresh_sessions) = (true, true);
     Some(found)
 }
 

@@ -3,6 +3,7 @@
 use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox};
 use tty_core::{Host, HostId, Protocol};
+use tty_lang::{t, tf};
 
 use crate::actions::Action;
 use crate::dialogs::Dialog;
@@ -53,11 +54,11 @@ impl Window {
         let live = self.live(tab);
         if tab.together.is_none() && live.len() < 2 {
             let words = match self.terminals(tab).len() {
-                0 | 1 => format!(
-                    "Only one session in this tab. See \"{}\"",
-                    Action::Gather.name()
+                0 | 1 => tf!(
+                    "Only one session in this tab. See \"{gather}\"",
+                    gather = Action::Gather.name()
                 ),
-                _ => "Requires two connected sessions".into(),
+                _ => t("Requires two connected sessions").into(),
             };
             return self.say(words);
         }
@@ -87,7 +88,7 @@ impl Window {
 
     fn tick(&mut self, id: PaneId) {
         if !self.panes.get(&id).is_some_and(|p| p.is_live()) {
-            return self.say("Session not connected");
+            return self.say(t("Session not connected"));
         }
         let tab = self.tabs.get_mut(self.active);
         if let Some(chosen) = tab.and_then(|t| t.together.as_mut())
@@ -168,7 +169,7 @@ impl Window {
 
     pub fn open_picks_beside(&mut self, tx: &mut Tx) {
         match self.picked_to_connect().as_slice() {
-            [] => self.say("No SSH hosts selected"),
+            [] => self.say(t("No SSH hosts selected")),
             hosts => self.open_beside(hosts, tx),
         }
     }
@@ -176,7 +177,7 @@ impl Window {
     /// Opens hosts in one new tab.
     fn open_beside(&mut self, hosts: &[HostId], tx: &mut Tx) {
         if hosts.len() > MOST {
-            return self.say(format!("Maximum {MOST} panes per tab"));
+            return self.say(tf!("Maximum {MOST} panes per tab", MOST));
         }
         let hosts = hosts.iter().filter_map(|id| self.library.host(*id));
         let sources: Vec<Source> = hosts.map(|h| Source::Remote(Box::new(h.clone()))).collect();
@@ -190,8 +191,8 @@ impl Window {
     pub fn gather(&mut self, tx: &mut Tx) {
         let all: Vec<PaneId> = self.tabs.iter().flat_map(|t| self.terminals(t)).collect();
         match all.len() {
-            0 | 1 => return self.say("No other sessions"),
-            n if n > MOST => return self.say(format!("Maximum {MOST} panes per tab")),
+            0 | 1 => return self.say(t("No other sessions")),
+            n if n > MOST => return self.say(tf!("Maximum {MOST} panes per tab", MOST)),
             _ => {}
         }
         let focus = self.focused().filter(|id| all.contains(id));
@@ -238,7 +239,7 @@ pub fn tick(s: &Window, l: &Look, id: PaneId) -> Option<El> {
     }
     let name = s.panes.get(&id)?.name();
     let tick = Checkbox::new(tab.takes_typing(id))
-        .label(format!("Type into {name}"))
+        .label(tf!("Type into {name}", name))
         .hide_label()
         .on_toggle_tx(move |s: &mut Window, tx| {
             s.tick(id);
@@ -271,7 +272,7 @@ pub fn switch(s: &Window, l: &'static Look) -> Option<El> {
         .a11y_selected(on)
         .child(icon(&icons::KEYBOARD, 15.0).color(ink))
         .child(
-            text("Broadcast")
+            text(t("Broadcast"))
                 .font(SMALL)
                 .color(if on { l.text } else { l.muted })
                 .group_color(l.text),
@@ -289,18 +290,18 @@ pub fn bar(s: &Window, l: &'static Look) -> Option<El> {
     let typed: Vec<_> = chosen.iter().filter_map(|id| s.panes.get(id)).collect();
     let alone = !chosen.contains(&tab.focus);
     let words = match typed.len() {
-        _ if alone => "Broadcast: this session is excluded".to_owned(),
-        n => format!("Broadcast: {n} of {} sessions", all.len()),
+        _ if alone => t("Broadcast: this session is excluded").to_owned(),
+        n => tf!("Broadcast: {n} of {all} sessions", n, all = all.len()),
     };
     let prod = typed.iter().filter(|p| s.is_prod(p)).count();
     let warning = (prod > 0 && !alone).then(|| {
-        text(format!("{prod} production"))
+        text(tf!("{prod} production", prod))
             .font(MEDIUM)
             .color(l.prod)
     });
     let button = |name: &str| Button::new(name).variant(ButtonVariant::Ghost);
     let every = (chosen.len() < live.len()).then(|| {
-        button("All")
+        button(t("All"))
             .on_press(move |s: &mut Window, _: &mut Tx| {
                 if let Some(tab) = s.tabs.get_mut(s.active) {
                     tab.together = Some(live.iter().copied().collect());
@@ -308,7 +309,7 @@ pub fn bar(s: &Window, l: &'static Look) -> Option<El> {
             })
             .build(&l.kit)
     });
-    let stop = button("Stop")
+    let stop = button(t("Stop"))
         .on_press(|s: &mut Window, tx: &mut Tx| {
             s.toggle_together();
             s.refocus(tx);

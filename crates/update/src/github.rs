@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tty_lang::{t, tf};
 
 use semver::Version;
 use serde::Deserialize;
@@ -166,7 +167,7 @@ impl Github {
             }
             match size == update.size {
                 true => Ok(file.sync_all()?),
-                false => Err(Error::Network("The download broke off".into())),
+                false => Err(Error::Network(t("The download broke off").into())),
             }
         };
         let fetched = fetch();
@@ -192,7 +193,7 @@ impl Github {
             // GitHub answers 60 questions an hour from one address on the internet.
             403 | 429 => Err(Error::Busy),
             404 => Err(Error::Gone),
-            code => Err(Error::Answer(format!("status {code}"))),
+            code => Err(Error::Answer(tf!("status {code}", code))),
         }
     }
 }
@@ -200,8 +201,8 @@ impl Github {
 fn network(e: ureq::Error) -> Error {
     match e {
         ureq::Error::Io(e) => broken(&e),
-        ureq::Error::HostNotFound => Error::Network("Host name not found".into()),
-        ureq::Error::Timeout(_) => Error::Network("No answer in time".into()),
+        ureq::Error::HostNotFound => Error::Network(t("Host name not found").into()),
+        ureq::Error::Timeout(_) => Error::Network(t("No answer in time").into()),
         // Such as a certificate that this computer doesn't trust.
         e => Error::Network(e.to_string()),
     }
@@ -210,15 +211,15 @@ fn network(e: ureq::Error) -> Error {
 /// In words, as the system's own message has a number in it.
 fn broken(e: &std::io::Error) -> Error {
     let words = match e.kind() {
-        ErrorKind::ConnectionRefused => "Connection refused",
+        ErrorKind::ConnectionRefused => t("Connection refused"),
         ErrorKind::ConnectionReset
         | ErrorKind::ConnectionAborted
         | ErrorKind::BrokenPipe
-        | ErrorKind::UnexpectedEof => "Connection lost",
+        | ErrorKind::UnexpectedEof => t("Connection lost"),
         ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown | ErrorKind::HostUnreachable => {
-            "No network"
+            t("No network")
         }
-        ErrorKind::TimedOut => "No answer in time",
+        ErrorKind::TimedOut => t("No answer in time"),
         _ => return Error::Network(e.to_string()),
     };
     Error::Network(words.into())
@@ -232,5 +233,5 @@ fn bytes(answer: Response<Body>, most: u64) -> Result<Vec<u8>, Error> {
 
 fn json<T: DeserializeOwned>(answer: Response<Body>) -> Result<T, Error> {
     let bytes = bytes(answer, LARGEST_ANSWER)?;
-    serde_json::from_slice(&bytes).map_err(|_| Error::Answer("not what was asked for".into()))
+    serde_json::from_slice(&bytes).map_err(|_| Error::Answer(t("not what was asked for").into()))
 }

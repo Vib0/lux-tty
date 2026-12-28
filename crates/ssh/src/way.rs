@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use tty_lang::{later, t, tf};
 
 use russh::ChannelMsg;
 use russh::{ChannelReadHalf, ChannelWriteHalf, client::Msg};
@@ -184,14 +185,14 @@ impl ShellWay {
             while let Some(bytes) = output.next().await? {
                 out.extend_from_slice(&bytes);
                 if out.len() > MOST {
-                    return Err(Error::Files("That is too much to show".into()));
+                    return Err(Error::Files(t("That is too much to show").into()));
                 }
             }
             Ok(out)
         };
         timeout(PATIENCE, work)
             .await
-            .map_err(|_| Error::Files("The server did not answer in time".into()))?
+            .map_err(|_| Error::Files(t("The server did not answer in time").into()))?
     }
 
     /// Like [`ShellWay::run`], for scripts that only look, in the shell that stays open. If that
@@ -201,7 +202,7 @@ impl ShellWay {
             match timeout(PATIENCE, self.talk(&mut open, script, paths)).await {
                 Ok(Ok(answer)) if !answer.late => return answer.good(),
                 Ok(_) => {}
-                Err(_) => return Err(Error::Files("The server did not answer in time".into())),
+                Err(_) => return Err(Error::Files(t("The server did not answer in time").into())),
             }
         }
         self.run(script, paths).await
@@ -215,7 +216,7 @@ impl ShellWay {
         };
         timeout(PATIENCE, self.talk(&mut open, script, paths))
             .await
-            .map_err(|_| Error::Files("The server did not answer in time".into()))?
+            .map_err(|_| Error::Files(t("The server did not answer in time").into()))?
             .map(Some)
     }
 
@@ -261,7 +262,9 @@ cd "${HOME:-/}" 2>/dev/null || cd /; pwd"#;
             out.pop();
         }
         if out.first() != Some(&b'/') {
-            return Err(Error::Files("The container did not show its files".into()));
+            return Err(Error::Files(
+                t("The container did not show its files").into(),
+            ));
         }
         Ok(RemotePath(out))
     }
@@ -287,7 +290,7 @@ impl Output {
                     self.complaint.extend_from_slice(&data);
                 }
                 ChannelMsg::ExitStatus { exit_status } => self.status = Some(exit_status),
-                ChannelMsg::Failure => return Err(Error::Files("The server refused".into())),
+                ChannelMsg::Failure => return Err(Error::Files(t("The server refused").into())),
                 ChannelMsg::Close => break,
                 _ => {}
             }
@@ -295,7 +298,7 @@ impl Output {
         match self.status {
             Some(0) => Ok(None),
             Some(status) => Err(Error::Files(reason(status, &self.complaint))),
-            None => Err(Error::Files("The connection was lost".into())),
+            None => Err(Error::Files(t("The connection was lost").into())),
         }
     }
 }
@@ -306,21 +309,21 @@ fn reason(status: u32, complaint: &[u8]) -> String {
     let last = said.lines().map(str::trim).rfind(|l| !l.is_empty());
     let last = last.unwrap_or_default();
     let known = [
-        "Permission denied",
-        "No such file or directory",
-        "No space left on device",
-        "Read-only file system",
-        "Directory not empty",
-        "Is a directory",
+        later("Permission denied"),
+        later("No such file or directory"),
+        later("No space left on device"),
+        later("Read-only file system"),
+        later("Directory not empty"),
+        later("Is a directory"),
     ];
     if let Some(known) = known.iter().find(|k| last.contains(*k)) {
         return (*known).into();
     }
     match (status, last) {
         (126 | 127 | 255, l) if l.contains("/bin/sh") || l.contains("not found") => {
-            "There is no shell in there, so its files can't be shown".into()
+            t("There is no shell in there, so its files can't be shown").into()
         }
-        (_, "") => format!("The server could not do that (code {status})"),
+        (_, "") => tf!("The server could not do that (code {status})", status),
         (_, last) => last.chars().take(300).collect(),
     }
 }
@@ -354,7 +357,7 @@ impl Sink<'_> {
                 if to.data_bytes(bytes.to_vec()).await.is_err() {
                     // The command has ended, and says why.
                     output.next().await?;
-                    return Err(Error::Files("The connection was lost".into()));
+                    return Err(Error::Files(t("The connection was lost").into()));
                 }
                 Ok(())
             }
@@ -443,7 +446,7 @@ impl Way {
                     .ask(&format!("{STAT} {follow} -- \"$1\""), &[path])
                     .await?;
                 Meta::parse(String::from_utf8_lossy(&out).trim())
-                    .ok_or_else(|| Error::Files("The server's answer makes no sense".into()))
+                    .ok_or_else(|| Error::Files(t("The server's answer makes no sense").into()))
             }
         }
     }
@@ -505,7 +508,7 @@ impl Way {
             Way::Shell(shell) => {
                 let mut out = shell.ask("readlink -f -- \"$1\"", &[path]).await?;
                 if out.pop() != Some(b'\n') || out.first() != Some(&b'/') {
-                    return Err(Error::Files("The server's answer makes no sense".into()));
+                    return Err(Error::Files(t("The server's answer makes no sense").into()));
                 }
                 Ok(RemotePath(out))
             }
@@ -605,7 +608,7 @@ impl Way {
         let whole = match made {
             Ok(()) => self.look(to, false).await.and_then(|copy| {
                 let whole = copy.size == like.size;
-                let error = || Error::Files("the copy is not complete".into());
+                let error = || Error::Files(t("the copy is not complete").into());
                 whole.then_some(()).ok_or_else(error)
             }),
             Err(e) => Err(e),

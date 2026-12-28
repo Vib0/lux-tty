@@ -14,14 +14,17 @@ mod written;
 include!("name.rs");
 
 use found::clean;
-pub use found::{Finds, Found, Guest, GuestKind, LOOK, hides, hides_at_sign_in, read_look};
+pub use found::{
+    Finds, Found, Guest, GuestKind, LOOK, LOOK_AT_SESSIONS, Mux, MuxSession, Sessions, hides,
+    hides_at_sign_in, look_without, read_look, read_sessions,
+};
 pub use hosts::{
     ContainerStart, Forward, Host, HostId, Library, Protocol, TreeRow, Tunnel, is_here,
 };
 pub use import::is_elsewhere;
 pub use settings::{
-    Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit, OpenTabs,
-    Settings,
+    Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit,
+    LanguageChoice, OpenTabs, Settings,
 };
 pub use store::{Paths, Shared, StoreError, load, save, write};
 pub use tags::{Tag, TagColor, clean_tag};

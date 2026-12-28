@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
+use tty_lang::tf;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -435,7 +436,7 @@ impl Shown {
                 let words = self.control.get().and_then(|c| c.explain(code));
                 self.end(code, words.unwrap_or_default());
             }
-            events::FATAL => self.end(0, format!("Remote Desktop failed, with error {value}")),
+            events::FATAL => self.end(0, tf!("Remote Desktop failed, with error {value}", value)),
             _ if self
                 .control
                 .get()
@@ -737,7 +738,10 @@ pub fn run() {
 }
 
 fn failed(why: &windows::core::Error) {
-    let words = format!("Windows Remote Desktop did not start. {}", why.message());
+    let words = tf!(
+        "Windows Remote Desktop did not start. {message}",
+        message = why.message()
+    );
     say(&News::Ended(End { code: 0, words }));
 }
 

@@ -3,6 +3,7 @@
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 use tty_core::Glass;
+use tty_lang::{later, t, tf};
 
 use crate::actions::Action;
 use crate::dialogs::{Dialog, primary};
@@ -26,14 +27,25 @@ pub struct Sheet {
 const COLUMN: f32 = 284.0;
 
 fn name(action: Action) -> &'static str {
-    match action {
-        Action::Go(Side::Left) => "Pane to the left",
-        Action::Go(Side::Right) => "Pane to the right",
-        Action::Go(Side::Up) => "Pane above",
-        Action::Go(Side::Down) => "Pane below",
-        Action::Log => "Session log",
-        _ => action.name().trim_end_matches('…'),
-    }
+    let own = own_name(action).map(t);
+    own.unwrap_or_else(|| action.name().trim_end_matches('…'))
+}
+
+fn english(action: Action) -> &'static str {
+    let own = own_name(action);
+    own.unwrap_or_else(|| action.english().trim_end_matches('…'))
+}
+
+/// What an action is called here, if not as in other places.
+fn own_name(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::Go(Side::Left) => later("Pane to the left"),
+        Action::Go(Side::Right) => later("Pane to the right"),
+        Action::Go(Side::Up) => later("Pane above"),
+        Action::Go(Side::Down) => later("Pane below"),
+        Action::Log => later("Session log"),
+        _ => return None,
+    })
 }
 
 impl Window {
@@ -132,8 +144,8 @@ impl Window {
 
 pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
     let search = TextInput::new(&sheet.search)
-        .label("Search hotkeys")
-        .placeholder("Search")
+        .label(t("Search hotkeys"))
+        .placeholder(t("Search"))
         .on_edit_opt(|s: &mut Window| s.sheet().map(|sheet| &mut sheet.search))
         .build(&l.kit)
         .key(s.first())
@@ -151,13 +163,16 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
         for line_of in lines.iter() {
             let action = line_of.0;
             let keys = hotkeys::shown(&s.settings.hotkeys, action, MAC);
-            if fits(name(action), &keys) {
+            if fits(name(action), &keys) || fits(english(action), &keys) {
                 shown.push(line(s, l, sheet, action));
             }
         }
         // The tabs of a Mac by their number can't be changed.
-        if MAC && *title == "Tabs and panes" && fits("Tab 1 to 9", "⌘1") {
-            shown.push(fixed(l, "Tab 1 to 9", &["⌘", "1–9"]));
+        if MAC
+            && *title == "Tabs and panes"
+            && (fits("Tab 1 to 9", "⌘1") || fits(t("Tab 1 to 9"), "⌘1"))
+        {
+            shown.push(fixed(l, t("Tab 1 to 9"), &["⌘", "1–9"]));
         }
         if shown.is_empty() {
             continue;
@@ -165,7 +180,7 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
         let group = col()
             .w_full()
             .gap(1.0)
-            .child(text(*title).font(STRONG).color(l.accent).px(8.0).pb(4.0))
+            .child(text(t(title)).font(STRONG).color(l.accent).px(8.0).pb(4.0))
             .children(shown);
         // The two short ones share a column.
         match *title {
@@ -177,9 +192,12 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
         }
     }
     columns.extend(any_short.then_some(short));
-    let none = columns
-        .is_empty()
-        .then(|| text("No matching hotkey").font(BODY).color(l.muted).px(8.0));
+    let none = columns.is_empty().then(|| {
+        text(t("No matching hotkey"))
+            .font(BODY)
+            .color(l.muted)
+            .px(8.0)
+    });
     let list = row()
         .w_full()
         .min_h(400.0)
@@ -190,7 +208,7 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
         .children(none);
     let changed = !s.settings.hotkeys.is_empty();
     let reset = changed.then(|| {
-        Button::new("Reset all")
+        Button::new(t("Reset all"))
             .variant(ButtonVariant::Ghost)
             .on_press(Window::reset_hotkeys)
             .build(&l.kit)
@@ -201,8 +219,8 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
         .items_center()
         .children(reset)
         .child(el().grow(1.0))
-        .child(primary(l, "Close", false, Window::close_dialog));
-    s.frame("Hotkeys", 940.0, Window::close_dialog)
+        .child(primary(l, t("Close"), false, Window::close_dialog));
+    s.frame(t("Hotkeys"), 940.0, Window::close_dialog)
         .body_scrollable(true)
         .child(
             col()
@@ -281,10 +299,10 @@ fn line(s: &Window, l: &'static Look, sheet: &Sheet, action: Action) -> El {
     let chord = hotkeys::chord(own, action, MAC);
     let lit = chord != hotkeys::usual(action, MAC);
     let keys = match chord {
-        _ if changing => vec![text("Press keys").font(SMALL).color(l.accent)],
+        _ if changing => vec![text(t("Press keys")).font(SMALL).color(l.accent)],
         Some(chord) => chord.caps(MAC).iter().map(|c| cap(l, c, lit)).collect(),
         None => vec![
-            text("None")
+            text(t("None"))
                 .font(SMALL)
                 .color(if lit { l.accent } else { l.faint }),
         ],
@@ -308,19 +326,23 @@ fn status(s: &Window, l: &'static Look, sheet: &Sheet) -> El {
     let words = |words: String, color| text(words).font(SMALL).color(color).grow(1.0).min_w(0.0);
     let button = |label: &str| Button::new(label).variant(ButtonVariant::Ghost);
     let Some(action) = sheet.changing else {
-        return status.child(words("Click a hotkey to change it".into(), l.muted));
+        return status.child(words(t("Click a hotkey to change it").into(), l.muted));
     };
     if let Some((chord, other)) = sheet.taken {
-        let taken = format!("{} is used by {}", chord.shown(MAC), name(other));
+        let taken = tf!(
+            "{keys} is used by {action}",
+            keys = chord.shown(MAC),
+            action = name(other)
+        );
         return status
             .child(words(taken, l.prod))
             .child(
-                button("Cancel")
+                button(t("Cancel"))
                     .on_press(|s: &mut Window, _: &mut Tx| s.stop_hotkey())
                     .build(&l.kit),
             )
             .child(
-                Button::new("Replace")
+                Button::new(t("Replace"))
                     .variant(ButtonVariant::Contrast)
                     .on_press(move |s: &mut Window, tx: &mut Tx| {
                         s.give_hotkey(action, Some(chord), tx)
@@ -331,18 +353,21 @@ fn status(s: &Window, l: &'static Look, sheet: &Sheet) -> El {
     let (said, color) = match &sheet.refused {
         Some(refused) => (refused.clone(), l.prod),
         None => {
-            let ask = format!("{}: press the new keys. Esc cancels.", name(action));
+            let ask = tf!(
+                "{action}: press the new keys. Esc cancels.",
+                action = name(action)
+            );
             (ask, l.muted)
         }
     };
     let changed = hotkeys::chord(&s.settings.hotkeys, action, MAC) != hotkeys::usual(action, MAC);
     let reset = changed.then(|| {
-        button("Reset")
+        button(t("Reset"))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.reset_hotkey(action, tx))
             .build(&l.kit)
     });
     status.child(words(said, color)).children(reset).child(
-        button("Remove")
+        button(t("Remove"))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.give_hotkey(action, None, tx))
             .build(&l.kit),
     )

@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use tty_lang::{t, tf};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,13 +57,13 @@ impl Forward {
         let number = |text: &str| text.trim().parse().ok().filter(|&p: &u16| p != 0);
         let to = to.trim();
         if to.is_empty() {
-            return Err("Target required, e.g. 8080 or db.example:5432");
+            return Err(t("Target required, e.g. 8080 or db.example:5432"));
         }
         if to.eq_ignore_ascii_case(Forward::ANYWHERE) {
             // The port such proxies usually have.
             let here = match here.trim() {
                 "" => 1080,
-                typed => number(typed).ok_or("A port is a number from 1 to 65535")?,
+                typed => number(typed).ok_or(t("A port is a number from 1 to 65535"))?,
             };
             return Ok(Forward {
                 here,
@@ -77,12 +78,12 @@ impl Forward {
         let bad = |c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%'));
         // More than one colon is an IPv6 address, which only brackets tell from its port.
         if host.is_empty() || host.contains(bad) || host.contains(':') && !to.starts_with('[') {
-            return Err("Use host:port, e.g. db.example:5432");
+            return Err(t("Use host:port, e.g. db.example:5432"));
         }
-        let port = number(port).ok_or("A port is a number from 1 to 65535")?;
+        let port = number(port).ok_or(t("A port is a number from 1 to 65535"))?;
         let here = match here.trim() {
             "" => port,
-            typed => number(typed).ok_or("A port is a number from 1 to 65535")?,
+            typed => number(typed).ok_or(t("A port is a number from 1 to 65535"))?,
         };
         Ok(Forward {
             here,
@@ -328,20 +329,20 @@ impl Host {
     pub fn check(&self) -> Result<(), &'static str> {
         let bad = |s: &str| s.chars().any(|c| c.is_control() || c.is_whitespace());
         if self.address.is_empty() {
-            return Err("Enter an address");
+            return Err(t("Enter an address"));
         }
         // A leading dash would be read as an option by programs the address is handed to.
         if bad(&self.address) || self.address.starts_with('-') || self.address.contains(['/', '@'])
         {
-            return Err("Invalid address");
+            return Err(t("Invalid address"));
         }
         if bad(&self.user) || self.user.starts_with('-') {
-            return Err("Invalid user name");
+            return Err(t("Invalid user name"));
         }
         let mut typed =
             std::iter::once(&self.start).chain(self.containers.iter().map(|c| &c.start));
         if typed.any(|t| t.chars().any(char::is_control)) {
-            return Err("Startup command must be one line");
+            return Err(t("Startup command must be one line"));
         }
         Ok(())
     }
@@ -758,21 +759,22 @@ impl Library {
     fn add_route(&self, host: &Host, route: &mut Vec<Host>, depth: usize) -> Result<(), String> {
         const DEEPEST: usize = 8;
         if depth == DEEPEST {
-            return Err(format!("Jump host loop for {}", host.title()));
+            return Err(tf!("Jump host loop for {host}", host = host.title()));
         }
         for name in jumps(host) {
             let known = self.by_title(name).cloned();
             // Its name would be looked up instead, and lead to a computer of someone else.
             if known.is_none() && self.is_left_out(name) {
-                return Err(format!(
-                    "Jump host {name} skipped: invalid value in the file"
+                return Err(tf!(
+                    "Jump host {name} skipped: invalid value in the file",
+                    name
                 ));
             }
             let Some(jump) = known.or_else(|| Host::parse_target(name)) else {
-                return Err(format!("Jump host {name} not found"));
+                return Err(tf!("Jump host {name} not found", name));
             };
             if jump.protocol != Protocol::Ssh {
-                return Err(format!("The jump host {name} is not an SSH host"));
+                return Err(tf!("The jump host {name} is not an SSH host", name));
             }
             self.add_route(&jump, route, depth + 1)?;
         }

@@ -4,6 +4,7 @@ Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host
 
 | Setting | Default |
 | --- | --- |
+| Language (System, English or 简体中文) | System: Chinese where the system is in Simplified Chinese, else English |
 | Scrollback (memory per new terminal) | 24 MB |
 | Select to copy | off |
 | Confirm multi-line paste (where the lines would run at once) | on |

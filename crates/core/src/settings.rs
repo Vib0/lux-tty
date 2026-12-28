@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use tty_lang::t;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,31 @@ pub enum Appearance {
     System,
     Light,
     Dark,
+}
+
+/// The language of the interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String")]
+pub enum LanguageChoice {
+    /// As the system is set. Also in the place of one that this version doesn't know.
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    English,
+    /// Simplified Chinese.
+    #[serde(rename = "zh-Hans")]
+    Chinese,
+}
+
+impl From<String> for LanguageChoice {
+    fn from(name: String) -> LanguageChoice {
+        match name.as_str() {
+            "en" => LanguageChoice::English,
+            "zh-Hans" => LanguageChoice::Chinese,
+            _ => LanguageChoice::System,
+        }
+    }
 }
 
 /// How much of what is behind the window shows through it, blurred.
@@ -86,14 +112,14 @@ impl Accent {
 
     pub fn name(self) -> &'static str {
         match self {
-            Accent::Theme => "From the theme",
-            Accent::Blue => "Blue",
-            Accent::Purple => "Purple",
-            Accent::Pink => "Pink",
-            Accent::Orange => "Orange",
-            Accent::Yellow => "Yellow",
-            Accent::Green => "Green",
-            Accent::Gray => "Gray",
+            Accent::Theme => t("From the theme"),
+            Accent::Blue => t("Blue"),
+            Accent::Purple => t("Purple"),
+            Accent::Pink => t("Pink"),
+            Accent::Orange => t("Orange"),
+            Accent::Yellow => t("Yellow"),
+            Accent::Green => t("Green"),
+            Accent::Gray => t("Gray"),
         }
     }
 
@@ -185,6 +211,7 @@ pub struct OpenTabs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: LanguageChoice,
     pub appearance: Appearance,
     /// The themes for a dark and a light window, by name.
     pub dark_theme: String,
@@ -265,6 +292,10 @@ pub struct Settings {
     pub hidden_shells: Vec<String>,
     /// The local shells in the list are folded.
     pub shells_closed: bool,
+    /// The sessions of a host, below its files, are folded.
+    pub sessions_closed: bool,
+    /// The same for its containers and virtual machines.
+    pub containers_closed: bool,
     /// Only the hotkeys that were changed, by name. Empty: none.
     pub hotkeys: BTreeMap<String, String>,
 }
@@ -272,6 +303,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            language: LanguageChoice::System,
             appearance: Appearance::System,
             dark_theme: Theme::default_dark().name,
             light_theme: Theme::default_light().name,
@@ -315,6 +347,8 @@ impl Default for Settings {
             shell: String::new(),
             hidden_shells: Vec::new(),
             shells_closed: false,
+            sessions_closed: false,
+            containers_closed: false,
             hotkeys: BTreeMap::new(),
         }
     }
@@ -330,6 +364,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_is_kept_and_an_unknown_one_is_the_systems() {
+        let load = |text: &str| toml::from_str::<Settings>(text).unwrap().language;
+        for language in [
+            LanguageChoice::System,
+            LanguageChoice::English,
+            LanguageChoice::Chinese,
+        ] {
+            let settings = Settings {
+                language,
+                ..Settings::default()
+            };
+            assert_eq!(load(&toml::to_string(&settings).unwrap()), language);
+        }
+        assert_eq!(load("language = \"tlh\""), LanguageChoice::System);
+        assert_eq!(load("font_size = 15.0"), LanguageChoice::System);
+    }
 
     #[test]
     fn hosts_are_only_asked_when_that_was_switched_on() {

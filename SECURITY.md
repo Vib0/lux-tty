@@ -222,7 +222,7 @@ readable to everyone on the way. So Lux never speaks it over a network by itself
   asks again when its window comes to the front. Hosts you add or import are asked at once if their folder is open. A host behind another one is not asked. The server's log shows a
   connection that ended before signing in. In a network that watches for port scans, leave it off.
 - **It signs in only to hosts where you chose "Detect at every start"**, once for each start, to run the script that lists
-  containers and VMs, and signs out again. The key on record is checked as always. If the host or one on the way has a
+  containers, VMs and the user's tmux, screen and herdr sessions, and signs out again. The key on record is checked as always. If the host or one on the way has a
   password in the safe, Lux sends it without a question once the safe is open. That is right at the start if the key
   is kept on this computer. Otherwise Lux waits until you open the safe.
 - **It never asks for anything.** An unknown key, a passphrase or a code ends it, and the host's card in the list says why. An
@@ -233,6 +233,22 @@ readable to everyone on the way. So Lux never speaks it over a network by itself
 - **No import can switch it on.** An exported setup does not have it, and one that says otherwise is not believed. But
   whoever can change `hosts.toml` can, as with everything in it. They get no password that way, as the safe goes by the
   address and Lux by the key on record.
+
+## What Lux looks at on a connected host
+
+"Detect containers and VMs" is on at first. It runs a fixed script with `/bin/sh` as your user, over the connection that
+is there, never with sudo and never over a new connection. It lists the system, Proxmox guests, containers, and the
+user's tmux, screen and herdr sessions. Lux keeps the answer in `found.toml` as readable text, also names and images.
+
+- **When**: after signing in, after Enter or Ctrl+D in a terminal, when the list or the window comes into sight, and when
+  a terminal closes. One script at a time runs on a host: for sessions at most every 5 seconds, for everything at
+  most every 20, and that only if it has Proxmox, Podman or Docker. After a failure Lux waits a minute, then longer, up to
+  16 minutes. What you type is not read for this.
+- **After the last tab of a host closes**, the connection can stay open some seconds for a last look, if a session's tab
+  ended or something was just started.
+- **It writes nothing**, but `screen -ls` creates screen's own empty socket folder if there is none.
+- **Names are the server's text** and are cleaned before they show. Attaching uses the number of a tmux or screen session,
+  and a herdr name only of letters, digits, `.`, `_` and `-`.
 
 ## Logs of sessions
 

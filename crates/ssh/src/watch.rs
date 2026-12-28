@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use tty_lang::t;
 
 use russh::client::Msg;
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
@@ -76,12 +77,12 @@ impl Watch {
                     break;
                 }
             }
-            Err(Error::Files("The server gave no answer".into()))
+            Err(Error::Files(t("The server gave no answer").into()))
         };
         timeout(PATIENCE, work).await.map_err(|_| late())?
     }
 }
 
 fn late() -> Error {
-    Error::Files("The server did not answer in time".into())
+    Error::Files(t("The server did not answer in time").into())
 }

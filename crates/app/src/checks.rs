@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+use tty_lang::{later, t, tf};
 
 use tokio::time::{sleep, timeout};
 use tty_core::{Host, HostId, LOOK, Protocol, TreeRow, read_look};
@@ -24,11 +25,11 @@ const GOOD_FOR: Duration = Duration::from_secs(15 * 60);
 /// For signing in and looking.
 const LONGEST: Duration = Duration::from_secs(90);
 
-const NEW_KEY: &str = "Unknown host key. Connect once first";
-const WANTS_MORE: &str = "Prompted for input. Assign an identity";
-const WANTS_ELSE: &str = "Needs more than the stored password";
-const ELSEWHERE: &str = "Needs an interactive sign-in";
-const WRONG: &str = "Stored password rejected";
+const NEW_KEY: &str = later("Unknown host key. Connect once first");
+const WANTS_MORE: &str = later("Prompted for input. Assign an identity");
+const WANTS_ELSE: &str = later("Needs more than the stored password");
+const ELSEWHERE: &str = later("Needs an interactive sign-in");
+const WRONG: &str = later("Stored password rejected");
 
 /// What came up while a connection had nobody to ask.
 #[derive(Default)]
@@ -198,13 +199,13 @@ impl Window {
     /// The same in words, and why there was nothing to see on it.
     pub fn about_check(&self, host: &Host) -> Option<String> {
         let trouble = self.checks.trouble.get(&host.id);
-        let trouble = trouble.map(|why| format!("Auto check skipped. {why}"));
+        let trouble = trouble.map(|why| tf!("Auto check skipped. {why}", why));
         let waits = host.look_at_start && !self.checks.looked.contains(&host.id);
         let trouble = trouble.or_else(|| match () {
             () if !waits => None,
-            () if self.waits_for_safe(host) => Some("Checked after safe unlock".into()),
+            () if self.waits_for_safe(host) => Some(t("Checked after safe unlock").into()),
             () if self.has_doubted(host) => {
-                Some("Auto check skipped: identity failed on another host".into())
+                Some(t("Auto check skipped: identity failed on another host").into())
             }
             () => None,
         });
@@ -212,9 +213,9 @@ impl Window {
         let seen = seen.map(|seen| {
             let when = ago(seen.at.elapsed());
             match &seen.news {
-                Knock::Open => format!("Online {when}"),
-                Knock::Closed(why) => format!("Unreachable {when}: {why}"),
-                Knock::Unclear(why) => format!("Check failed {when}: {why}"),
+                Knock::Open => tf!("Online {when}", when),
+                Knock::Closed(why) => tf!("Unreachable {when}: {why}", when, why),
+                Knock::Unclear(why) => tf!("Check failed {when}: {why}", when, why),
             }
         });
         let lines: Vec<String> = seen.into_iter().chain(trouble).collect();
@@ -289,7 +290,7 @@ impl Window {
         }
         if on && self.waits_for_safe(&host) {
             let title = host.title();
-            self.say(format!("{title} is checked after safe unlock"));
+            self.say(tf!("{title} is checked after safe unlock", title));
         }
         self.save_library();
     }
@@ -332,7 +333,7 @@ impl Window {
                 came_in.store(true, Ordering::Relaxed);
                 connection.script(LOOK).await
             };
-            let late = |_| Err(Error::Files("Timed out".into()));
+            let late = |_| Err(Error::Files(t("Timed out").into()));
             timeout(LONGEST, look).await.unwrap_or_else(late)
         };
         self.link.run(work, move |s, result, _| {
@@ -353,13 +354,13 @@ impl Window {
             let news = match result.map(|text| read_look(&text)) {
                 Ok(Some(found)) => {
                     let news = summary(title, &found);
-                    s.keep_found(&host, found);
+                    s.keep_found(&host, found, &[]);
                     Ok(news)
                 }
-                Ok(None) => Err("No container or VM list".to_owned()),
+                Ok(None) => Err(t("No container or VM list").to_owned()),
                 Err(e) => Err(quiet
                     .question()
-                    .map_or_else(|| e.to_string(), str::to_owned)),
+                    .map_or_else(|| e.to_string(), |q| t(q).to_owned())),
             };
             let loud = s.checks.loud.take_if(|loud| *loud == id).is_some();
             match news {
@@ -369,7 +370,7 @@ impl Window {
                 Err(why) if doubted.is_some() => s.stop_looking(&host, &why),
                 Err(why) => {
                     if loud {
-                        s.say(format!("Check of {title} failed. {why}"));
+                        s.say(tf!("Check of {title} failed. {why}", title, why));
                     }
                     s.checks.trouble.insert(id, why);
                 }
@@ -380,8 +381,8 @@ impl Window {
 
     fn stop_looking(&mut self, host: &Host, why: &str) {
         let title = host.title();
-        let news = format!("Auto check of {title} disabled. {why}");
-        let why = format!("{why}. Auto check disabled");
+        let news = tf!("Auto check of {title} disabled. {why}", title, why);
+        let why = tf!("{why}. Auto check disabled", why);
         self.checks.trouble.insert(host.id, why);
         // When another window changed the list just now, it is read again and the change is lost.
         for _ in 0..3 {
@@ -398,11 +399,11 @@ impl Window {
 
 fn ago(time: Duration) -> String {
     match time.as_secs() / 60 {
-        0 => "just now".into(),
-        1 => "a minute ago".into(),
-        n @ 2..60 => format!("{n} minutes ago"),
-        n if n < 120 => "an hour ago".into(),
-        n => format!("{} hours ago", n / 60),
+        0 => t("just now").into(),
+        1 => t("a minute ago").into(),
+        n @ 2..60 => tf!("{n} minutes ago", n),
+        n if n < 120 => t("an hour ago").into(),
+        n => tf!("{n} hours ago", n = n / 60),
     }
 }
 

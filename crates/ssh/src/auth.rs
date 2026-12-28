@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tty_lang::{later, t, tf};
 
 use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse as Reply};
 use russh::keys::agent::AgentIdentity;
@@ -22,8 +23,8 @@ use crate::{Ask, Error, Field, Said, Whose};
 
 /// How often a password or passphrase may be wrong.
 const TRIES: usize = 3;
-pub const SAVED_WRONG: &str = "Stored password rejected.";
-pub const TYPED_WRONG: &str = "Wrong password.";
+pub const SAVED_WRONG: &str = later("Stored password rejected.");
+pub const TYPED_WRONG: &str = later("Wrong password.");
 /// A server that goes on asking never lets anyone in.
 const MOST_QUESTIONS: usize = 50;
 /// Text without a question can come for as long as someone signs in elsewhere, so it has no such
@@ -32,10 +33,10 @@ const MOST_AT_ONCE: usize = 50;
 const PAUSE: Duration = Duration::from_secs(1);
 /// Text without a question shows after this. A mere greeting is over by then.
 const SHOW_AFTER: Duration = Duration::from_secs(1);
-const ENDED: &str = "The server ended the sign-in, or the connection was lost";
+const ENDED: &str = later("The server ended the sign-in, or the connection was lost");
 /// For a server that sends message after message with nothing in it.
 const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);
-const SILENT: &str = "The server asked and said nothing for 15 minutes";
+const SILENT: &str = later("The server asked and said nothing for 15 minutes");
 /// How many different texts are kept, in how many bytes, and how many characters of each.
 const MOST_TEXTS: usize = 6;
 const MOST_TEXT: usize = 8 << 10;
@@ -225,7 +226,7 @@ impl Login<'_> {
     }
 
     fn title(&self) -> String {
-        format!("Sign in to {}", self.host.title())
+        tf!("Sign in to {host}", host = self.host.title())
     }
 
     fn whose(&self) -> Option<Box<Whose>> {
@@ -427,18 +428,18 @@ impl Login<'_> {
         let mut note = String::new();
         for _ in 0..TRIES {
             let field = Field {
-                label: format!("Passphrase for {name}"),
+                label: tf!("Passphrase for {name}", name),
                 visible: false,
             };
             let answer = secrets(self.ask, self.title(), note, None, vec![field], None).await?;
             if let Ok(key) = load_secret_key(path, Some(answer[0].as_str())) {
                 return Ok(key);
             }
-            note = "Wrong passphrase.".into();
+            note = t("Wrong passphrase.").into();
         }
         Err(Error::KeyFile {
             path: path.into(),
-            reason: "wrong passphrase".into(),
+            reason: t("wrong passphrase").into(),
         })
     }
 
@@ -539,7 +540,7 @@ impl Login<'_> {
                         let said = self.said(&std::mem::take(&mut heard.texts));
                         let note = match std::mem::take(&mut wrong) {
                             true if std::mem::take(&mut used) => saved_wrong(self.typed).into(),
-                            true => "Failed. Try again.".into(),
+                            true => t("Failed. Try again.").into(),
                             false if asked == 1 => self.opening(),
                             false => String::new(),
                         };
@@ -557,7 +558,9 @@ impl Login<'_> {
                             .handle
                             .authenticate_keyboard_interactive_respond(answers);
                         reply = match tried.await {
-                            Err(_) if only_keys => return Ok(Step::HungUp("Failed. Try again.")),
+                            Err(_) if only_keys => {
+                                return Ok(Step::HungUp(t("Failed. Try again.")));
+                            }
                             reply => reply?,
                         };
                     }
@@ -574,7 +577,7 @@ impl Login<'_> {
         let slow = heard.count > MOST_AT_ONCE;
         let since = *heard.since.get_or_insert_with(Instant::now);
         if heard.is_silent(Instant::now()) {
-            return Err(Error::Files(SILENT.into()));
+            return Err(Error::Files(t(SILENT).into()));
         }
         let said = self.said(&heard.texts);
         let (ask, title) = (self.ask, self.title());
@@ -604,7 +607,7 @@ impl Login<'_> {
                 () = closed => return Err(Error::Cancelled),
                 reply = &mut answer => return match reply {
                     // Some servers hang up when it was refused elsewhere, or took too long.
-                    Err(_) if self.told => Err(Error::Files(ENDED.into())),
+                    Err(_) if self.told => Err(Error::Files(t(ENDED).into())),
                     reply => Ok(reply?),
                 },
                 () = sleep_until(show_at), if show => {
@@ -664,7 +667,7 @@ impl Login<'_> {
         }
         for _ in 0..TRIES {
             let field = Field {
-                label: format!("Password for {}", self.user),
+                label: tf!("Password for {user}", user = self.user),
                 visible: false,
             };
             let whose = self.whose();
@@ -677,12 +680,12 @@ impl Login<'_> {
                 .handle
                 .authenticate_password(&self.user, answer[0].as_str());
             let result = match tried.await {
-                Err(_) if only_keys => return Ok(Step::HungUp(TYPED_WRONG)),
+                Err(_) if only_keys => return Ok(Step::HungUp(t(TYPED_WRONG))),
                 result => result?,
             };
             match Step::from(result) {
-                Step::No => note = TYPED_WRONG.into(),
-                Step::HungUp(_) => return Ok(Step::HungUp(TYPED_WRONG)),
+                Step::No => note = t(TYPED_WRONG).into(),
+                Step::HungUp(_) => return Ok(Step::HungUp(t(TYPED_WRONG))),
                 step => return Ok(step),
             }
         }
@@ -692,8 +695,8 @@ impl Login<'_> {
 
 pub fn saved_wrong(typed: bool) -> &'static str {
     match typed {
-        true => TYPED_WRONG,
-        false => SAVED_WRONG,
+        true => t(TYPED_WRONG),
+        false => t(SAVED_WRONG),
     }
 }
 
@@ -701,7 +704,10 @@ pub fn saved_wrong(typed: bool) -> &'static str {
 pub fn untried(keys: usize) -> String {
     match keys {
         0 => String::new(),
-        _ => format!("{keys} keys not tried (server attempt limit). Set the key file on the host."),
+        _ => tf!(
+            "{keys} keys not tried (server attempt limit). Set the key file on the host.",
+            keys
+        ),
     }
 }
 

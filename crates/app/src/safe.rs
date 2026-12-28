@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use tty_lang::{t, tf};
 
 use rune::{El, Key, Mods, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
@@ -169,10 +170,10 @@ impl Twice {
     /// The password, if it is good and was typed twice the same. Otherwise the fields say why not.
     pub fn read(&mut self) -> Option<Zeroizing<String>> {
         let error = match tty_safe::weakness(&self.first.text) {
-            Some("") => "Enter a password or generate one",
+            Some("") => t("Enter a password or generate one"),
             Some(weakness) => weakness,
-            None if self.again.text.is_empty() => "Repeat the password",
-            None if self.first.text != self.again.text => "Passwords do not match",
+            None if self.again.text.is_empty() => t("Repeat the password"),
+            None if self.first.text != self.again.text => t("Passwords do not match"),
             None => {
                 self.error = None;
                 return Some(Zeroizing::new(self.first.text.clone()));
@@ -225,7 +226,7 @@ impl Twice {
             Some(key) => field.key(key),
             None => field,
         };
-        let suggest = Button::new("Generate")
+        let suggest = Button::new(t("Generate"))
             .variant(ButtonVariant::Neutral)
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 if let Some(twice) = of(s) {
@@ -243,12 +244,12 @@ impl Twice {
         if !self.suggested.is_empty() {
             fields = fields.child(quote(l, &self.suggested)).child(paragraph(
                 l,
-                "Write it down, store it safely, then enter it below.",
+                t("Write it down, store it safely, then enter it below."),
             ));
         }
-        let again = input(&self.again, "Once more", |t| &mut t.again).key(AGAIN);
+        let again = input(&self.again, t("Once more"), |t| &mut t.again).key(AGAIN);
         fields
-            .child(labelled(l, "Once more", again))
+            .child(labelled(l, t("Once more"), again))
             .children(self.error.as_ref().map(|error| alert(l, error)))
     }
 }
@@ -365,7 +366,7 @@ impl Window {
 
     fn enter_safe(&mut self, open: Page, hosts: Vec<Host>, tx: &mut Tx) {
         if !self.safe.has_place() {
-            self.say("No folder for the password safe");
+            self.say(t("No folder for the password safe"));
             self.take_dialog_back(None, tx);
             return;
         }
@@ -440,7 +441,7 @@ impl Window {
         let work = async { tokio::task::spawn_blocking(work).await };
         self.link.run(work, move |s, result, tx| {
             s.safe.busy = false;
-            let died = |_| Err(Error::System("The safe could not be opened".into()));
+            let died = |_| Err(Error::System(t("The safe could not be opened").into()));
             then(s, result.unwrap_or_else(died), tx);
         });
     }
@@ -479,7 +480,7 @@ impl Window {
                 self.safe.forget();
                 self.turn_to(Page::Create, Vec::new(), tx);
             }
-            Err(e) => self.say(format!("Could not move the old safe. {e}")),
+            Err(e) => self.say(tf!("Could not move the old safe. {e}", e)),
         }
     }
 
@@ -489,7 +490,7 @@ impl Window {
         }
         if let Some(form) = self.form() {
             if form.password.text.is_empty() {
-                form.error = Some("Type your master password".into());
+                form.error = Some(t("Type your master password").into());
                 return;
             }
             let master = take(&mut form.password);
@@ -615,7 +616,7 @@ impl Window {
             self.look_at_setup();
         }
         if forgotten {
-            self.say("The password safe is locked");
+            self.say(t("The password safe is locked"));
         }
     }
 
@@ -623,7 +624,7 @@ impl Window {
     fn forget_safe_key(&mut self) -> bool {
         let gone = self.safe.forget();
         if !gone {
-            self.say("The stored key could not be removed. The password safe may open without a question");
+            self.say(t("The stored key could not be removed. The password safe may open without a question"));
         }
         gone
     }
@@ -707,12 +708,12 @@ impl Window {
                 s.safe.touch();
                 s.watch_safe();
                 match failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    Some(Error::Sealed) => s.complain("Wrong current master password"),
+                    Some(Error::Sealed) => s.complain(t("Wrong current master password")),
                     Some(e) => s.complain(e.to_string()),
                     None => {
                         s.remember_key();
                         s.show_list(tx);
-                        s.say("Master password changed");
+                        s.say(t("Master password changed"));
                     }
                 }
             },
@@ -731,7 +732,7 @@ impl Window {
         self.safe.touch();
         let done = match &mut self.safe.open {
             Some(safe) => safe.unpack(parcel, replace, at),
-            None => Err(Error::System("The password safe is locked".into())),
+            None => Err(Error::System(t("The password safe is locked").into())),
         };
         self.safe.forget_changed();
         done
@@ -754,15 +755,15 @@ impl Window {
             name => name.to_owned(),
         };
         if name.is_empty() {
-            form.error = Some("Name or user name required".into());
+            form.error = Some(t("Name or user name required").into());
             return;
         }
         if self.is_taken(&name, id) {
-            return self.complain(TAKEN);
+            return self.complain(t(TAKEN));
         }
         let Some(form) = self.form() else { return };
         if id.is_none() && form.password.text.is_empty() {
-            form.error = Some("Password required".into());
+            form.error = Some(t("Password required").into());
             return;
         }
         let password = Zeroizing::new(form.password.text.clone());
@@ -807,10 +808,14 @@ impl Window {
             Ok(password) => {
                 tx.copy_secret(password.as_str(), COPIED);
                 let read = match self.shares_clipboard() {
-                    true => ". Shared RDP clipboards can read it",
+                    true => t(". Shared RDP clipboards can read it"),
                     false => "",
                 };
-                self.say(format!("Copied, for {} seconds{read}", COPIED.as_secs()));
+                self.say(tf!(
+                    "Copied, for {seconds} seconds{read}",
+                    seconds = COPIED.as_secs(),
+                    read
+                ));
             }
             Err(e) => self.complain(e.to_string()),
         }
@@ -971,47 +976,47 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
             body = body
                 .child(paragraph(
                     l,
-                    "One encrypted file on this computer. The master password is not stored and can't \
-                     be reset.",
+                    t("One encrypted file on this computer. The master password is not stored and can't \
+                     be reset."),
                 ))
                 .child(form.new.view(
                     l,
-                    "Master password",
+                    t("Master password"),
                     Some(s.first()),
                     new_master,
                     Window::create_safe,
                 ));
             body = body.children(once(s, l));
             let make = if s.safe.busy {
-                "Creating…"
+                t("Creating…")
             } else {
-                "Create safe"
+                t("Create safe")
             };
             let footer = vec![
                 cancel(l, close),
                 primary(l, make, false, Window::create_safe),
             ];
-            ("New password safe".to_owned(), footer)
+            (t("New password safe").to_owned(), footer)
         }
         Page::Unlock => {
             let field = input(
                 &form.password,
-                "Master password",
+                t("Master password"),
                 "",
                 |f| &mut f.password,
                 Window::unlock_safe,
             );
-            body = body.child(labelled(l, "Master password", field.key(s.first())));
+            body = body.child(labelled(l, t("Master password"), field.key(s.first())));
             body = body.children(once(s, l));
             let open = if s.safe.busy {
-                "Unlocking…"
+                t("Unlocking…")
             } else {
-                "Unlock"
+                t("Unlock")
             };
             // What waits for the safe is about the one that is there.
             let alone = s.waiting.is_none() && matches!(form.then, Then::List);
             let forgotten = (alone && !s.safe.busy).then(|| {
-                Button::new("Forgotten?")
+                Button::new(t("Forgotten?"))
                     .variant(ButtonVariant::Ghost)
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Dialog::new_safe(), tx))
                     .build(&l.kit)
@@ -1022,7 +1027,7 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                 cancel(l, close),
                 primary(l, open, false, Window::unlock_safe),
             ]);
-            ("Unlock the password safe".to_owned(), footer)
+            (t("Unlock the password safe").to_owned(), footer)
         }
         Page::List => {
             body = body.child(list(s, l, hosts));
@@ -1034,8 +1039,8 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                     .build(&l.kit)
             };
             if hosts.is_empty() {
-                footer.push(quiet("Lock", Window::lock_safe));
-                footer.push(quiet("Master password…", |s, tx| {
+                footer.push(quiet(t("Lock"), Window::lock_safe));
+                footer.push(quiet(t("Master password…"), |s, tx| {
                     s.turn_to(Page::Master, Vec::new(), tx);
                 }));
                 footer.push(el().grow(1.0));
@@ -1044,28 +1049,40 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                 let hosts = s.take_hosts();
                 s.turn_to(Page::Edit(None), hosts, tx);
             };
-            footer.push(primary(l, "New identity…", false, new).key(s.first()));
+            footer.push(primary(l, t("New identity…"), false, new).key(s.first()));
             let title = match hosts {
-                [] => "Password safe".into(),
-                [host] => format!("Identity for {}", host.title()),
-                hosts => format!("Identity for {} hosts", hosts.len()),
+                [] => t("Password safe").into(),
+                [host] => tf!("Identity for {host}", host = host.title()),
+                hosts => tf!("Identity for {n} hosts", n = hosts.len()),
             };
             (title, footer)
         }
         Page::Edit(id) => {
             let save: Act = Window::save_account;
-            let name = input(&form.name, "Name", "Work admin", |f| &mut f.name, save);
-            let user = input(&form.user, "User name", "", |f| &mut f.user, save);
-            let hint = if id.is_some() { "Unchanged" } else { "" };
-            let password = input(&form.password, "Password", hint, |f| &mut f.password, save);
+            let name = input(
+                &form.name,
+                t("Name"),
+                t("Work admin"),
+                |f| &mut f.name,
+                save,
+            );
+            let user = input(&form.user, t("User name"), "", |f| &mut f.user, save);
+            let hint = if id.is_some() { t("Unchanged") } else { "" };
+            let password = input(
+                &form.password,
+                t("Password"),
+                hint,
+                |f| &mut f.password,
+                save,
+            );
             body = body
-                .child(labelled(l, "Name", name.key(s.first())))
-                .child(labelled(l, "User name", user))
-                .child(labelled(l, "Password", password));
+                .child(labelled(l, t("Name"), name.key(s.first())))
+                .child(labelled(l, t("User name"), user))
+                .child(labelled(l, t("Password"), password));
             let account = id.and_then(|id| s.safe.open.as_ref()?.account(id));
             if let Some(account) = account.filter(|a| !a.places.is_empty()) {
                 let places: Vec<String> = account.places.iter().map(|p| called(s, p)).collect();
-                let words = format!("Signs in to {}.", places.join(", "));
+                let words = tf!("Signs in to {places}.", places = places.join(t(", ")));
                 body = body.child(paragraph(l, &words));
             }
             let mut footer = Vec::new();
@@ -1076,57 +1093,65 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                         s.turn_to(Page::Delete(id), hosts, tx);
                     }
                 };
-                let button = Button::new("Delete…").variant(ButtonVariant::Ghost);
+                let button = Button::new(t("Delete…")).variant(ButtonVariant::Ghost);
                 footer.push(button.on_press(delete).build(&l.kit));
                 footer.push(el().grow(1.0));
             }
             footer.push(cancel(l, back));
-            footer.push(primary(l, "Save", false, save));
+            footer.push(primary(l, t("Save"), false, save));
             let title = if id.is_some() {
-                "Identity"
+                t("Identity")
             } else {
-                "New identity"
+                t("New identity")
             };
             (title.to_owned(), footer)
         }
         Page::Delete(id) => {
             let account = s.safe.open.as_ref().and_then(|safe| safe.account(id));
-            let name = account.map_or("the identity", |a| a.name.as_str());
+            let name = account.map_or(t("the identity"), |a| a.name.as_str());
             body = body.child(paragraph(
                 l,
-                "Deletes the stored password. Hosts using it will prompt again.",
+                t("Deletes the stored password. Hosts using it will prompt again."),
             ));
             let no = cancel(l, back).key(s.first());
-            let yes = primary(l, "Delete", true, Window::delete_account);
-            (format!("Delete {name}?"), vec![no, yes])
+            let yes = primary(l, t("Delete"), true, Window::delete_account);
+            (tf!("Delete {name}?", name), vec![no, yes])
         }
         Page::Master => {
             let old = input(
                 &form.old,
-                "Current master password",
+                t("Current master password"),
                 "",
                 |f| &mut f.old,
                 Window::set_master,
             );
             body = body
-                .child(labelled(l, "Current master password", old.key(s.first())))
+                .child(labelled(
+                    l,
+                    t("Current master password"),
+                    old.key(s.first()),
+                ))
                 .child(form.new.view(
                     l,
-                    "New master password",
+                    t("New master password"),
                     None,
                     new_master,
                     Window::set_master,
                 ))
                 .child(paragraph(
                     l,
-                    "Older copies of the safe still open with the old password.",
+                    t("Older copies of the safe still open with the old password."),
                 ));
-            let change = if s.safe.busy { "Changing…" } else { "Change" };
+            let change = if s.safe.busy {
+                t("Changing…")
+            } else {
+                t("Change")
+            };
             let footer = vec![
                 cancel(l, back),
                 primary(l, change, false, Window::set_master),
             ];
-            ("Change the master password".to_owned(), footer)
+            (t("Change the master password").to_owned(), footer)
         }
     };
     if let Some(error) = &form.error {
@@ -1144,8 +1169,8 @@ fn once(s: &Window, l: &'static Look) -> Option<El> {
     kept.then(|| {
         paragraph(
             l,
-            "Asked once on this computer, then only to view passwords. Settings can require it at \
-             every start.",
+            t("Asked once on this computer, then only to view passwords. Settings can require it at \
+             every start."),
         )
     })
 }
@@ -1175,7 +1200,7 @@ fn list(s: &Window, l: &'static Look, hosts: &[Host]) -> El {
     let mut rows = Vec::new();
     if !hosts.is_empty() {
         let ask = pressable(l, "no-account".into(), used == Some(None))
-            .child(text("Ask each time").font(BODY).color(l.muted))
+            .child(text(t("Ask each time")).font(BODY).color(l.muted))
             .on_press(|s: &mut Window, tx: &mut Tx| {
                 let hosts = s.form().map_or(Vec::new(), |f| f.hosts.clone());
                 s.assign(&hosts, None, tx);
@@ -1187,8 +1212,8 @@ fn list(s: &Window, l: &'static Look, hosts: &[Host]) -> El {
         let about = match (account.places.len(), &account.user) {
             (_, user) if !hosts.is_empty() => user.clone(),
             (0, user) => user.clone(),
-            (1, user) => format!("{user}, 1 host"),
-            (n, user) => format!("{user}, {n} hosts"),
+            (1, user) => tf!("{user}, 1 host", user),
+            (n, user) => tf!("{user}, {n} hosts", user, n),
         };
         let line = person(l, account, about, used == Some(Some(id)));
         if !hosts.is_empty() {
@@ -1201,7 +1226,7 @@ fn list(s: &Window, l: &'static Look, hosts: &[Host]) -> El {
             l,
             format!("copy-{}", id.number()),
             &icons::COPY,
-            "Copy the password",
+            t("Copy the password"),
         );
         line.child(copy.on_press(move |s: &mut Window, tx: &mut Tx| s.copy_password(id, tx)))
             .on_press(move |s: &mut Window, tx: &mut Tx| {
@@ -1209,7 +1234,7 @@ fn list(s: &Window, l: &'static Look, hosts: &[Host]) -> El {
             })
     }));
     if safe.accounts().is_empty() {
-        let words = "No identities.";
+        let words = t("No identities.");
         rows.push(col().py(6.0).child(paragraph(l, words)));
     }
     col()
@@ -1248,32 +1273,35 @@ pub fn ask_unlock(
         s.next_question(tx);
     };
     let input = TextInput::new(&question.fields[0])
-        .label("Master password")
+        .label(t("Master password"))
         .secure()
         .on_edit_opt(|s: &mut Window| s.questions.front_mut()?.fields.first_mut())
         .on_submit(yes)
         .build(&l.kit)
         .key(s.first());
-    let words = format!("The identity for {} is in the password safe.", host.title());
+    let words = tf!(
+        "The identity for {host} is in the password safe.",
+        host = host.title()
+    );
     let mut body = col()
         .w_full()
         .gap(14.0)
         .child(paragraph(l, &words))
-        .child(labelled(l, "Master password", input))
+        .child(labelled(l, t("Master password"), input))
         .children(once(s, l));
     if !question.error.is_empty() {
         body = body.child(alert(l, &question.error));
     }
-    let skip = Button::new("Continue without it")
+    let skip = Button::new(t("Continue without it"))
         .variant(ButtonVariant::Ghost)
         .on_press(without)
         .build(&l.kit);
     let open = if s.safe.busy {
-        "Unlocking…"
+        t("Unlocking…")
     } else {
-        "Unlock"
+        t("Unlock")
     };
-    s.frame("Unlock the password safe", 420.0, no)
+    s.frame(t("Unlock the password safe"), 420.0, no)
         .child(body)
         .footer(buttons(vec![
             skip,

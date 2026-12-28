@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use tty_lang::{t, tf};
 
 use rune::Tx;
 use tty_core::{GuestKind, MARK, NAME};
@@ -60,6 +61,8 @@ impl Place {
                 }
                 GuestKind::Vm => None,
             },
+            // What is in front there is a child of the session's server, not of this terminal.
+            Source::Mux(..) => None,
             Source::Local(_) | Source::File(_) | Source::Desktop(_) => None,
         };
         Place {
@@ -101,7 +104,7 @@ impl Window {
         let Some(finder) = pane.place.finder() else {
             return match told {
                 Some(folder) => self.show_folder(id, folder),
-                None => self.say("Terminal folder unknown"),
+                None => self.say(t("Terminal folder unknown")),
             };
         };
         let work = async move {
@@ -122,9 +125,11 @@ impl Window {
             }
             other => match (told, other) {
                 (Some(folder), _) => s.show_folder(id, folder),
-                (None, Ok((Some(_), _))) => s.say("Terminal user changed. Reopen files with sudo"),
-                (None, Ok(_)) => s.say("Terminal folder unknown"),
-                (None, Err(e)) => s.say(format!("Terminal folder not found. {e}")),
+                (None, Ok((Some(_), _))) => {
+                    s.say(t("Terminal user changed. Reopen files with sudo"))
+                }
+                (None, Ok(_)) => s.say(t("Terminal folder unknown")),
+                (None, Err(e)) => s.say(tf!("Terminal folder not found. {e}", e)),
             },
         });
     }
@@ -343,11 +348,11 @@ impl Window {
                 s.shell_is(id, shell, link, folder.as_ref());
             }
             let Some(folder) = folder else {
-                return s.say("Terminal user changed. Reopen files with sudo");
+                return s.say(t("Terminal user changed. Reopen files with sudo"));
             };
             match files {
                 Ok(files) => s.open_names(id, files, as_root, &folder, &names),
-                Err(e) => s.say(format!("Opening files failed. {e}")),
+                Err(e) => s.say(tf!("Opening files failed. {e}", e)),
             }
         });
     }
@@ -385,7 +390,7 @@ impl Window {
                     Ok(Some(Kind::Folder)) => s.show_folder(id, path),
                     Ok(Some(_)) => s.edit_file(id, files, path, root, tx),
                     Ok(None) => s.new_file(id, files, path, root, tx),
-                    Err(e) => s.say(format!("{} was not opened. {e}", path.name())),
+                    Err(e) => s.say(tf!("{name} was not opened. {e}", name = path.name(), e)),
                 });
         }
     }

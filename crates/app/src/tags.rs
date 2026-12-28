@@ -3,6 +3,7 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Switch, TextInput};
 use tty_core::{Library, Tag, TagColor};
+use tty_lang::{t, tf};
 
 use crate::dialogs::{Dialog, buttons, cancel, paragraph, primary};
 use crate::icons;
@@ -147,20 +148,26 @@ impl Window {
 pub fn view(s: &Window, l: &'static Look, form: &TagsForm, layer: &mut Vec<El>) {
     let lines = form.lines.iter().enumerate();
     let lines = lines.map(|(at, line)| line_view(s, l, at, line, form.open == Some(at)));
-    let add = Button::new("Add a tag")
+    let add = Button::new(t("Add a tag"))
         .variant(ButtonVariant::Ghost)
         .on_press(Window::add_tag)
         .build(&l.kit);
     let titles = row()
         .w_full()
-        .child(text("Name").font(SMALL).color(l.muted).grow(1.0).pl(36.0))
-        .child(text("Production").font(SMALL).color(l.muted).pr(36.0));
+        .child(
+            text(t("Name"))
+                .font(SMALL)
+                .color(l.muted)
+                .grow(1.0)
+                .pl(36.0),
+        )
+        .child(text(t("Production")).font(SMALL).color(l.muted).pr(36.0));
     let mut body = col()
         .w_full()
         .gap(8.0)
         .child(paragraph(
             l,
-            "Production tags add the red frame and confirmations.",
+            t("Production tags add the red frame and confirmations."),
         ))
         .children((!form.lines.is_empty()).then_some(titles))
         .children(lines)
@@ -169,12 +176,12 @@ pub fn view(s: &Window, l: &'static Look, form: &TagsForm, layer: &mut Vec<El>) 
         let error = text(error.as_str()).font(BODY).color(l.prod).wrap();
         body = body.child(error.role("alert"));
     }
-    s.frame("Tags", 460.0, Window::close_dialog)
+    s.frame(t("Tags"), 460.0, Window::close_dialog)
         .body_scrollable(true)
         .child(body)
         .footer(buttons(vec![
             cancel(l, Window::close_dialog),
-            primary(l, "Save", false, Window::save_tags),
+            primary(l, t("Save"), false, Window::save_tags),
         ]))
         .build(&l.kit, layer);
 }
@@ -193,8 +200,8 @@ fn line_view(s: &Window, l: &'static Look, at: usize, line: &Line, open: bool) -
         .hover_fill(l.active)
         .role("button")
         .focusable(true)
-        .label(format!("Colour: {}", line.color.name()))
-        .help("Colour")
+        .label(tf!("Colour: {color}", color = line.color.name()))
+        .help(t("Colour"))
         .child(icon(shape, 11.0).color(l.tag(line.color)))
         .on_press(move |s: &mut Window| {
             if let Some(form) = s.tags_form() {
@@ -202,14 +209,14 @@ fn line_view(s: &Window, l: &'static Look, at: usize, line: &Line, open: bool) -
             }
         });
     let name = TextInput::new(&line.name)
-        .label("Name")
-        .placeholder("Customer, site, team…")
+        .label(t("Name"))
+        .placeholder(t("Customer, site, team…"))
         .on_edit_opt(move |s: &mut Window| s.tag_line(at).map(|line| &mut line.name))
         .on_submit(Window::save_tags)
         .build(&l.kit)
         .key(s.name_key(at));
     let production = Switch::new(line.production)
-        .label("Counts as production")
+        .label(t("Counts as production"))
         .hide_label()
         .on_toggle(move |s: &mut Window| {
             if let Some(line) = s.tag_line(at) {
@@ -222,9 +229,9 @@ fn line_view(s: &Window, l: &'static Look, at: usize, line: &Line, open: bool) -
         .filter(|h| !line.old.is_empty() && h.tag == line.old)
         .count();
     let help = match hosts {
-        0 => "Remove".to_owned(),
-        1 => "Remove, also from 1 host".to_owned(),
-        n => format!("Remove, also from {n} hosts"),
+        0 => t("Remove").to_owned(),
+        1 => t("Remove, also from 1 host").to_owned(),
+        n => tf!("Remove, also from {n} hosts", n),
     };
     let remove = icon_button(l, format!("tag-remove-{at}"), &icons::CLOSE, &help).on_press(
         move |s: &mut Window| {

@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use tty_lang::{later, t, tf};
 
 use futures_util::StreamExt;
 use futures_util::stream::{self, FuturesUnordered};
@@ -165,7 +166,7 @@ where
     }
 }
 
-const LINK: &str = "links to folders are not copied";
+const LINK: &str = later("links to folders are not copied");
 /// After this many failures something is wrong with all of it, such as a full disk.
 const MOST_FAILURES: usize = 100;
 
@@ -357,7 +358,7 @@ impl Files {
             match self.way.set_mode(path, mode & 0o7777).await {
                 Ok(()) => {}
                 Err(Error::Files(reason)) => {
-                    failed.push(format!("{}: {reason}", shown(path.name().as_bytes())))
+                    failed.push(format!("{}: {}", shown(path.name().as_bytes()), t(&reason)))
                 }
                 Err(e) => return Err(e),
             }
@@ -365,10 +366,11 @@ impl Files {
         match failed.as_slice() {
             [] => Ok(()),
             [one] => Err(Error::Files(one.clone())),
-            [first, ..] => Err(Error::Files(format!(
-                "{} of {} were not changed. {first}",
-                failed.len(),
-                paths.len()
+            [first, ..] => Err(Error::Files(tf!(
+                "{n} of {all} were not changed. {first}",
+                n = failed.len(),
+                all = paths.len(),
+                first
             ))),
         }
     }
@@ -472,9 +474,9 @@ impl Files {
     pub async fn read(&self, path: &RemotePath, most: u64) -> Result<(Vec<u8>, Stamp), Error> {
         let meta = self.way.look(path, true).await?;
         if meta.kind != Kind::File {
-            return Err(Error::Files("Not a file".into()));
+            return Err(Error::Files(t("Not a file").into()));
         }
-        let too_big = || Error::Files("File too large to edit".into());
+        let too_big = || Error::Files(t("File too large to edit").into());
         if meta.size > most {
             return Err(too_big());
         }
@@ -582,7 +584,7 @@ impl Files {
         };
         let Some(now) = now else {
             return Error::Unsaved {
-                why: format!("{e}. Old file kept as {}", copy.name()),
+                why: tf!("{e}. Old file kept as {copy}", e, copy = copy.name()),
                 now: None,
                 left: Some(copy),
             };
@@ -590,8 +592,12 @@ impl Files {
         let gone = self.way.remove_file(&copy).await.is_ok();
         Error::Unsaved {
             why: match gone {
-                true => format!("{e}. Server file unchanged"),
-                false => format!("{e}. Server file unchanged, copy: {}", copy.name()),
+                true => tf!("{e}. Server file unchanged", e),
+                false => tf!(
+                    "{e}. Server file unchanged, copy: {copy}",
+                    e,
+                    copy = copy.name()
+                ),
             },
             now: Some(now.into()),
             left: (!gone).then_some(copy),
@@ -621,10 +627,15 @@ impl Files {
         let name = path.name();
         let beside = match rest {
             Rest::Nothing => String::new(),
-            _ => format!(". {} may still be beside it", copy.name()),
+            _ => tf!(". {copy} may still be beside it", copy = copy.name()),
         };
         Err(Error::Unsaved {
-            why: format!("{name} unchanged: safety copy failed: {e}{beside}"),
+            why: tf!(
+                "{name} unchanged: safety copy failed: {e}{beside}",
+                name,
+                e,
+                beside
+            ),
             now: Some((*meta).into()),
             left: (rest == Rest::Ours).then_some(copy),
         })
@@ -652,7 +663,7 @@ impl Files {
     /// Removes what an upload left behind, if it is surely that: a file no longer than the one it
     /// was filled from, which begins the same. An error says why it stays.
     pub async fn clear_leftover(&self, left: &Leftover) -> Result<(), Error> {
-        let other = || Error::Files("it is not what was being uploaded".into());
+        let other = || Error::Files(t("it is not what was being uploaded").into());
         let folder = left.path.parent().ok_or_else(other)?;
         let there = self.list(&folder).await?;
         let Some(there) = there.into_iter().find(|e| e.path == left.path) else {
@@ -732,7 +743,7 @@ impl Files {
                 // A link to a folder may lead back up and never end.
                 let links = inside.extract_if(.., |i| i.kind == Kind::Folder && i.link);
                 for link in links {
-                    ledger.note(&link.path, Error::Files(LINK.into()))?;
+                    ledger.note(&link.path, Error::Files(t(LINK).into()))?;
                 }
                 let files = inside.iter().filter(|i| i.kind == Kind::File);
                 let size: u64 = files.map(|i| i.size).sum();
@@ -744,7 +755,7 @@ impl Files {
                 ledger.did();
                 Ok(Vec::new())
             }
-            Kind::Other => Err(Error::Files("it is not a file or a folder".into())),
+            Kind::Other => Err(Error::Files(t("it is not a file or a folder").into())),
         }
     }
 
@@ -843,7 +854,7 @@ impl Files {
             };
             let link = found.file_type().await.is_ok_and(|t| t.is_symlink());
             if meta.is_dir() && link {
-                ledger.note(found.path().display(), Error::Files(LINK.into()))?;
+                ledger.note(found.path().display(), Error::Files(t(LINK).into()))?;
                 continue;
             }
             if meta.is_file() {
@@ -874,7 +885,10 @@ impl Files {
         if let Some(meta) = there {
             if meta.kind != Kind::File {
                 let name = to.name();
-                return Err(Error::Files(format!("{name} is not a file on the server")));
+                return Err(Error::Files(tf!(
+                    "{name} is not a file on the server",
+                    name
+                )));
             }
             let refill = self.refill(to, meta, replace == Replace::Keep);
             let mut buf = vec![0; CHUNK];
@@ -889,9 +903,9 @@ impl Files {
                 tally.comes(n);
             }
             return match refill.finish().await? {
-                (_, Some(copy)) if replace != Replace::Keep => Err(Error::Files(format!(
-                    "Copied. Old content remains as {}",
-                    copy.name()
+                (_, Some(copy)) if replace != Replace::Keep => Err(Error::Files(tf!(
+                    "Copied. Old content remains as {copy}",
+                    copy = copy.name()
                 ))),
                 _ => Ok(()),
             };

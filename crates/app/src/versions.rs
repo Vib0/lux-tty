@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::SystemTime;
+use tty_lang::{t, tf};
 
 use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ScrollBar as _};
@@ -107,7 +108,7 @@ impl Window {
     /// Lists the earlier versions of the file in an editor, or of all files.
     pub fn show_versions(&mut self, of: Option<PaneId>, tx: &mut Tx) {
         if self.versions.all.is_empty() {
-            return self.say("No saved versions yet");
+            return self.say(t("No saved versions yet"));
         }
         self.show(Dialog::Versions(of), tx);
     }
@@ -121,8 +122,8 @@ impl Window {
         if let (Some(version), Some(editor)) = (version, editor) {
             let all = editor.put_back(version.form, &version.text);
             self.say(match all {
-                true => "Old version loaded. Save to apply, or undo",
-                false => "Old version and line endings loaded. Undo restores text only",
+                true => t("Old version loaded. Save to apply, or undo"),
+                false => t("Old version and line endings loaded. Undo restores text only"),
             });
         }
         self.close_dialog(tx);
@@ -134,14 +135,14 @@ impl Window {
             return;
         };
         let options = FileDialogOptions {
-            title: "Save version locally".into(),
+            title: t("Save version locally").into(),
             file_name: Some(version.place.path.local_name()),
             ..Default::default()
         };
         tx.save_file(options, move |s: &mut Window, picked, _| match picked {
             Ok(Some(path)) => s.write_version(number, &path),
             Ok(None) => {}
-            Err(e) => s.say(format!("File dialog failed. {e}")),
+            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
         });
     }
 
@@ -152,8 +153,8 @@ impl Window {
         let bytes = Zeroizing::new(version.form.write(&version.text));
         let done = tty_core::write(path, &bytes);
         self.say(match done {
-            Ok(()) => format!("Saved as {}", path.display()),
-            Err(e) => format!("Not saved. {e}"),
+            Ok(()) => tf!("Saved as {path}", path = path.display()),
+            Err(e) => tf!("Not saved. {e}", e),
         });
     }
 
@@ -186,15 +187,15 @@ pub fn view(s: &Window, l: &'static Look, of: Option<PaneId>, layer: &mut Vec<El
         .scroll(ScrollSpec::default())
         .scroll_bar(&l.kit);
     let title = match editor {
-        Some((_, e)) => format!("Earlier versions of {}", e.path.name()),
-        None => "Earlier file versions".to_owned(),
+        Some((_, e)) => tf!("Earlier versions of {e}", e = e.path.name()),
+        None => t("Earlier file versions").to_owned(),
     };
-    let words = "Kept in memory only, until Lux closes.";
-    let forget = Button::new("Clear")
+    let words = t("Kept in memory only, until Lux closes.");
+    let forget = Button::new(t("Clear"))
         .variant(ButtonVariant::Ghost)
         .on_press(move |s: &mut Window, tx: &mut Tx| s.forget_versions(of, tx))
         .build(&l.kit);
-    let done = primary(l, "Done", false, Window::close_versions).key(s.first());
+    let done = primary(l, t("Done"), false, Window::close_versions).key(s.first());
     s.frame(&title, 560.0, Window::close_versions)
         .child(paragraph(l, words))
         .child(list.pt(8.0))
@@ -206,30 +207,30 @@ fn line(l: &'static Look, version: &Version, editor: Option<(PaneId, &Editor)>) 
     let number = version.number;
     let small = |words: String| text(words).font(SMALL).color(l.faint).truncate();
     let ago = match crate::files::age(version.when) {
-        now if now == "now" => "Just now".to_owned(),
-        age => format!("{age} ago"),
+        now if now == t("now") => t("Just now").to_owned(),
+        age => tf!("{age} ago", age),
     };
     let bytes = size(version.text.len() as u64);
     let (title, about) = match editor {
         Some((_, editor)) => {
             let differs = match differs(&version.text, &editor.text.text) {
-                Some(line) => format!("differs from line {line}"),
-                None => "identical".to_owned(),
+                Some(line) => tf!("differs from line {line}", line),
+                None => t("identical").to_owned(),
             };
-            (ago, format!("{bytes}, {differs}"))
+            (ago, [bytes, differs].join(t("facts|, ")))
         }
         None => (
             version.place.path.to_string(),
-            format!("{}, {}, {bytes}", version.host, ago.to_lowercase()),
+            [version.host.as_str(), &ago.to_lowercase(), &bytes].join(t("facts|, ")),
         ),
     };
     let button = |name: &str| Button::new(name).variant(ButtonVariant::Ghost);
     let back = editor.map(|(id, _)| {
-        button("Put back")
+        button(t("Put back"))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.put_back(id, number, tx))
             .build(&l.kit)
     });
-    let export = button("Save as…")
+    let export = button(t("Save as…"))
         .on_press(move |s: &mut Window, tx: &mut Tx| s.export_version(number, tx))
         .build(&l.kit);
     let words = col()

@@ -92,7 +92,7 @@ impl Running {
         std::fs::write(tmp.join("auth"), authority(cookie))?;
         let (process, number) = start::Process::start(&place.root, host).map_err(|e| {
             complaint(&tmp.join("log")).map_or(e, |why| {
-                io::Error::other(format!("The X server did not start. {why}"))
+                io::Error::other(tty_lang::tf!("The X server did not start. {why}", why))
             })
         })?;
         Ok(Running {
@@ -111,9 +111,9 @@ impl Running {
     }
 
     fn start(_: &Path, _: &str) -> io::Result<Running> {
-        Err(io::Error::other(
+        Err(io::Error::other(tty_lang::t(
             "Graphical programs show on Windows only, for now",
-        ))
+        )))
     }
 }
 

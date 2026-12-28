@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -260,6 +261,93 @@ async fn scripts_and_commands_run_beside_a_shell() {
     let mut wire = connection.terminal(Some(command), SIZE).await.unwrap().0;
     until(&mut wire, "with a terminal").await;
     assert_eq!(end(&mut wire).await, End::Exited(3));
+}
+
+/// The names of the sessions that a look finds.
+async fn sessions(connection: &Arc<Connection>) -> Vec<tty_core::MuxSession> {
+    let time = Duration::from_secs(8);
+    let said = connection.short_script(tty_core::LOOK_AT_SESSIONS, time);
+    tty_core::read_sessions(&said.await.unwrap()).unwrap().list
+}
+
+#[tokio::test]
+async fn real_sessions_are_found_and_attached_to() {
+    for program in ["tmux", "screen"] {
+        if Command::new(program).arg("-V").output().is_err() {
+            eprintln!("skipped: no {program}");
+            return;
+        }
+    }
+    // Folders of its own, so that the sessions of whoever runs this are left alone.
+    let own = tempfile::tempdir().unwrap();
+    let screens = own.path().join("screens");
+    fs::create_dir(&screens).unwrap();
+    fs::set_permissions(&screens, PermissionsExt::from_mode(0o700)).unwrap();
+    let env = format!(
+        "SetEnv TMUX_TMPDIR={} SCREENDIR={}",
+        own.path().display(),
+        screens.display()
+    );
+    let Some(server) = Server::start(&env) else {
+        return;
+    };
+    let person = Person::who_types(&[]);
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    assert_eq!(sessions(&connection).await, []);
+    let make = "tmux new-session -d -s 'a \"b\" $(x)' 'echo in tm\"\"ux; sleep 60'\n\
+                screen -dmS 'c d;$(x)' sh -c 'echo in scr\"\"een; sleep 60'\n";
+    connection.script(make).await.unwrap();
+    let found = sessions(&connection).await;
+    let names: Vec<&str> = found.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["a \"b\" $(x)", "c d;$(x)"]);
+    // One that another only begins with is not mistaken for it.
+    let more = format!("screen -dmS {}5 sleep 60\n", found[1].id());
+    connection.script(&more).await.unwrap();
+    for (session, shows) in found.iter().zip(["in tmux", "in screen"]) {
+        let command = session.command().unwrap();
+        // Twice, as others that are attached stay.
+        let mut first = connection.terminal(Some(&command), SIZE).await.unwrap().0;
+        until(&mut first, shows).await;
+        let mut second = connection.terminal(Some(&command), SIZE).await.unwrap().0;
+        until(&mut second, shows).await;
+        say(&first, "\r");
+    }
+    let end = "tmux kill-server; for s in $(screen -ls | sed -n 's/^\t\\([0-9]*\\)\\..*/\\1/p'); do screen -S \"$s.\" -X quit; done\n";
+    connection.script(end).await.unwrap();
+    let begin = Instant::now();
+    while !sessions(&connection).await.is_empty() {
+        assert!(begin.elapsed() < Duration::from_secs(10));
+    }
+}
+
+#[tokio::test]
+async fn a_short_script_gives_its_channel_back() {
+    let Some(server) = Server::start("MaxSessions 2") else {
+        return;
+    };
+    let person = Person::who_types(&[]);
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let terminal = async || connection.terminal(None, SIZE).await;
+    let mut wire = terminal().await.unwrap().0;
+    let time = Duration::from_secs(1);
+    for _ in 0..2 {
+        assert_eq!(
+            connection.short_script("echo a\n", time).await.unwrap(),
+            "a\n"
+        );
+        let begin = Instant::now();
+        let slow = connection.short_script("sleep 2\n", time).await;
+        assert!(slow.is_err() && begin.elapsed() < time * 2);
+        // The server counts the channel until what runs in it has ended.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    // With all channels in use it is refused, and what is open goes on.
+    let _second = terminal().await.unwrap().0;
+    assert!(connection.short_script("echo a\n", time).await.is_err());
+    say(&wire, "echo still$((40 + 2))\r");
+    until(&mut wire, "still42").await;
 }
 
 #[tokio::test]

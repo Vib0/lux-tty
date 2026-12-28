@@ -1,6 +1,7 @@
 //! One pane: its header, and the terminal in it with its keyboard and mouse.
 
 use std::time::Duration;
+use tty_lang::{t, tf};
 
 use rune::{
     Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Tx, WheelEvent, col, el,
@@ -193,7 +194,7 @@ fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -
         .then(|| button("files", &icons::FOLDER, Action::Files));
     let keyboard = (pane.is_desktop() && pane.is_live()).then(|| {
         let key = keys_button(id);
-        icon_button(l, key.clone(), &icons::KEYBOARD, "Keys and clipboard")
+        icon_button(l, key.clone(), &icons::KEYBOARD, t("Keys and clipboard"))
             .size(26.0, 26.0)
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 s.focus_pane(id, tx);
@@ -242,10 +243,10 @@ fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -
                 .min_w(0.0),
         )
         .children(pane.log.as_ref().map(|path| {
-            text("log")
+            text(t("log"))
                 .font(TINY)
                 .color(l.accent)
-                .help(format!("Written to {}", path.display()))
+                .help(tf!("Written to {path}", path = path.display()))
         }));
     let buttons = files
         .into_iter()
@@ -358,7 +359,7 @@ fn over(l: &'static Look, id: PaneId, pane: &Pane, base: El) -> El {
                 .gap(10.0)
                 .child(rune_kit::Spinner::new().build(&l.kit))
                 .child(
-                    text(format!("Connecting to {}", pane.name()))
+                    text(tf!("Connecting to {pane}", pane = pane.name()))
                         .font(BODY)
                         .color(l.muted),
                 ),
@@ -376,7 +377,7 @@ fn over(l: &'static Look, id: PaneId, pane: &Pane, base: El) -> El {
                 .cursor(Cursor::Default)
                 .fill(l.kit.c.layer_02)
                 .child(
-                    text(reason.as_str())
+                    text(t(reason))
                         .font(BODY)
                         .color(l.text)
                         .truncate()
@@ -387,9 +388,9 @@ fn over(l: &'static Look, id: PaneId, pane: &Pane, base: El) -> El {
                     l,
                     id,
                     if pane.host().is_some() {
-                        "Reconnect"
+                        t("Reconnect")
                     } else {
-                        "Restart"
+                        t("Restart")
                     },
                 )),
         ),
@@ -423,10 +424,10 @@ fn over(l: &'static Look, id: PaneId, pane: &Pane, base: El) -> El {
                             row()
                                 .pt(8.0)
                                 .gap(8.0)
-                                .child(again(l, id, "Retry"))
+                                .child(again(l, id, t("Retry")))
                                 .children(pane.host().filter(|h| h.id != HostId(0)).map(|host| {
                                     let host = host.id;
-                                    Button::new("Edit host…")
+                                    Button::new(t("Edit host…"))
                                         .variant(ButtonVariant::Ghost)
                                         .on_press(move |s: &mut Window, tx: &mut Tx| {
                                             s.edit_host(host, tx);
@@ -435,7 +436,7 @@ fn over(l: &'static Look, id: PaneId, pane: &Pane, base: El) -> El {
                                 }))
                                 .children(pane.stranger.as_ref().map(|stranger| {
                                     let host = stranger.host.clone();
-                                    Button::new("Replace the old key…")
+                                    Button::new(t("Replace the old key…"))
                                         .variant(ButtonVariant::Ghost)
                                         .on_press(move |s: &mut Window, tx: &mut Tx| {
                                             s.show(Dialog::forget_key(id, &host), tx);
@@ -692,11 +693,16 @@ impl Window {
                 if self.before_key(id, &press) {
                     return true;
                 }
+                let panes = self.typed_into(id);
                 // Each turns the key into what its own program asked for.
-                for id in self.typed_into(id) {
-                    if let Some(session) = self.session(id) {
+                for id in &panes {
+                    if let Some(session) = self.session(*id) {
                         session.key(press.clone());
                     }
+                }
+                let ends = press.mods.ctrl && press.key == tty_ghostty::Key::Char('d');
+                if ends || press.key == tty_ghostty::Key::Enter {
+                    self.look_after_line(&panes);
                 }
             }
             None => return false,
@@ -827,11 +833,11 @@ impl Window {
     pub fn visit(&mut self, url: &str, tx: &mut Tx) {
         let opened = tx.open_url_then(url, |s: &mut Window, opened, _| {
             if let Err(e) = opened {
-                s.say(format!("The link did not open: {e}"));
+                s.say(tf!("The link did not open: {e}", e));
             }
         });
         if let Err(e) = opened {
-            self.say(format!("The link did not open: {e}"));
+            self.say(tf!("The link did not open: {e}", e));
         }
     }
 

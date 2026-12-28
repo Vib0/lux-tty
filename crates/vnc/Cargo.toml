@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+tty-lang = { path = "../lang" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 # Pinned: it reads what servers send, so a new version is worth a look at what changed.
 vnc-rs = "=0.6.1"

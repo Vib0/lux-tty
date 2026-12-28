@@ -1,6 +1,7 @@
 //! Tags of hosts, as the list of hosts describes them: a name, a colour, and how careful to be.
 
 use serde::Serialize;
+use tty_lang::{t, tf};
 
 use crate::hides;
 use crate::hosts::{Host, HostId, Library};
@@ -35,14 +36,14 @@ impl TagColor {
 
     pub fn name(self) -> &'static str {
         match self {
-            TagColor::Red => "Red",
-            TagColor::Orange => "Orange",
-            TagColor::Yellow => "Yellow",
-            TagColor::Green => "Green",
-            TagColor::Teal => "Teal",
-            TagColor::Blue => "Blue",
-            TagColor::Purple => "Purple",
-            TagColor::Gray => "Gray",
+            TagColor::Red => t("Red"),
+            TagColor::Orange => t("Orange"),
+            TagColor::Yellow => t("Yellow"),
+            TagColor::Green => t("Green"),
+            TagColor::Teal => t("Teal"),
+            TagColor::Blue => t("Blue"),
+            TagColor::Purple => t("Purple"),
+            TagColor::Gray => t("Gray"),
         }
     }
 }
@@ -264,10 +265,10 @@ impl Library {
         for (_, tag) in edits {
             let name = clean_tag(&tag.name);
             if name.is_empty() {
-                return Err("Tag name required".into());
+                return Err(t("Tag name required").into());
             }
             if tags.iter().any(|t| t.is_called(&name)) {
-                return Err(format!("Duplicate tag name {name}"));
+                return Err(tf!("Duplicate tag name {name}", name));
             }
             tags.push(Tag {
                 name,

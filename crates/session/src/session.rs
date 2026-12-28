@@ -2,6 +2,7 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
+use tty_lang::t;
 
 use tokio::sync::{Notify, mpsc};
 use tty_ghostty::{Event, KeyPress, MouseEvent, Screen, Scroll, Select, Terminal, Theme};
@@ -94,7 +95,7 @@ impl Session {
             .spawn(move || {
                 let Some(mut terminal) = Terminal::new(size.cols, size.rows, &theme) else {
                     notify(Update::Ended(End::Lost(
-                        "The terminal could not start".into(),
+                        t("The terminal could not start").into(),
                     )));
                     return;
                 };
@@ -321,7 +322,7 @@ impl Worker {
     /// Feeds what has arrived, for up to [`BATCH`]. False when the program ended.
     fn output(&mut self, first: Option<FromProgram>) -> bool {
         let start = Instant::now();
-        let mut next = first.unwrap_or(FromProgram::Ended(End::Lost("Disconnected".into())));
+        let mut next = first.unwrap_or(FromProgram::Ended(End::Lost(t("Disconnected").into())));
         loop {
             match next {
                 FromProgram::Output(bytes) => {

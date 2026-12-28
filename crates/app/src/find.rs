@@ -2,6 +2,7 @@
 
 use rune::{El, Key, KeyEvent, TextEdit, Tx, el};
 use rune_kit::{FindBar, FindBarAppearance};
+use tty_lang::t;
 
 use crate::layout::PaneId;
 use crate::look::Look;
@@ -80,7 +81,7 @@ pub fn bar(l: &'static Look, id: PaneId, pane: &Pane) -> Option<El> {
         .on_key(move |s: &mut Window, event, _| s.search_key(id, event))
         .on_close(move |s: &mut Window, tx| s.close_search(id, tx));
     if found.too_many {
-        bar = bar.status_text("Too many matches");
+        bar = bar.status_text(t("Too many matches"));
     }
     let bar = bar.build(&l.kit).key(key(id));
     let place = el().pin(None, Some(8.0), Some(14.0), None);

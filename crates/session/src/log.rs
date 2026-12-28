@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use tty_lang::t;
 
 /// What a program prints, as plain text in a file.
 ///
@@ -64,7 +65,9 @@ impl Log {
                 Err(e) => return Err(e),
             }
         }
-        Err(io::Error::other("there are too many logs with this name"))
+        Err(io::Error::other(t(
+            "there are too many logs with this name",
+        )))
     }
 
     pub fn path(&self) -> &Path {

@@ -2,6 +2,7 @@
 //! whether it is a host, a folder or a login. Passwords, encrypted or not, are never read.
 
 use std::collections::HashMap;
+use tty_lang::{later, t};
 
 use roxmltree::Node;
 
@@ -9,7 +10,8 @@ use super::Imported;
 use super::xml::{account, children};
 use crate::hosts::{Host, Protocol};
 
-pub(super) const LOCKED: &str = "No readable entries. Re-export without password or master key";
+pub(super) const LOCKED: &str =
+    later("No readable entries. Re-export without password or master key");
 
 /// The text of the element at the end of `path`, or nothing.
 fn text<'a>(node: Node<'a, '_>, path: &[&str]) -> &'a str {
@@ -131,7 +133,7 @@ pub(super) fn rdm(root: Node) -> Result<Imported, String> {
         .filter(|n| n.has_tag_name("Connection"))
         .collect();
     if entries.is_empty() {
-        return Err(LOCKED.into());
+        return Err(t(LOCKED).into());
     }
     let by_id: ById = entries
         .iter()
@@ -159,7 +161,7 @@ pub(super) fn rdm(root: Node) -> Result<Imported, String> {
                 Some(jumps) => host.jump = jumps,
                 // Without it the host may not be reachable, or be another one.
                 None => {
-                    out.ignored.insert("the SSH gateway");
+                    out.ignored.insert(t("the SSH gateway"));
                 }
             }
         }

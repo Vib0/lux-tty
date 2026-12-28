@@ -1,6 +1,7 @@
 //! Which key does what. The settings only have what was changed, the rest is the table here.
 
 use std::collections::BTreeMap;
+use tty_lang::{later, t};
 
 use rune::{Key, KeyEvent};
 
@@ -186,7 +187,7 @@ impl Chord {
             return None;
         }
         if self.key == Name::Named("escape") {
-            return Some("Esc is reserved");
+            return Some(t("Esc is reserved"));
         }
         match mac {
             true => self.refusal_on_mac(),
@@ -200,29 +201,35 @@ impl Chord {
             return None;
         }
         if !self.cmd {
-            return Some("Requires ⌘");
+            return Some(t("Requires ⌘"));
         }
         let plain = !self.ctrl && !self.alt && !self.shift;
         match self.key {
-            _ if tab || self.key == Name::Named("space") => Some("Used by macOS"),
-            Name::Char('q' | 'h' | 'm' | '`') if !self.ctrl && !self.shift => Some("Used by macOS"),
-            Name::Char('c' | 'v' | 'x' | 'a' | 'z' | 's') if plain => Some("Used for editing"),
-            Name::Char('1'..='9') if plain => Some("Used by Go to tab"),
+            _ if tab || self.key == Name::Named("space") => Some(t("Used by macOS")),
+            Name::Char('q' | 'h' | 'm' | '`') if !self.ctrl && !self.shift => {
+                Some(t("Used by macOS"))
+            }
+            Name::Char('c' | 'v' | 'x' | 'a' | 'z' | 's') if plain => Some(t("Used for editing")),
+            Name::Char('1'..='9') if plain => Some(t("Used by Go to tab")),
             _ => None,
         }
     }
 
     fn refusal_elsewhere(self) -> Option<&'static str> {
-        const TERMINAL: &str = "Used by terminal programs";
-        const SYSTEM: &str = "Used by the system";
+        const TERMINAL: &str = later("Used by terminal programs");
+        const SYSTEM: &str = later("Used by the system");
         match self.key {
-            Name::Function(4) if self.alt => return Some(SYSTEM),
-            Name::Named("tab") if self.alt => return Some(SYSTEM),
-            Name::Named("delete") if self.ctrl && self.alt => return Some(SYSTEM),
+            Name::Function(4) if self.alt => return Some(t(SYSTEM)),
+            Name::Named("tab") if self.alt => return Some(t(SYSTEM)),
+            Name::Named("delete") if self.ctrl && self.alt => return Some(t(SYSTEM)),
             _ => {}
         }
         if !self.ctrl {
-            return Some(if self.alt { TERMINAL } else { "Requires Ctrl" });
+            return Some(if self.alt {
+                t(TERMINAL)
+            } else {
+                t("Requires Ctrl")
+            });
         }
         if self.alt {
             return None;
@@ -236,7 +243,7 @@ impl Chord {
                 Name::Named(name) => !matches!(name, "tab" | "pageup" | "pagedown"),
                 Name::Function(_) => false,
             };
-        (undo || code).then_some(TERMINAL)
+        (undo || code).then(|| t(TERMINAL))
     }
 }
 
@@ -246,7 +253,7 @@ type Line = (Action, &'static str, &'static str, &'static str);
 
 pub const GROUPS: &[(&str, &[Line])] = &[
     (
-        "Tabs and panes",
+        later("Tabs and panes"),
         &[
             (Action::NewTerminal, "new-terminal", "ctrl+shift+t", "cmd+t"),
             (Action::CloseTab, "close-tab", "", ""),
@@ -294,7 +301,7 @@ pub const GROUPS: &[(&str, &[Line])] = &[
         ],
     ),
     (
-        "Terminal",
+        later("Terminal"),
         &[
             (Action::Copy, "copy", "ctrl+shift+c", "cmd+c"),
             (Action::Paste, "paste", "ctrl+shift+v", "cmd+v"),
@@ -320,7 +327,7 @@ pub const GROUPS: &[(&str, &[Line])] = &[
         ],
     ),
     (
-        "Hosts and files",
+        later("Hosts and files"),
         &[
             (Action::NewHost, "new-host", "ctrl+shift+n", "cmd+n"),
             (Action::NewFolder, "new-folder", "", ""),
@@ -331,7 +338,7 @@ pub const GROUPS: &[(&str, &[Line])] = &[
         ],
     ),
     (
-        "General",
+        later("General"),
         &[
             (Action::Palette, "search", "ctrl+shift+p", "shift+cmd+p"),
             (Action::Settings, "settings", "ctrl+,", "cmd+,"),

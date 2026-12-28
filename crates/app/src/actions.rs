@@ -2,6 +2,7 @@
 
 use rune::Tx;
 use tty_core::Appearance;
+use tty_lang::{later, t};
 
 use crate::dialogs::Dialog;
 use crate::keys::MAC;
@@ -109,57 +110,62 @@ impl Action {
     ];
 
     pub fn name(self) -> &'static str {
+        t(self.english())
+    }
+
+    /// The same in English, which it can be searched by in every language.
+    pub fn english(self) -> &'static str {
         match self {
-            Action::Palette => "Search",
-            Action::NewTerminal => "New terminal",
-            Action::Shell(_) => "Open shell",
-            Action::NewHost => "New host…",
-            Action::NewFolder => "New folder…",
-            Action::Import => "Import file…",
-            Action::ImportPutty => "Import from PuTTY",
-            Action::Export => "Export hosts as a table…",
-            Action::ExportSetup => "Export backup…",
-            Action::Beside => "Connect selected hosts side by side",
-            Action::Commands => "Saved commands…",
-            Action::Versions => "Earlier file versions…",
-            Action::Log => "Start or stop session log",
-            Action::ImportSshConfig => "Import SSH config",
-            Action::SplitRight => "Split right",
-            Action::SplitDown => "Split down",
-            Action::ClosePane => "Close pane",
-            Action::CloseTab => "Close tab",
-            Action::Reconnect => "Reconnect",
-            Action::Together => "Broadcast input",
-            Action::Gather => "Tile all sessions",
-            Action::Scatter => "Sessions to separate tabs",
-            Action::Find => "Find in output…",
-            Action::Files => "Toggle files/hosts",
-            Action::Disks => "Disks",
-            Action::Ports => "Forward ports…",
-            Action::Sidebar => "Toggle sidebar",
-            Action::NextTab => "Next tab",
-            Action::LastTab => "Previous tab",
-            Action::Tab(_) => "Go to tab",
-            Action::Go(_) => "Go to pane",
-            Action::Copy => "Copy",
-            Action::Paste => "Paste",
-            Action::SelectAll => "Select all",
-            Action::SendDelete => "Send Ctrl+Alt+Del",
-            Action::Bigger => "Larger text",
-            Action::Smaller => "Smaller text",
-            Action::NormalSize => "Reset text size",
-            Action::Font => "Terminal font…",
-            Action::Settings => "Settings…",
-            Action::Hotkeys => "Hotkeys…",
-            Action::Updates => "Updates…",
-            Action::Safe => "Password safe…",
-            Action::LockSafe => "Lock password safe",
-            Action::Look(Appearance::System) => "System appearance",
-            Action::Look(Appearance::Light) => "Light appearance",
-            Action::Look(Appearance::Dark) => "Dark appearance",
-            Action::Theme => "Theme…",
-            Action::EditTheme => "Edit theme…",
-            Action::ImportTheme => "Import a Ghostty theme…",
+            Action::Palette => later("Search"),
+            Action::NewTerminal => later("New terminal"),
+            Action::Shell(_) => later("Open shell"),
+            Action::NewHost => later("New host…"),
+            Action::NewFolder => later("New folder…"),
+            Action::Import => later("Import file…"),
+            Action::ImportPutty => later("Import from PuTTY"),
+            Action::Export => later("Export hosts as a table…"),
+            Action::ExportSetup => later("Export backup…"),
+            Action::Beside => later("Connect selected hosts side by side"),
+            Action::Commands => later("Saved commands…"),
+            Action::Versions => later("Earlier file versions…"),
+            Action::Log => later("Start or stop session log"),
+            Action::ImportSshConfig => later("Import SSH config"),
+            Action::SplitRight => later("Split right"),
+            Action::SplitDown => later("Split down"),
+            Action::ClosePane => later("Close pane"),
+            Action::CloseTab => later("Close tab"),
+            Action::Reconnect => later("Reconnect"),
+            Action::Together => later("Broadcast input"),
+            Action::Gather => later("Tile all sessions"),
+            Action::Scatter => later("Sessions to separate tabs"),
+            Action::Find => later("Find in output…"),
+            Action::Files => later("Toggle files/hosts"),
+            Action::Disks => later("Disks"),
+            Action::Ports => later("Forward ports…"),
+            Action::Sidebar => later("Toggle sidebar"),
+            Action::NextTab => later("Next tab"),
+            Action::LastTab => later("Previous tab"),
+            Action::Tab(_) => later("Go to tab"),
+            Action::Go(_) => later("Go to pane"),
+            Action::Copy => later("Copy"),
+            Action::Paste => later("Paste"),
+            Action::SelectAll => later("Select all"),
+            Action::SendDelete => later("Send Ctrl+Alt+Del"),
+            Action::Bigger => later("Larger text"),
+            Action::Smaller => later("Smaller text"),
+            Action::NormalSize => later("Reset text size"),
+            Action::Font => later("Terminal font…"),
+            Action::Settings => later("Settings…"),
+            Action::Hotkeys => later("Hotkeys…"),
+            Action::Updates => later("Updates…"),
+            Action::Safe => later("Password safe…"),
+            Action::LockSafe => later("Lock password safe"),
+            Action::Look(Appearance::System) => later("System appearance"),
+            Action::Look(Appearance::Light) => later("Light appearance"),
+            Action::Look(Appearance::Dark) => later("Dark appearance"),
+            Action::Theme => later("Theme…"),
+            Action::EditTheme => later("Edit theme…"),
+            Action::ImportTheme => later("Import a Ghostty theme…"),
         }
     }
 }
@@ -239,7 +245,7 @@ impl Window {
                     self.toggle_log(id);
                 }
             }
-            Action::Log => self.say("No open terminal"),
+            Action::Log => self.say(t("No open terminal")),
             Action::ImportSshConfig => self.import_ssh_config(tx),
             Action::SplitRight => self.split(true, tx),
             Action::SplitDown => self.split(false, tx),
@@ -277,6 +283,7 @@ impl Window {
             Action::Sidebar => {
                 self.settings.sidebar_open = !self.settings.sidebar_open;
                 self.save_settings();
+                self.look_in_sight();
                 if let Some(id) = self.files_pane() {
                     self.look_for_root(id);
                 }

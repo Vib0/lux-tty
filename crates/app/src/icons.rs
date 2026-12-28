@@ -206,6 +206,10 @@ pub static GRID: Icon = icon(
     "layout-grid",
     r#"<rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="3" y="3" rx="1" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="14" y="3" rx="1" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="14" y="14" rx="1" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="3" y="14" rx="1" />"#,
 );
+pub static WINDOW: Icon = icon(
+    "app-window",
+    r#"<rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" x="2" y="4" width="20" height="16" rx="2" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M10 4v4" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M2 8h20" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M6 4v4" />"#,
+);
 /// The marks of hosts, apart in shape and not only in colour. These are the app's own.
 pub static TAG: Icon = icon(
     "tag",

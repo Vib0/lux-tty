@@ -2,6 +2,7 @@
 //! Desktop Connection Manager, and Devolutions' one, which `rdm.rs` reads.
 
 use roxmltree::{Document, Node};
+use tty_lang::{t, tf};
 
 use super::Imported;
 use crate::hosts::{Host, Protocol};
@@ -11,7 +12,7 @@ const DEEPEST: usize = 32;
 
 pub(super) fn xml(text: &str) -> Result<Imported, String> {
     // It refuses entities, so a small file can't grow into a huge one.
-    let document = Document::parse(text).map_err(|e| format!("File is damaged. {e}"))?;
+    let document = Document::parse(text).map_err(|e| tf!("File is damaged. {e}", e))?;
     let root = document.root_element();
     let mut out = Imported::default();
     match root.tag_name().name() {
@@ -40,7 +41,7 @@ pub(super) fn xml(text: &str) -> Result<Imported, String> {
                 rdcman(node, "", 0, &mut out);
             }
         }
-        _ => return Err("No sessions in file".into()),
+        _ => return Err(t("No sessions in file").into()),
     }
     Ok(out)
 }

@@ -4,6 +4,7 @@
 
 use std::process::Command;
 use std::sync::Arc;
+use tty_lang::{later, t, tf};
 
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{AppHandle, Color, El, NativeView, NativeViewId, Tx, el, row};
@@ -58,11 +59,11 @@ impl Fault {
     fn explain(self) -> (String, String) {
         match self {
             Fault::Cancelled => explain(&tty_ssh::Error::Cancelled),
-            Fault::NoStart(e) => ("Remote Desktop did not start".into(), format!("{e}.")),
+            Fault::NoStart(e) => (t("Remote Desktop did not start").into(), tf!("{e}.", e)),
             Fault::Ended(end) if codes::WRONG.contains(&end.code) => {
-                ("Not signed in".into(), reason(end))
+                (t("Not signed in").into(), reason(end))
             }
-            Fault::Ended(end) => ("No desktop".into(), reason(end)),
+            Fault::Ended(end) => (t("No desktop").into(), reason(end)),
         }
     }
 }
@@ -70,8 +71,8 @@ impl Fault {
 /// What Windows says about the end, or something plain.
 fn reason(end: End) -> String {
     match end.words.trim() {
-        _ if codes::USUAL.contains(&end.code) => "Disconnected".into(),
-        "" => format!("Remote Desktop ended with code {}", end.code),
+        _ if codes::USUAL.contains(&end.code) => t("Disconnected").into(),
+        "" => tf!("Remote Desktop ended with code {code}", code = end.code),
         words => words.to_owned(),
     }
 }
@@ -107,6 +108,7 @@ impl<A: Fn(Ask) + Clone + Send + Sync + 'static> Call<A> {
             let program = std::env::current_exe().map_err(Fault::NoStart)?;
             let mut command = Command::new(program);
             command.arg(ARGUMENT);
+            command.env(tty_lang::VARIABLE, tty_lang::language().tag());
             let desktop = Desktop::start(command, to, news).map_err(Fault::NoStart)?;
             let end = loop {
                 match told.recv().await {
@@ -123,8 +125,8 @@ impl<A: Fn(Ask) + Clone + Send + Sync + 'static> Call<A> {
                 return Err(Fault::Ended(end));
             }
             note = match saved {
-                true => SAVED_WRONG.into(),
-                false => "The user or the password is wrong.".into(),
+                true => t(SAVED_WRONG).into(),
+                false => t("The user or the password is wrong.").into(),
             };
         }
         Err(Fault::Cancelled)
@@ -147,10 +149,10 @@ impl<A: Fn(Ask) + Clone + Send + Sync + 'static> Call<A> {
                 return Ok((!saved.typed, saved));
             }
         }
-        let title = format!("Sign in to {}", self.host.title());
+        let title = tf!("Sign in to {host}", host = self.host.title());
         // The window asks for the user along with it.
         let field = Field {
-            label: "Password".into(),
+            label: t("Password").into(),
             visible: false,
         };
         let whose = Box::new(Whose {
@@ -196,12 +198,12 @@ impl Window {
             (host.own_clipboard, host.scaled) = (now.own_clipboard, now.scaled);
         }
         if let Err(reason) = host.check() {
-            return self.fail(id, "Can't connect".into(), reason.into());
+            return self.fail(id, t("Can't connect").into(), reason.into());
         }
         let view = NativeView::new();
         let Some(parent) = window_of(&view) else {
-            let why = "No window available.";
-            return self.fail(id, "Remote Desktop did not start".into(), why.into());
+            let why = t("No window available.");
+            return self.fail(id, t("Remote Desktop did not start").into(), why.into());
         };
         let (scale, back) = (self.scale, bytes(self.look().pane));
         let Some(pane) = self.panes.get_mut(&id) else {
@@ -286,7 +288,7 @@ impl Window {
                 remote.scaled = true;
                 if self.is_shown(id) {
                     self.say(
-                        "Resize needs a reconnect here, so the picture is scaled. Toggle in the pane header",
+                        t("Resize needs a reconnect here, so the picture is scaled. Toggle in the pane header"),
                     );
                 }
             }
@@ -408,8 +410,8 @@ impl Window {
     pub fn say_clipboard(&mut self) {
         let shared = self.focused_pane().and_then(Pane::host);
         self.say(match shared.is_some_and(|h| !h.own_clipboard) {
-            true => "Clipboard shared. Copy and paste inside the desktop",
-            false => "Clipboard not shared. Change in the pane header",
+            true => t("Clipboard shared. Copy and paste inside the desktop"),
+            false => t("Clipboard not shared. Change in the pane header"),
         });
     }
 }
@@ -482,8 +484,8 @@ pub fn buttons(l: &'static Look, id: PaneId, pane: &Pane) -> Option<[El; 4]> {
         icon_toggle(l, format!("{name}-{}", id.0), symbol, help, on).size(26.0, 26.0)
     };
     let (symbol, help) = match shared {
-        true => (&icons::CLIPBOARD_CHECK, "Clipboard is shared"),
-        false => (&icons::CLIPBOARD_X, "Clipboard is not shared"),
+        true => (&icons::CLIPBOARD_CHECK, t("Clipboard is shared")),
+        false => (&icons::CLIPBOARD_X, t("Clipboard is not shared")),
     };
     let clipboard =
         button("clipboard", symbol, shared, help).on_press(move |s: &mut Window, tx: &mut Tx| {
@@ -496,15 +498,15 @@ pub fn buttons(l: &'static Look, id: PaneId, pane: &Pane) -> Option<[El; 4]> {
     // One switch: the desktop takes the pane's size, or the picture is only scaled to it.
     let scaled = remote.scaled;
     let dynamic = match scaled {
-        true => "Dynamic resolution: off",
-        false => "Dynamic resolution: on",
+        true => t("Dynamic resolution: off"),
+        false => t("Dynamic resolution: on"),
     };
     let dynamic = button("dynamic", &icons::SCALING, !scaled, dynamic)
         .on_press(move |s: &mut Window, tx: &mut Tx| s.size_remote(id, !scaled, tx));
-    let fit = "Resize now";
+    let fit = t("Resize now");
     let fit = button("fit", &icons::REFRESH_CW, false, fit)
         .on_press(move |s: &mut Window, tx: &mut Tx| s.fit_remote(id, tx));
-    let full = "Full screen (exit via the top bar)";
+    let full = t("Full screen (exit via the top bar)");
     let full =
         button("full", &icons::EXPAND, false, full).on_press(move |s: &mut Window, tx: &mut Tx| {
             s.focus_pane(id, tx);
@@ -515,7 +517,7 @@ pub fn buttons(l: &'static Look, id: PaneId, pane: &Pane) -> Option<[El; 4]> {
 
 /// What the host's dialog says about the clipboard.
 pub const CLIPBOARD: &str =
-    "The remote computer can read the local clipboard, including passwords.";
+    later("The remote computer can read the local clipboard, including passwords.");
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn address(host: &Host) -> String {
@@ -543,16 +545,16 @@ pub fn open(host: &Host, saved: Option<Saved>) -> Result<Option<String>, String>
     if let Some(Saved { user, password, .. }) = saved {
         lent = tty_safe::lend(&host.address, &user, &password).map_err(|e| e.to_string())?;
         if lent.is_none() {
-            note = Some(format!(
-                "Windows uses its own stored password for {}",
-                host.title()
+            note = Some(tf!(
+                "Windows uses its own stored password for {host}",
+                host = host.title()
             ));
         }
     }
     let started = std::process::Command::new(program)
         .arg(address(host))
         .spawn();
-    let mut desktop = started.map_err(|e| format!("Remote Desktop did not start. {e}"))?;
+    let mut desktop = started.map_err(|e| tf!("Remote Desktop did not start. {e}", e))?;
     if let Some(lent) = lent {
         std::thread::spawn(move || {
             let begin = Instant::now();
@@ -567,7 +569,7 @@ pub fn open(host: &Host, saved: Option<Saved>) -> Result<Option<String>, String>
 
 #[cfg(not(windows))]
 pub fn open(_: &Host, _: Option<Saved>) -> Result<Option<String>, String> {
-    Err("Remote Desktop requires Windows".into())
+    Err(t("Remote Desktop requires Windows").into())
 }
 
 #[cfg(test)]

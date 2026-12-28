@@ -56,9 +56,12 @@
 <h1 id="containers-and-startup-commands">Containers and startup commands</h1>
 <h2 id="what-runs-on-a-host">What runs on a host</h2>
 <p>After you connect, Proxmox containers and VMs and Podman and Docker containers are listed under the host. Double click one for a terminal.</p>
-<p>To find them, Lux reads <code>/etc/os-release</code> and the Proxmox guest configuration and runs <code>pveversion</code>, <code>pvesh get /cluster/resources</code>, <code>podman ps -a</code> and <code>docker ps -a</code>. It changes nothing and never uses sudo, so your user needs the rights for these commands.</p>
+<p>Running tmux, GNU screen and herdr sessions of your user are listed there too. Double click one to attach to it in a new tab, or to go to the tab that already is; others stay attached. The tab's files are the host's.</p>
+<p>The same is below the files of a connected host, in the groups "Sessions" and "Containers". Press a group to fold it. Stopped containers show there while the list is short, and a low window hides it.</p>
+<p>To find them, Lux reads <code>/etc/os-release</code> and the Proxmox guest configuration and runs <code>pveversion</code>, <code>pvesh get /cluster/resources</code>, <code>podman ps -a</code>, <code>docker ps -a</code>, <code>tmux list-sessions</code>, <code>screen -ls</code> and <code>herdr session list</code>. It changes nothing of yours and never uses sudo, so your user needs the rights for these commands.</p>
+<p>The list is kept for the next start. While a host is connected, Lux updates it by itself: after Enter or Ctrl+D in a terminal, when the list comes into sight, when the window comes to the front, and when a session's tab ends. Sessions are checked at most every 5 seconds, containers and VMs every 20 seconds. A command that was refused is tried again after 5 minutes, and a server that doesn't answer is left alone for a minute or longer. "Refresh" in the menu of an entry checks at once.</p>
 <ul>
-<li>"Detect containers and VMs" in Settings turns this off. The same entry in a host's menu still runs it once.</li>
+<li>"Detect containers and VMs" in Settings turns all of this off. The same entry in a host's menu still runs it once.</li>
 <li>"Detect at every start" in a host's menu signs in at each start without opening a terminal. It never prompts: the host key must be known already, and it waits while the password safe is locked.</li>
 <li>"Save to hosts…" saves a guest as a host.</li>
 </ul>

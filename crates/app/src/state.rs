@@ -5,13 +5,14 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tty_lang::{t, tf};
 
 use rune::{AppHandle, MagnifyEvent, NativeView, TextEdit, Tx};
 use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 use tty_core::{
-    Appearance, Finds, Guest, Host, HostId, Library, NAME, Paths, Protocol, Settings, Shared,
-    StoreError, Tag,
+    Appearance, Finds, Guest, Host, HostId, Library, MuxSession, NAME, Paths, Protocol, Settings,
+    Shared, StoreError, Tag,
 };
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
@@ -28,6 +29,7 @@ use crate::files::FilesPanel;
 use crate::identity::Waiting;
 use crate::layout::{Layout, PaneId};
 use crate::look::{Look, TERM_PAD};
+use crate::pace::Pace;
 use crate::palette::Palette;
 use crate::place::Place;
 use crate::rdp::Remote;
@@ -104,6 +106,8 @@ pub enum Source {
     Remote(Box<Host>),
     /// A container or virtual machine on a host.
     Guest(Box<Host>, Box<Guest>),
+    /// A tmux or herdr session on a host.
+    Mux(Box<Host>, Box<MuxSession>),
     /// A desktop, over VNC or Remote Desktop.
     Desktop(Box<Host>),
     /// A file being edited, by name.
@@ -239,6 +243,7 @@ impl Pane {
             Source::Local(shell) => &shell.name,
             Source::Remote(host) | Source::Desktop(host) => host.title(),
             Source::Guest(_, guest) => &guest.name,
+            Source::Mux(_, session) => &session.name,
             Source::File(name) => name,
         }
     }
@@ -250,9 +255,10 @@ impl Pane {
                 host.target()
             }
             Source::Guest(host, _) => match user_in(&self.title) {
-                Some(user) if user != "root" => format!("{user} on {}", host.title()),
-                _ => format!("on {}", host.title()),
+                Some(user) if user != "root" => tf!("{user} on {host}", user, host = host.title()),
+                _ => tf!("on {host}", host = host.title()),
             },
+            Source::Mux(host, _) if self.title.is_empty() => tf!("on {host}", host = host.title()),
             Source::Desktop(host) => crate::desktop::describe(host),
             _ if !self.title.is_empty() => self.title.clone(),
             _ => self.directory.clone(),
@@ -283,7 +289,10 @@ impl Pane {
     pub fn host(&self) -> Option<&Host> {
         match &self.source {
             Source::Local(_) | Source::File(_) => None,
-            Source::Remote(host) | Source::Guest(host, _) | Source::Desktop(host) => Some(host),
+            Source::Remote(host)
+            | Source::Guest(host, _)
+            | Source::Mux(host, _)
+            | Source::Desktop(host) => Some(host),
         }
     }
 
@@ -356,7 +365,7 @@ impl Pane {
     /// Whether it is of a kind that has files, rather than a virtual machine or this computer.
     fn reaches_files(&self) -> bool {
         match &self.source {
-            Source::Remote(_) => true,
+            Source::Remote(_) | Source::Mux(..) => true,
             Source::Guest(_, guest) => guest.inside().is_some(),
             Source::Local(_) | Source::File(_) | Source::Desktop(_) => false,
         }
@@ -424,8 +433,8 @@ pub struct Window {
     pub finds: Finds,
     /// Which hosts answer.
     pub checks: Checks,
-    /// Hosts being looked at.
-    pub looking: BTreeSet<HostId>,
+    /// When each host is looked at again.
+    pub paces: BTreeMap<HostId, Pace>,
     /// The host whose next look was asked for, so its result is said.
     pub look_loud: Option<HostId>,
     pub safe: Keeper,
@@ -492,7 +501,7 @@ impl Window {
             places: Vec::new(),
             finds: Finds::default(),
             checks: Checks::default(),
-            looking: BTreeSet::new(),
+            paces: BTreeMap::new(),
             look_loud: None,
             safe: Keeper::at(safe),
             updates: Updates::at(login),
@@ -556,13 +565,13 @@ impl Window {
                     let broken = matches!(e, StoreError::Parse(..));
                     let kept = broken.then(|| file.set_aside().ok()).flatten();
                     let words = match kept {
-                        Some(kept) => format!(
-                            "Default settings loaded. Old file kept as {}.",
-                            kept.display()
+                        Some(kept) => tf!(
+                            "Default settings loaded. Old file kept as {kept}.",
+                            kept = kept.display()
                         ),
-                        None => "Changes are not saved until it can be read.".into(),
+                        None => t("Changes are not saved until it can be read.").into(),
                     };
-                    let title = "The settings can't be read";
+                    let title = t("The settings can't be read");
                     let dialog = Dialog::message(title, words).with_quote(e.to_string());
                     self.dialog = Some(dialog);
                 }
@@ -574,8 +583,8 @@ impl Window {
                 Ok(library) => self.library = library.unwrap_or_default(),
                 Err(e) => {
                     let words =
-                        "Changes are not saved until the file is fixed. Hosts are still in it.";
-                    let dialog = Dialog::message("The host list can't be read", words.into());
+                        t("Changes are not saved until the file is fixed. Hosts are still in it.");
+                    let dialog = Dialog::message(t("The host list can't be read"), words.into());
                     self.later.extend(self.dialog.take());
                     self.dialog = Some(dialog.with_quote(e.to_string()));
                 }
@@ -586,10 +595,12 @@ impl Window {
         let problems = self.library.problems();
         if !problems.is_empty() {
             let title = match problems.len() {
-                1 => "1 host was left out".to_owned(),
-                n => format!("{n} hosts were left out"),
+                1 => t("1 host was left out").to_owned(),
+                n => tf!("{n} hosts were left out", n),
             };
-            let words = "Invalid value in the file. Skipped entries stay in the file and return once fixed.";
+            let words = t(
+                "Invalid value in the file. Skipped entries stay in the file and return once fixed.",
+            );
             let dialog = Dialog::message(&title, words.into()).with_quote(problems.join("\n"));
             match self.dialog {
                 Some(_) => self.later.push_back(dialog),
@@ -617,7 +628,7 @@ impl Window {
         match file.load::<Settings>() {
             Ok(Some(settings)) => self.take_settings(settings, tx),
             Ok(None) => {}
-            Err(e) => self.say(format!("The settings can't be read. {}", first_line(&e))),
+            Err(e) => self.say(tf!("The settings can't be read. {e}", e = first_line(&e))),
         }
     }
 
@@ -634,11 +645,11 @@ impl Window {
                 let problems = self.library.problems();
                 let known = before.problems();
                 if let Some(new) = problems.iter().find(|p| !known.contains(p)) {
-                    self.say(format!("Skipped from host list. {new}"));
+                    self.say(tf!("Skipped from host list. {new}", new));
                 }
             }
             Ok(None) => {}
-            Err(e) => self.say(format!("The host list can't be read. {}", first_line(&e))),
+            Err(e) => self.say(tf!("The host list can't be read. {e}", e = first_line(&e))),
         }
     }
 
@@ -654,9 +665,11 @@ impl Window {
             // Rare, as a window looks at the file when it comes to the front.
             Err(StoreError::Changed(_)) => {
                 self.look_at_hosts();
-                self.say("Host list changed in another window. Last change not saved, repeat it");
+                self.say(t(
+                    "Host list changed in another window. Last change not saved, repeat it",
+                ));
             }
-            Err(e) => self.say(format!("The host list was not saved. {e}")),
+            Err(e) => self.say(tf!("The host list was not saved. {e}", e)),
         }
         false
     }
@@ -664,7 +677,7 @@ impl Window {
     pub fn save_finds(&mut self) {
         let Some(paths) = &self.paths else { return };
         if let Err(e) = tty_core::save(&paths.found, &self.finds) {
-            self.say(format!("Saving detected guests failed. {e}"));
+            self.say(tf!("Saving detected guests failed. {e}", e));
         }
     }
 
@@ -685,7 +698,7 @@ impl Window {
             result = file.save(&self.settings);
         }
         if let Err(e) = result {
-            self.say(format!("The settings were not saved. {e}"));
+            self.say(tf!("The settings were not saved. {e}", e));
         }
     }
 
@@ -699,6 +712,7 @@ impl Window {
             sidebar_files: ours.sidebar_files,
             ..theirs
         };
+        self.settle_language();
         if keys_differ {
             self.hotkeys_changed(tx);
         }
@@ -822,6 +836,7 @@ impl Window {
             self.take_screen(id);
         }
         self.show_desktops();
+        self.look_in_sight();
         crate::attached::scroll_to(self, self.tabs[at].id, tx);
         self.title_window(tx);
         self.refocus(tx);
@@ -912,7 +927,7 @@ impl Window {
         };
         let source = pane.source.clone();
         if let Source::File(_) = source {
-            return self.say("File is already open");
+            return self.say(t("File is already open"));
         }
         let new = PaneId(self.id());
         self.panes.insert(new, Pane::new(source));
@@ -993,6 +1008,7 @@ impl Window {
             true => self.after(tab),
             false => shown,
         };
+        self.look_at_end(id);
         self.panes.remove(&id);
         self.close_unused();
         self.safe.forget_typed(id);
@@ -1061,7 +1077,7 @@ impl Window {
             Some(shell) => {
                 self.open_tab(Source::Local(shell), tx);
             }
-            None => self.say("No shell found"),
+            None => self.say(t("No shell found")),
         }
     }
 
@@ -1102,7 +1118,7 @@ impl Window {
             // Without an answer, it was cancelled.
             let Ok(saved) = saved else { return };
             match crate::rdp::open(&host, saved) {
-                Ok(None) => s.say(format!("Opening {} in Remote Desktop", host.title())),
+                Ok(None) => s.say(tf!("Opening {host} in Remote Desktop", host = host.title())),
                 Ok(Some(note)) => s.say(note),
                 Err(reason) => s.say(reason),
             }
@@ -1176,14 +1192,15 @@ impl Window {
         let left = panel.map_or_else(Vec::new, FilesPanel::left);
         if !left.is_empty() {
             let names = crate::files::some_names(&left);
-            return self.say(format!(
-                "Upload interrupted. Partial files: {names}. Removed on next connect"
+            return self.say(tf!(
+                "Upload interrupted. Partial files: {names}. Removed on next connect",
+                names
             ));
         }
         match self.panes.get(&id).map_or(0, Pane::copies) {
             0 => {}
-            1 => self.say("Copy interrupted: connection lost"),
-            n => self.say(format!("{n} copies interrupted: connection lost")),
+            1 => self.say(t("Copy interrupted: connection lost")),
+            n => self.say(tf!("{n} copies interrupted: connection lost", n)),
         }
     }
 
@@ -1214,12 +1231,24 @@ impl Window {
         match source {
             Source::Local(shell) => match spawn_local(&shell, size) {
                 Ok(wire) => self.attach(id, wire),
-                Err(e) => self.fail(id, format!("{} did not start", shell.name), e.to_string()),
+                Err(e) => self.fail(
+                    id,
+                    tf!("{shell} did not start", shell = shell.name),
+                    e.to_string(),
+                ),
             },
             Source::Remote(host) => self.connect(id, *host, None, size),
             Source::Guest(host, guest) => match guest.command(&mark(id)) {
                 Ok(command) => self.connect(id, *host, Some(command), size),
-                Err(reason) => self.fail(id, format!("Can't open {}", guest.name), reason),
+                Err(reason) => self.fail(id, tf!("Can't open {guest}", guest = guest.name), reason),
+            },
+            Source::Mux(host, session) => match session.command() {
+                Ok(command) => self.connect(id, *host, Some(command), size),
+                Err(reason) => self.fail(
+                    id,
+                    tf!("Can't open {session}", session = session.name),
+                    reason,
+                ),
             },
             Source::Desktop(host) if host.protocol == Protocol::Rdp => {
                 self.connect_remote(id, *host);
@@ -1243,7 +1272,7 @@ impl Window {
             async move {
                 let opened = server.open().await;
                 let (stream, cookie) = opened.inspect_err(|e| {
-                    let why = format!("X11 unavailable. {e}");
+                    let why = tf!("X11 unavailable. {e}", e);
                     app.update(move |s, _| s.say(why));
                 })?;
                 Ok((Box::new(stream) as Box<dyn Pipe>, cookie))
@@ -1255,7 +1284,7 @@ impl Window {
     fn connect(&mut self, id: PaneId, host: Host, command: Option<String>, size: Size) {
         let route = match self.library.route(&host) {
             Ok(route) => route,
-            Err(reason) => return self.fail(id, "Can't connect".into(), reason),
+            Err(reason) => return self.fail(id, t("Can't connect").into(), reason),
         };
         let Some(known_hosts) = self.known_hosts(id) else {
             return;
@@ -1299,6 +1328,8 @@ impl Window {
                 s.watch_usage();
                 if new || s.look_loud == Some(host.id) {
                     s.look_after_sign_in(&host);
+                } else {
+                    s.look_soon(host.id, Duration::ZERO);
                 }
             }
             Err(e) => {
@@ -1354,8 +1385,8 @@ impl Window {
     pub fn known_hosts(&mut self, id: PaneId) -> Option<PathBuf> {
         let home = std::env::home_dir();
         if home.is_none() {
-            let reason = "Home folder not found (known_hosts)".to_string();
-            self.fail(id, "Can't connect".into(), reason);
+            let reason = t("Home folder not found (known_hosts)").to_string();
+            self.fail(id, t("Can't connect").into(), reason);
         }
         home.map(|h| h.join(".ssh").join("known_hosts"))
     }
@@ -1402,8 +1433,8 @@ impl Window {
             task.abort();
         }
         self.settle_typed(id, false, tx);
-        let why = "The server needs an interactive sign-in. Connect again to start it.";
-        self.fail(id, "Not reconnected".into(), why.into());
+        let why = t("The server needs an interactive sign-in. Connect again to start it.");
+        self.fail(id, t("Not reconnected").into(), why.into());
     }
 
     /// Connects a pane, unless it is closed or started again meanwhile.
@@ -1464,7 +1495,7 @@ impl Window {
                     self.start_log(id);
                 }
             }
-            Err(e) => self.fail(id, "The terminal did not start".into(), e.to_string()),
+            Err(e) => self.fail(id, t("The terminal did not start").into(), e.to_string()),
         }
     }
 
@@ -1489,7 +1520,7 @@ impl Window {
                 if let Some(pane) = self.panes.get_mut(&id) {
                     pane.log = None;
                 }
-                self.say(format!("The log ended. {reason}"));
+                self.say(tf!("The log ended. {reason}", reason));
             }
             Update::Program(event) => return self.program_event(id, event, tx),
             Update::Copied(text) => tx.copy(text),
@@ -1506,6 +1537,7 @@ impl Window {
                     self.tell_of_copies(id);
                 }
                 let files = self.keeps_files(id);
+                self.look_at_end(id);
                 if let Some(pane) = self.panes.get_mut(&id) {
                     // One that ends at once did not get going, which is worth seeing.
                     let ran = pane
@@ -1531,8 +1563,8 @@ impl Window {
                     pane.run = Run::Ended(match end {
                         End::Exited(0) if ran && files => crate::attached::ENDED.into(),
                         End::Exited(0) if ran => crate::attached::COPYING.into(),
-                        End::Exited(0) => "Ended right after it started".into(),
-                        End::Exited(code) => format!("Ended with code {code}"),
+                        End::Exited(0) => t("Ended right after it started").into(),
+                        End::Exited(code) => tf!("Ended with code {code}", code),
                         End::Lost(reason) => reason,
                     });
                 }
@@ -1578,7 +1610,7 @@ impl Window {
             Event::Clipboard(text) => {
                 if self.focused() == Some(id) && !text.is_empty() {
                     tx.copy(text);
-                    self.say("Terminal program wrote to the clipboard");
+                    self.say(t("Terminal program wrote to the clipboard"));
                 }
                 true
             }
@@ -1650,10 +1682,14 @@ impl Window {
         if size != was {
             let normal = size == tty_core::Settings::default().font_size;
             self.say(match normal {
-                true => format!("Text size {size:.0}, the normal one"),
-                false => format!(
-                    "Text size {size:.0}. {} for the normal one",
-                    self.shortcut(Action::NormalSize)
+                true => tf!(
+                    "Text size {size}, the normal one",
+                    size = format!("{size:.0}")
+                ),
+                false => tf!(
+                    "Text size {size}. {keys} for the normal one",
+                    size = format!("{size:.0}"),
+                    keys = self.shortcut(Action::NormalSize)
                 ),
             });
         }
@@ -1684,6 +1720,7 @@ impl Window {
     /// Takes over all settings at once, such as those of another computer.
     pub fn use_settings(&mut self, new: Settings, tx: &mut Tx) {
         self.settings = new;
+        self.settle_language();
         self.hotkeys_changed(tx);
         self.settle_memory();
         self.settle_sudo();
@@ -1722,15 +1759,17 @@ pub fn explain(error: &Error) -> (String, String) {
             line,
             ..
         } => (
-            format!("Host key mismatch: {host}"),
-            format!(
-                "New fingerprint: {fingerprint}. Server reinstalled, or the connection is being intercepted. Not connected, no password sent.\n\nOld key: line {line} of {}.",
-                file.display()
+            tf!("Host key mismatch: {host}", host),
+            tf!(
+                "New fingerprint: {fingerprint}. Server reinstalled, or the connection is being intercepted. Not connected, no password sent.\n\nOld key: line {line} of {file}.",
+                fingerprint,
+                line,
+                file = file.display()
             ),
         ),
-        Error::Cancelled => ("Not connected".into(), "Sign-in cancelled.".into()),
-        Error::Refused { .. } => ("Not signed in".into(), format!("{error}.")),
-        _ => ("Can't connect".into(), format!("{error}.")),
+        Error::Cancelled => (t("Not connected").into(), t("Sign-in cancelled.").into()),
+        Error::Refused { .. } => (t("Not signed in").into(), tf!("{error}.", error)),
+        _ => (t("Can't connect").into(), tf!("{error}.", error)),
     }
 }
 

@@ -13,7 +13,7 @@ Lux is built with these. Their licences follow.
 - Symbols Nerd Font (its icon sets keep their own licences, listed in license-audit.md of ryanoasis/nerd-fonts)
 - Inter
 - Lucide icons
-- Simple Icons (logos of systems, which stay trademarks of their owners)
+- Simple Icons (logos of systems and tmux, which stay trademarks of their owners)
 - iTerm2-Color-Schemes (colours of the built-in themes, Mark Badolato and each theme's author)
 - X.Org's X server for Windows, xkbcomp, xkeyboard-config and their libraries (MIT and similar), dash (BSD), the
   Cygwin library (LGPL 3 or later, with an exception for programs that use it) and libgcc (GPL 3 with the GCC runtime
@@ -832,7 +832,7 @@ This license covers the iTerm-Color-Schemes repository collection of themes.
 The copyright/license for each individual theme belongs to the author of that theme.
 ```
 
-## Simple Icons (logos of systems, which stay trademarks of their owners)
+## Simple Icons (logos of systems and tmux, which stay trademarks of their owners)
 
 ```
 # CC0 1.0 Universal

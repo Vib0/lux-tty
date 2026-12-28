@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use tty_lang::{t, tf};
 
 use crate::install::{APP, DISK, beside, folder};
 use crate::{Error, Update};
@@ -67,14 +68,17 @@ fn fits(update: &Update, app: &Path) -> Result<(), Error> {
         if start.elapsed() > LONGEST_START {
             let _ = lux.kill();
             let _ = lux.wait();
-            return Err(Error::Unfit("It does not start".into()));
+            return Err(Error::Unfit(t("It does not start").into()));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let said = lux.wait_with_output()?;
     match String::from_utf8_lossy(&said.stdout).trim() == update.version.to_string() {
         true => Ok(()),
-        false => Err(Error::Unfit(format!("It ended with {}", said.status))),
+        false => Err(Error::Unfit(tf!(
+            "It ended with {status}",
+            status = said.status
+        ))),
     }
 }
 

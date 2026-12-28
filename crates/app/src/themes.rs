@@ -8,6 +8,7 @@ use rune_kit::{Button, ButtonVariant, ColorPicker, Hsv, ScrollBar as _, TextInpu
 use tty_core::{
     Accent, Appearance, Glass, Grays, ImageArea, Settings, Theme, bad_theme_name, contrast,
 };
+use tty_lang::{later, t, tf};
 
 use crate::dialogs::{Dialog, cancel, labelled, primary};
 use crate::icons;
@@ -69,29 +70,29 @@ impl Part {
 
     fn name(self) -> &'static str {
         const ANSI: [&str; 16] = [
-            "Black",
-            "Red",
-            "Green",
-            "Yellow",
-            "Blue",
-            "Magenta",
-            "Cyan",
-            "White",
-            "Bright black",
-            "Bright red",
-            "Bright green",
-            "Bright yellow",
-            "Bright blue",
-            "Bright magenta",
-            "Bright cyan",
-            "Bright white",
+            later("Black"),
+            later("Red"),
+            later("Green"),
+            later("Yellow"),
+            later("Blue"),
+            later("Magenta"),
+            later("Cyan"),
+            later("White"),
+            later("Bright black"),
+            later("Bright red"),
+            later("Bright green"),
+            later("Bright yellow"),
+            later("Bright blue"),
+            later("Bright magenta"),
+            later("Bright cyan"),
+            later("Bright white"),
         ];
         match self {
-            Part::Background => "Background",
-            Part::Text => "Text",
-            Part::Cursor => "Cursor",
-            Part::Accent => "Accent",
-            Part::Ansi(at) => ANSI[at],
+            Part::Background => t("Background"),
+            Part::Text => t("Text"),
+            Part::Cursor => t("Cursor"),
+            Part::Accent => t("Accent"),
+            Part::Ansi(at) => t(ANSI[at]),
         }
     }
 
@@ -293,7 +294,7 @@ impl Window {
 
     pub fn list_themes(&mut self, tx: &mut Tx) {
         if self.themes.editor.is_some() {
-            return self.say("Save or cancel the current theme edit first");
+            return self.say(t("Save or cancel the current theme edit first"));
         }
         self.dialog = None;
         self.read_themes();
@@ -338,7 +339,9 @@ impl Window {
         let kept = of.as_ref().is_some_and(|of| same(of, &name));
         let bad = match bad_theme_name(&name) {
             Some(why) => Some(why.to_owned()),
-            None if !kept && self.is_own_theme(&name) => Some("Theme name already exists".into()),
+            None if !kept && self.is_own_theme(&name) => {
+                Some(t("Theme name already exists").into())
+            }
             None => self
                 .keep_theme(Theme {
                     name: name.clone(),
@@ -355,7 +358,7 @@ impl Window {
         if let (Some(old), false, Some(paths)) = (of, kept, &self.paths) {
             // Renamed. The old file is all that is left of the old name.
             if let Err(e) = tty_core::delete_theme(&paths.themes, &old) {
-                self.say(format!("Old theme name remains. {e}"));
+                self.say(tf!("Old theme name remains. {e}", e));
             }
         }
         self.read_themes();
@@ -370,41 +373,41 @@ impl Window {
 
     pub fn keep_theme(&self, theme: Theme) -> Result<(), String> {
         let Some(paths) = &self.paths else {
-            return Err("No theme folder".into());
+            return Err(t("No theme folder").into());
         };
         tty_core::save_theme(&paths.themes, &theme)
-            .map_err(|e| format!("The theme was not saved. {e}"))
+            .map_err(|e| tf!("The theme was not saved. {e}", e))
     }
 
     pub fn delete_theme(&mut self, name: &str) {
         let Some(paths) = &self.paths else { return };
         match tty_core::delete_theme(&paths.themes, name) {
             Ok(()) => self.themes.editor = None,
-            Err(e) => self.say(format!("The theme was not deleted. {e}")),
+            Err(e) => self.say(tf!("The theme was not deleted. {e}", e)),
         }
         self.read_themes();
     }
 
     pub fn import_theme(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Import a Ghostty theme".into(),
+            title: t("Import a Ghostty theme").into(),
             ..Default::default()
         };
         tx.open_file(options, |s: &mut Window, picked, tx| {
             let path = match picked {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
-                Err(e) => return s.say(format!("The file dialog did not open. {e}")),
+                Err(e) => return s.say(tf!("The file dialog did not open. {e}", e)),
             };
             let Some(theme) = tty_core::read_theme(&path) else {
-                return s.say("This file is not a Ghostty theme");
+                return s.say(t("This file is not a Ghostty theme"));
             };
             let name = theme.name.clone();
             if let Some(why) = bad_theme_name(&name) {
                 return s.say(format!("{why}: {name}"));
             }
             if s.is_own_theme(&name) {
-                return s.say(format!("Theme {name} already exists"));
+                return s.say(tf!("Theme {name} already exists", name));
             }
             if let Err(e) = s.keep_theme(theme) {
                 return s.say(e);
@@ -578,13 +581,13 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         })
         .build(&l.kit);
     let name = TextInput::new(&editor.name)
-        .label("Name")
+        .label(t("Name"))
         .on_edit_opt(|s: &mut Window| s.themes.editor.as_mut().map(|e| &mut e.name))
         .on_submit(Window::save_theme)
         .build(&l.kit)
         .key(NAME_FIELD);
     let hard = contrast(editor.theme.background, editor.theme.foreground) < 4.5;
-    let hard = hard.then(|| "Low contrast".to_owned());
+    let hard = hard.then(|| t("Low contrast").to_owned());
     let word = |words: &String, color| {
         text(words.as_str())
             .font(SMALL)
@@ -593,7 +596,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             .w_full()
     };
     let delete = editor.of.clone().map(|name| {
-        Button::new("Delete")
+        Button::new(t("Delete"))
             .variant(ButtonVariant::Ghost)
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 s.show(Dialog::delete_theme(&name), tx);
@@ -603,9 +606,9 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
     let head = row()
         .w_full()
         .items_center()
-        .child(text("Edit theme").font(STRONG).color(l.text).grow(1.0))
+        .child(text(t("Edit theme")).font(STRONG).color(l.text).grow(1.0))
         .child(
-            icon_button(l, "theme-close", &icons::CLOSE, "Close without saving")
+            icon_button(l, "theme-close", &icons::CLOSE, t("Close without saving"))
                 .on_press(Window::cancel_theme),
         );
     let foot = row()
@@ -614,19 +617,19 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         .children(delete)
         .child(el().grow(1.0))
         .child(cancel(l, Window::cancel_theme))
-        .child(primary(l, "Save", false, Window::save_theme));
+        .child(primary(l, t("Save"), false, Window::save_theme));
     let body = col()
         .w_full()
         .padding(14.0)
         .gap(12.0)
         .child(head)
-        .child(labelled(l, "Name", name))
+        .child(labelled(l, t("Name"), name))
         .child(row().w_full().justify_between().children(main))
         .child(
             col()
                 .w_full()
                 .gap(6.0)
-                .child(text("Terminal colours").font(SMALL).color(l.muted))
+                .child(text(t("Terminal colours")).font(SMALL).color(l.muted))
                 .child(ansi(0))
                 .child(ansi(8)),
         )
@@ -646,7 +649,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             .shadow(14.0, 44.0, rune::Color::BLACK.alpha(0.35))
             .clip_rounded(12.0)
             .role("dialog")
-            .label("Edit theme")
+            .label(t("Edit theme"))
             .font(BODY)
             // A press in the card is not one on the terminal under it.
             .on_press(|_: &mut Window| {})

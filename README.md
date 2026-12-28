@@ -1,5 +1,7 @@
 <div align="center">
 
+[简体中文](README.zh-CN.md)
+
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/logo-on-dark.svg">
   <img src="docs/art/logo-on-light.svg" height="64" alt="Lux">
@@ -22,7 +24,7 @@ Fast and flexible. A session manager for all your servers.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/shots/demo-light.gif">
-  <img src="docs/shots/demo.gif" alt="Three Lux windows, then a recording: a terminal opens, its files follow, a file is edited, four hosts are briefly typed into at once, a production host shows its red frame, the themes change, and a desktop opens over VNC">
+  <img src="docs/shots/demo.gif" alt="Three Lux windows, then a recording: a terminal opens, its files follow, a file is edited, the files open as root after sudo, a tmux session is attached, four hosts are typed into at once, a background image is switched on and a desktop opens over VNC">
 </picture>
 
 </div>
@@ -33,7 +35,7 @@ Lux is an SSH terminal and session manager, built as a faster and simpler altern
 
 - Built for speed: written in Rust, based on [libghostty](https://ghostty.org)
 - Files follow `cd` and open in a built-in editor, also as root through `sudo`
-- Finds Proxmox guests, Docker and Podman containers by itself
+- Finds Proxmox guests, Docker and Podman containers, and tmux, screen and herdr sessions by itself
 - Broadcast: type into several servers at once
 - RDP\*, VNC and X11\* built in
 - Imports from MobaXterm, PuTTY, mRemoteNG and more
@@ -45,19 +47,20 @@ Free and MIT licensed. No paid edition, no account, no telemetry.
 ## Files
 
 The sidebar shows the server's files and follows `cd`. Drop files on it to upload, double click one to edit it. The
-shield opens the folder as root, through `sudo`. `lux nginx.conf` in the terminal opens that file in Lux's editor.
+shield opens the folder as root, through `sudo`. With "Files follow sudo" on, the list opens as root while the
+shell is root. `lux nginx.conf` in the terminal opens that file in Lux's editor.
 
-![The files of a server beside its terminal](docs/shots/work.png)
-
-![A config file of a server in the editor](docs/shots/site-editor-dark.png)
+![Two Lux windows: the files of a server beside its terminal, and a config file of that server in the editor](docs/shots/files.png)
 
 The editor has normal, Vim or nano keys. Versions you saved over stay in memory until Lux closes.
 
-## Containers
+## Containers and sessions
 
-Lux finds Proxmox guests and Docker and Podman containers by itself when you connect, and lists them under their host. Double click one for a shell.
+Lux finds Proxmox guests and Docker and Podman containers by itself when you connect, and lists them under their host.
+Double click one for a shell. Running tmux, screen and herdr sessions of your user are listed there too: double click one to
+attach to it in a new tab.
 
-![Containers listed under their host](docs/shots/site-guests-dark.png)
+![Hosts with system icons, containers and sessions listed under them, and four terminals in tiles with Broadcast on](docs/shots/sessions.png)
 
 ## Hosts
 
@@ -72,6 +75,12 @@ them.
 
 The terminal is Ghostty's engine, and Ghostty theme files work as they are. The line below it shows the server's CPU,
 memory, disks and network. PowerShell, cmd, Git Bash and WSL are in the host list too.
+
+## Looks
+
+Dark and light themes, and a background image of your own, with optional blur. It is off by default.
+
+![Three Lux windows: a Nord theme, a light theme, and a background image with blur](docs/shots/look.png)
 
 ## Also
 

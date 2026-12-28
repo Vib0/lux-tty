@@ -7,6 +7,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+use tty_lang::t;
 
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
@@ -109,7 +110,7 @@ async fn carry(
             Ok(channel) => Ok(channel?.into_stream()),
             Err(_) => Err(Error::Unreachable {
                 host,
-                reason: "the server did not answer in time".into(),
+                reason: t("the server did not answer in time").into(),
             }),
         }
     });

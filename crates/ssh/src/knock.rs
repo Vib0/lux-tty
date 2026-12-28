@@ -2,6 +2,7 @@
 
 use std::io::ErrorKind;
 use std::time::Duration;
+use tty_lang::t;
 
 use tokio::net::{TcpStream, lookup_host};
 use tokio::time::timeout;
@@ -24,7 +25,7 @@ pub enum Knock {
 pub async fn knock(address: &str, port: u16) -> Knock {
     let work = async {
         let Ok(places) = lookup_host((address, port)).await else {
-            return Knock::Unclear("no computer of that name was found".into());
+            return Knock::Unclear(t("no computer of that name was found").into());
         };
         let places: Vec<_> = places.collect();
         match TcpStream::connect(&*places).await {
@@ -41,7 +42,7 @@ pub async fn knock(address: &str, port: u16) -> Knock {
             }
         }
     };
-    let late = |_| Knock::Closed("no answer".into());
+    let late = |_| Knock::Closed(t("no answer").into());
     timeout(PATIENCE, work).await.unwrap_or_else(late)
 }
 
