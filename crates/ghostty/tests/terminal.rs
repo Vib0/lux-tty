@@ -173,6 +173,18 @@ fn mouse_events_are_sent_only_when_asked_for() {
     t.write(b"\x1b[?1000h\x1b[?1006h");
     assert!(t.screen().mouse);
     assert_eq!(t.encode_mouse(click), b"\x1b[<0;3;2M");
+    // Moves without a button are for programs that ask for all, and once for each cell.
+    let hover = |x| MouseEvent {
+        kind: MouseKind::Move,
+        button: None,
+        x,
+        ..click
+    };
+    assert!(t.encode_mouse(hover(45.0)).is_empty());
+    t.write(b"\x1b[?1003h");
+    assert_eq!(t.encode_mouse(hover(45.0)), b"\x1b[<35;5;2M");
+    assert!(t.encode_mouse(hover(46.0)).is_empty());
+    assert_eq!(t.encode_mouse(hover(55.0)), b"\x1b[<35;6;2M");
 }
 
 #[test]

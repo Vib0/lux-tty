@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use rune::{
-    Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, Tx, WheelEvent, col, el, grid, icon,
-    row, text,
+    Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Tx, WheelEvent, col, el,
+    grid, icon, row, text,
 };
 use rune_kit::{Button, ButtonVariant};
 use tty_core::HostId;
@@ -36,6 +36,8 @@ pub struct Pointer {
     from: Option<(u16, u32)>,
     /// How many lines to scroll at a time while a selection is dragged past the edge.
     pull: isize,
+    /// A button is down.
+    held: bool,
     /// The program gets this press, not the selection.
     sent: bool,
     /// Less than a line of scrolling, kept for later.
@@ -284,6 +286,7 @@ fn terminal(
         .on_wheel(move |s: &mut Window, event, _| s.term_wheel(id, event))
         .on_drag(move |s: &mut Window, drag, tx| s.term_drag(id, drag, tx))
         .on_pointer_move_local(move |s: &mut Window, at, tx| {
+            s.term_hover(id, [at.x, at.y], tx.mods());
             let link = main(tx.mods()).then(|| s.link_at(id, at.x, at.y)).flatten();
             s.point_at(id, link, tx);
         })
@@ -292,22 +295,20 @@ fn terminal(
                 s.point_at(id, None, tx);
             }
         })
-        .on_button(move |s: &mut Window, button, tx| {
-            let middle = button == PointerButton::Middle;
-            if middle {
-                s.focus_pane(id, tx);
-                s.paste(id, tx);
-            }
-            middle
-        })
-        .on_secondary_press(move |s: &mut Window, at, tx| {
+        .pointer_buttons([PointerButton::Middle]);
+    // Where the program has the mouse, `term_drag` gets the right button too.
+    base = if has_mouse(pane) {
+        base.pointer_buttons([PointerButton::Secondary])
+    } else {
+        base.on_secondary_press(move |s: &mut Window, at, tx| {
             s.focus_pane(id, tx);
             if s.settings.right_click_pastes && !tx.mods().shift {
                 s.copy_or_paste(id, tx);
             } else {
                 s.open_menu(About::Terminal(id), at);
             }
-        });
+        })
+    };
     if let Some(screen) = &pane.screen {
         let shown = grid(screen.cols, cell.w, cell.h, pane.rows.shown.clone())
             .absolute(TERM_PAD, TERM_PAD)
@@ -574,10 +575,15 @@ fn scroll_bar(l: &Look, id: PaneId, screen: &Screen) -> Option<El> {
     )
 }
 
+/// Whether a program is running that asked for the mouse. Shift keeps the mouse from it.
+fn has_mouse(pane: &Pane) -> bool {
+    pane.run == Run::Live && pane.screen.as_ref().is_some_and(|s| s.mouse)
+}
+
 /// `x` and `y` in the terminal's space, in points.
 fn mouse_event(
     kind: MouseKind,
-    button: MouseButton,
+    button: Option<MouseButton>,
     [x, y]: [f32; 2],
     mods: rune::Mods,
     scale: f32,
@@ -585,7 +591,7 @@ fn mouse_event(
     let place = |v: f32| (v - TERM_PAD).max(0.0) * scale;
     MouseEvent {
         kind,
-        button: Some(button),
+        button,
         x: place(x),
         y: place(y),
         mods: term::mods(mods),
@@ -821,7 +827,7 @@ impl Window {
         let Some(screen) = &pane.screen else {
             return false;
         };
-        let (mouse, alternate) = (screen.mouse, screen.alternate);
+        let (mouse, alternate) = (has_mouse(pane), screen.alternate);
         // A notch counts in lines; a trackpad moves with the fingers. Rune gives how far the
         // content moves, so down is back in time.
         let lines = if event.precise {
@@ -847,7 +853,7 @@ impl Window {
             };
             let one = mouse_event(
                 MouseKind::Press,
-                button,
+                Some(button),
                 [event.x, event.y],
                 event.mods,
                 scale,
@@ -876,7 +882,22 @@ impl Window {
         true
     }
 
+    /// Tells the program where the pointer is while no button is down, if it asked for that.
+    fn term_hover(&self, id: PaneId, at: [f32; 2], mods: rune::Mods) {
+        if let Some(pane) = self.panes.get(&id)
+            && has_mouse(pane)
+            && !pane.pointer.held
+            && !mods.shift
+            && let Some(session) = &pane.session
+        {
+            session.mouse(mouse_event(MouseKind::Move, None, at, mods, self.scale));
+        }
+    }
+
     fn term_drag(&mut self, id: PaneId, drag: &mut Drag, tx: &mut Tx) {
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.pointer.held = drag.phase != Phase::Up;
+        }
         let Some(at) = self.point(id, drag.x, drag.y) else {
             return;
         };
@@ -888,29 +909,43 @@ impl Window {
             Phase::Move => MouseKind::Move,
             Phase::Up => MouseKind::Release,
         };
-        let event = mouse_event(kind, MouseButton::Left, [drag.x, drag.y], mods, self.scale);
+        let button = match tx.button() {
+            PointerButton::Secondary => MouseButton::Right,
+            PointerButton::Middle => MouseButton::Middle,
+            _ => MouseButton::Left,
+        };
+        let left = button == MouseButton::Left;
+        let event = mouse_event(kind, Some(button), [drag.x, drag.y], mods, self.scale);
         if drag.phase == Phase::Down {
             self.focus_pane(id, tx);
         }
-        if self.link_drag(id, drag, tx) {
+        if left && self.link_drag(id, drag, tx) {
             return;
         }
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
         let Some(session) = &pane.session else { return };
+        let sends = has_mouse(pane) && !mods.shift;
         let first = pane.screen.as_ref().map_or(0, |s| s.scrollbar.offset);
         let first = u32::try_from(first).unwrap_or(0);
         let pointer = &mut pane.pointer;
         if drag.phase == Phase::Down {
-            pointer.sent = pane.screen.as_ref().is_some_and(|s| s.mouse) && !mods.shift;
+            pointer.sent = sends;
         }
         if pointer.sent {
-            if drag.phase != Phase::Move || pointer.last != Some(at) {
-                session.mouse(event);
-            }
-            pointer.last = Some(at);
+            // The engine leaves out moves within a cell.
+            session.mouse(event);
             return;
+        }
+        match (button, drag.phase) {
+            (MouseButton::Middle, Phase::Down) => return self.paste(id, tx),
+            (MouseButton::Right, Phase::Up) if !drag.cancelled() => {
+                let [x, y] = drag.window;
+                return self.open_menu(About::Terminal(id), PointerPress { x, y });
+            }
+            _ if !left => return,
+            _ => {}
         }
         match drag.phase {
             Phase::Down => {
