@@ -263,7 +263,7 @@ fn moba_unescape(field: &str) -> String {
 
 /// UTF-16 with its mark and UTF-8 are told by looking. Anything else is from an older Windows
 /// program, in the letters of that PC: Cyrillic or Western European ones.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = rest.as_chunks().0.iter().map(|b| unit(*b)).collect();
         String::from_utf16_lossy(&units)

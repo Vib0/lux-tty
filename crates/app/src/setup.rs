@@ -92,9 +92,9 @@ impl Dialog {
     }
 }
 
-/// Whether a file has a whole setup in it, readable or not.
+/// Whether a file has a whole setup in it, readable or not, or a list of hosts as Lux keeps it.
 pub fn is_one(bytes: &[u8]) -> bool {
-    Parcel::is_one(bytes) || setup::is_setup(bytes)
+    Parcel::is_one(bytes) || setup::is_setup(bytes) || setup::is_host_list(bytes)
 }
 
 impl Preview {
@@ -365,7 +365,11 @@ impl Window {
             };
             return self.show(Dialog::Setup(Box::new(SetupForm::new(page))), tx);
         }
-        match setup::read(&bytes) {
+        let read = match setup::is_host_list(&bytes) {
+            true => setup::read_host_list(&bytes),
+            false => setup::read(&bytes),
+        };
+        match read {
             Ok(setup) => self.show_setup(setup, None, tx),
             Err(e) => self.say(format!("{name}: {e}")),
         }
@@ -665,10 +669,11 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
         Page::Look(preview) => {
             body = look(s, l, preview, body);
             let import = primary(l, "Import", false, Window::import_setup).key(s.first());
-            (
-                format!("Import {NAME} backup?"),
-                vec![cancel(l, close), import],
-            )
+            let title = match preview.setup.hosts_only {
+                true => "Import hosts?".into(),
+                false => format!("Import {NAME} backup?"),
+            };
+            (title, vec![cancel(l, close), import])
         }
     };
     if let Some(error) = &form.error {
@@ -949,5 +954,45 @@ mod tests {
             tty_core::load::<Settings>(&paths.settings).unwrap(),
             s.settings
         );
+    }
+
+    #[test]
+    fn a_list_of_hosts_is_imported_and_the_settings_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut window = Window::new(link, Some(Paths::in_dir(dir.path())));
+        window.library = library("kim");
+        window.settings.font_size = 18.0;
+        let text = r#"
+            [[host]]
+            name = "web"
+            address = "web.example"
+            user = "root"
+            [[host]]
+            name = "new"
+            address = "new.example"
+            start = "sudo -i"
+        "#;
+        assert!(is_one(text.as_bytes()));
+        let mut run = Runtime::new(window, crate::view::view, size, Env::default());
+        run.update(|s, tx| s.open_setup("hosts.toml", text.into(), tx));
+        run.frame(0.016);
+        let preview = run.state.preview().unwrap();
+        assert_eq!((preview.hosts.new, preview.hosts.other), (1, 1));
+        assert!(!preview.settings);
+        assert_eq!(preview.notes, "new: startup command \"sudo -i\"");
+        run.update(|s, tx| s.import_setup(tx));
+        let s = &run.state;
+        assert!(s.dialog.is_none());
+        assert_eq!(s.notice.as_deref(), Some("Imported 1 host"));
+        assert_eq!(s.library.hosts().len(), 3);
+        assert_eq!(s.library.by_title("web").unwrap().user, "kim");
+        assert_eq!(s.settings.font_size, 18.0);
     }
 }

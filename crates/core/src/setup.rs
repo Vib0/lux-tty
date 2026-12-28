@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::import::is_elsewhere;
+use crate::import::{decode, is_elsewhere};
 use crate::{
     Forward, Host, HostId, Library, NAME, Protocol, Settings, Tag, Theme, bad_theme_name, hides,
 };
@@ -25,6 +25,8 @@ pub struct Setup {
     library: Library,
     pub settings: Settings,
     pub themes: Vec<Theme>,
+    /// It is a list of hosts, which has no settings.
+    pub hosts_only: bool,
     /// Hosts and themes left out, by name, because something about them isn't valid.
     pub skipped: Vec<String>,
     /// How many hosts had a key file on another computer, which is left out.
@@ -148,6 +150,38 @@ pub fn is_setup(bytes: &[u8]) -> bool {
     rest.is_some_and(|rest| rest.trim_start().starts_with('='))
 }
 
+/// Whether a file is a list of hosts as Lux keeps it, going by the headings only that has.
+pub fn is_host_list(bytes: &[u8]) -> bool {
+    let is_heading = |line: &str| {
+        let line = line.split('#').next().unwrap_or_default();
+        let line: String = line.split_whitespace().collect();
+        matches!(line.as_str(), "[[host]]" | "[[tag]]")
+    };
+    !is_setup(bytes) && decode(bytes).lines().any(is_heading)
+}
+
+/// Reads a list of hosts, with the same care as a setup.
+pub fn read_host_list(bytes: &[u8]) -> Result<Setup, String> {
+    let text = decode(bytes);
+    let bad = |e: toml::de::Error| {
+        let before = e.span().and_then(|at| text.get(..at.start));
+        let line = before.map(|t| format!(" in line {}", t.matches('\n').count() + 1));
+        let line = line.unwrap_or_default();
+        format!("Host list unreadable{line}. {}", e.message())
+    };
+    let written: toml::Table = toml::from_str(&text).map_err(bad)?;
+    let mut out = Setup {
+        hosts_only: true,
+        ..Setup::default()
+    };
+    out.take_hosts(toml::from_str(&text).map_err(bad)?)?;
+    if !written.contains_key("tag") {
+        // Those of the hosts are as they are here, and none of the first ones comes back.
+        out.library.tags.clear();
+    }
+    Ok(out)
+}
+
 pub fn read(bytes: &[u8]) -> Result<Setup, String> {
     #[derive(Deserialize)]
     struct Version {
@@ -160,37 +194,11 @@ pub fn read(bytes: &[u8]) -> Result<Setup, String> {
         return Err(format!("Backup is from a newer {NAME} version"));
     }
     let file: File = toml::from_str(text).map_err(bad)?;
-    if file.hosts.hosts.len() + file.hosts.broken.len() > MOST
-        || file.hosts.folders().count() > MOST
-    {
-        return Err("Too many hosts in backup".into());
-    }
-    if file.hosts.tags.len() > MOST_TAGS {
-        return Err("Too many tags in backup".into());
-    }
     let mut out = Setup {
         settings: sane(file.settings),
         ..Setup::default()
     };
-    let mut library = file.hosts;
-    library.folders.retain(|path| is_folder(path));
-    let broken = library.broken.iter().map(crate::written::title);
-    out.skipped.extend(broken.map(|name| shown(&name)));
-    for mut host in std::mem::take(&mut library.hosts) {
-        if !is_fine(&host) {
-            out.skipped.push(shown(host.title()));
-            continue;
-        }
-        if is_elsewhere(&host.key_file) {
-            host.key_file.clear();
-            out.keys_elsewhere += 1;
-        }
-        out.library.hosts.push(host);
-    }
-    out.library.folders = library.folders;
-    out.library.closed = library.closed;
-    out.library.tags = library.tags;
-    out.library.repair();
+    out.take_hosts(file.hosts)?;
     for ThemeText { name, colors } in file.theme {
         let theme = Theme::parse(&name, &colors);
         match theme.filter(|_| bad_theme_name(&name).is_none() && !name.contains(hides)) {
@@ -269,6 +277,35 @@ fn sane(mut settings: Settings) -> Settings {
 }
 
 impl Setup {
+    /// Keeps what is valid in a list of hosts that anyone can have written.
+    fn take_hosts(&mut self, mut library: Library) -> Result<(), String> {
+        if library.hosts.len() + library.broken.len() > MOST || library.folders.len() > MOST {
+            return Err("Too many hosts in file".into());
+        }
+        if library.tags.len() > MOST_TAGS {
+            return Err("Too many tags in file".into());
+        }
+        library.folders.retain(|path| is_folder(path));
+        let broken = library.broken.iter().map(crate::written::title);
+        self.skipped.extend(broken.map(|name| shown(&name)));
+        for mut host in std::mem::take(&mut library.hosts) {
+            if !is_fine(&host) {
+                self.skipped.push(shown(host.title()));
+                continue;
+            }
+            if is_elsewhere(&host.key_file) {
+                host.key_file.clear();
+                self.keys_elsewhere += 1;
+            }
+            self.library.hosts.push(host);
+        }
+        self.library.folders = library.folders;
+        self.library.closed = library.closed;
+        self.library.tags = library.tags;
+        self.library.repair();
+        Ok(())
+    }
+
     pub fn host(&self, id: HostId) -> Option<&Host> {
         self.library.host(id)
     }
@@ -355,7 +392,9 @@ impl Setup {
     pub fn merge_hosts(&self, here: &mut Library, replace: bool) -> HashMap<HostId, HostId> {
         let fates = self.fates(here);
         let before = here.clone();
-        here.merge_tags(&self.library, replace);
+        if !self.hosts_only || !self.library.tags.is_empty() {
+            here.merge_tags(&self.library, replace);
+        }
         for path in &self.library.folders {
             if !here.folders.contains(path) {
                 here.add_folder(path);
@@ -474,6 +513,9 @@ impl Setup {
     /// The settings of the setup, but what belongs to this computer or this window stays: which
     /// shell there is, above all, as that is a program to start. Commands are apart from these.
     pub fn settings_for(&self, here: &Settings) -> Settings {
+        if self.hosts_only {
+            return here.clone();
+        }
         Settings {
             shell: here.shell.clone(),
             hidden_shells: here.hidden_shells.clone(),
@@ -886,6 +928,117 @@ mod tests {
                 .all(|h| h.id.0 < 3 && h.key_file.is_empty())
         );
         assert_eq!(list.folders().collect::<Vec<_>>(), ["Fine"]);
+    }
+
+    #[test]
+    fn a_list_of_hosts_is_merged_like_a_setup() {
+        let mut here = library(&[
+            Host {
+                user: "me".into(),
+                safe: true,
+                ..host("db", "Work")
+            },
+            host("web", "Work"),
+        ]);
+        let red = Tag {
+            name: "prod".into(),
+            color: TagColor::Purple,
+            production: true,
+        };
+        let edits = [("prod".into(), red.clone())];
+        let removed = ["test".into(), "home".into()];
+        here.change_tags(&edits, &removed).unwrap();
+        let text = r#"
+            # From a script
+            [[ host ]]  # one
+            name = "db"
+            folder = "Work"
+            address = "db.example"
+            user = "root"
+            tag = "prod"
+            [[host]]
+            name = "web"
+            folder = "Work"
+            address = "web.example"
+            [[host]]
+            name = "new"
+            address = "new.example"
+            safe = true
+            look_at_start = true
+            [[host]]
+            name = "bad"
+            address = "a"
+            port = 70000
+            [[host]]
+            name = "share"
+            address = "b"
+            key_file = '\\evil.example\share\key'
+        "#;
+        let wide: Vec<u8> = std::iter::once(0xfeff)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(is_host_list(text.as_bytes()) && is_host_list(&wide));
+        assert_eq!(read_host_list(&wide).unwrap().library.hosts.len(), 4);
+        let setup = read_host_list(text.as_bytes()).unwrap();
+        assert_eq!((setup.skipped.len(), setup.keys_elsewhere), (1, 1));
+        let counts = setup.compare_hosts(&here);
+        assert_eq!((counts.new, counts.other, counts.same), (2, 1, 1));
+        let settings = Settings {
+            font_size: 17.0,
+            commands: vec!["uptime".into()],
+            ..Settings::default()
+        };
+        assert_eq!(setup.settings_for(&settings), settings);
+
+        setup.merge_hosts(&mut here, false);
+        assert_eq!(here.by_title("db").unwrap().user, "me");
+        let new = here.by_title("new").unwrap();
+        assert!(!new.safe && !new.look_at_start);
+        setup.merge_hosts(&mut here, true);
+        let db = here.by_title("db").unwrap();
+        assert_eq!((db.user.as_str(), db.safe), ("root", true));
+        // The file says nothing about how tags are, so they stay, and removed ones stay away.
+        assert_eq!(here.tags(), [red]);
+        let mut empty = Library::default();
+        setup.merge_hosts(&mut empty, false);
+        assert_eq!(empty.tags(), Library::default().tags());
+    }
+
+    #[test]
+    fn the_own_list_of_hosts_has_nothing_new() {
+        let here = library(&[
+            Host {
+                safe: true,
+                tag: "customer".into(),
+                ..host("web", "Work")
+            },
+            host("db", "Work"),
+        ]);
+        let text = toml::to_string_pretty(&here).unwrap();
+        assert!(is_host_list(text.as_bytes()), "{text}");
+        let setup = read_host_list(text.as_bytes()).unwrap();
+        let (hosts, tags) = (setup.compare_hosts(&here), setup.compare_tags(&here));
+        assert_eq!((hosts.same, hosts.new + hosts.other), (2, 0));
+        assert_eq!((tags.same, tags.new + tags.other), (4, 0));
+    }
+
+    #[test]
+    fn other_files_are_no_lists_of_hosts() {
+        let setup = write(&library(&[host("a", "")]), &Settings::default(), &[]).unwrap();
+        for other in [
+            &setup,
+            "[web]\nhost ansible_host=10.0.0.1",
+            "name,address\nhost,10.0.0.1",
+            "Host web\n  HostName 10.0.0.1",
+            "[Bookmarks]\nSubRep=",
+        ] {
+            assert!(!is_host_list(other.as_bytes()), "{other}");
+        }
+        let broken = b"[[host]]\naddress = \"a\"\nuser = \"b\n";
+        assert!(is_host_list(broken));
+        let said = read_host_list(broken).unwrap_err();
+        assert!(said.contains("in line 3"), "{said}");
     }
 
     #[test]
