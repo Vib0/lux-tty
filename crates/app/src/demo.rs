@@ -1812,6 +1812,36 @@ mod tests {
     }
 
     #[test]
+    fn a_long_path_stays_in_its_field() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let long = format!("/srv/{}/public/uploads", "customer-portal/".repeat(8));
+        let heights = ["/srv/app", long.as_str()].map(|folder| {
+            let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+            let link = Link {
+                app: app.handle(),
+                runtime: threads.handle().clone(),
+            };
+            let mut s = Window::new(link, None);
+            hosts(&mut s);
+            s.settings.sidebar_files = true;
+            let (empty, source) = (screen(&s, 80, 24, "", None), remote(&s, "web-01"));
+            let panel = FilesPanel::picture(folder, Vec::new());
+            let id = s.open_picture(source, empty, None);
+            s.panes.get_mut(&id).unwrap().files = Some(panel);
+            let mut run = Runtime::new(s, crate::view::view, size, Env::default());
+            (0..60).for_each(|_| _ = run.frame(0.016));
+            let place = |key: &str| run.presented(format!("{key}-{}", id.0).as_str()).unwrap().0;
+            let ([_, top, _, h], [_, from, _, inside]) =
+                (place("files-path-box"), place("files-path"));
+            assert!(from >= top && from + inside <= top + h, "{folder}");
+            h
+        });
+        assert_eq!(heights[0], 26.0);
+        assert!(heights[1] > 60.0, "{heights:?}");
+    }
+
+    #[test]
     fn the_list_has_all_hosts() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         let app = App::new(AppSpec::without_init(

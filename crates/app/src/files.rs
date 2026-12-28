@@ -1351,11 +1351,14 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
             false => s.open_filter(id, tx),
         }
     });
+    // A long path wraps, and the field grows with it.
     let path = row()
+        .key(format!("files-path-box-{}", id.0))
         .grow(1.0)
         .min_w(0.0)
-        .h(26.0)
+        .min_h(26.0)
         .px(8.0)
+        .py(4.0)
         .items_center()
         .gap(6.0)
         .radius(6.0)
@@ -1368,6 +1371,7 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
         .child(
             text_input(&panel.path, SMALL)
                 .key(format!("files-path-{}", id.0))
+                .wrap_anywhere()
                 .label("Remote path")
                 .color(l.muted)
                 .caret_color(l.accent)
