@@ -27,6 +27,21 @@ Fast and flexible. A session manager for all your servers.
 
 </div>
 
+## About
+
+Lux is an SSH terminal and session manager, built as a faster and simpler alternative to MobaXterm. It stays quick with hundreds of servers.
+
+- Built for speed: written in Rust, based on [libghostty](https://ghostty.org)
+- Files follow `cd` and open in a built-in editor, also as root through `sudo`
+- Finds Proxmox guests, Docker and Podman containers by itself
+- Broadcast: type into several servers at once
+- RDP\*, VNC and X11\* built in
+- Imports from MobaXterm, PuTTY, mRemoteNG and more
+
+Free and MIT licensed. No paid edition, no account, no telemetry.
+
+\* Windows only for now
+
 ## Files
 
 The sidebar shows the server's files and follows `cd`. Drop files on it to upload, double click one to edit it. The
@@ -65,13 +80,10 @@ memory, disks and network. PowerShell, cmd, Git Bash and WSL are in the host lis
 - Jump hosts, SSH certificates, port forwarding, SOCKS.
 - Signed updates inside the app on Windows and macOS.
 
-\* RDP and X11 are Windows only.
+\* RDP and X11 are Windows only for now.
 
 ## Coming from MobaXterm
 
-Built as an alternative to MobaXterm, and for admins with too many servers.
-
-- Free and MIT licensed. No paid edition, no account, no telemetry.
 - Imports from MobaXterm, PuTTY, SecureCRT, mRemoteNG, RDCMan, WinSCP, Ansible, CSV and `~/.ssh/config`. Passwords are not imported.
 - The host list is a text file. [Generate it from your inventory](docs/hosts/README.md) or keep it in git.
 - Saved passwords are encrypted on your PC (Argon2id, XChaCha20-Poly1305). The Windows SSH agent and Pageant work too.
