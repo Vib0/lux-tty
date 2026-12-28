@@ -107,6 +107,13 @@ impl Window {
         chosen.iter().copied().filter(live).collect()
     }
 
+    /// The same for text that is on its way now. Of several, each remembers that.
+    pub fn send_into(&mut self, id: PaneId) -> Vec<PaneId> {
+        let panes = self.typed_into(id);
+        self.note_together(&panes);
+        panes
+    }
+
     /// Those of several that take typing now. While a question was open, one may have ended and
     /// another begun in its place.
     pub fn still_typed_into(&self, panes: &[PaneId]) -> Vec<PaneId> {
@@ -126,7 +133,9 @@ impl Window {
             self.dialog = Some(Dialog::risky_paste(panes.to_vec(), text.to_owned()));
             return;
         }
-        for id in &self.still_typed_into(panes) {
+        let panes = self.still_typed_into(panes);
+        self.note_together(&panes);
+        for id in &panes {
             self.type_into_desktop(*id, text);
             if let Some(session) = self.panes.get(id).and_then(|p| p.session.as_ref()) {
                 session.paste(text.to_owned(), true);

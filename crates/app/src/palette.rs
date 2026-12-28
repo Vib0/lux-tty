@@ -236,11 +236,11 @@ impl Window {
     }
 
     /// Puts a kept command where the typing goes. Enter is left to the user.
-    fn type_command(&mut self, command: &str) {
+    pub fn type_command(&mut self, command: &str) {
         let Some(id) = self.focused() else {
             return self.say("No open terminal");
         };
-        for id in self.typed_into(id) {
+        for id in self.send_into(id) {
             if let Some(session) = self.panes.get(&id).and_then(|p| p.session.as_ref()) {
                 session.paste(command.to_owned(), true);
             }

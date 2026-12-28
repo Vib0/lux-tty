@@ -301,8 +301,14 @@ impl Pane {
 
     /// Lets go of the files, and remembers what the next connection needs to know of them.
     pub fn let_go_of_files(&mut self) {
-        if let Some(panel) = self.files.take() {
-            if let Some(folder) = panel.folder() {
+        if let Some(mut panel) = self.files.take() {
+            // Those of root that opened by themselves are not where the user's own will open.
+            let seen = &self.place.seen;
+            let own = match panel.is_root() && seen.root == Some(true) && !seen.by_hand {
+                true => panel.leave(),
+                false => None,
+            };
+            if let Some(folder) = own.as_ref().or(panel.folder()) {
                 self.kept = Some(folder.clone());
             }
             self.leftovers.extend(panel.left());
@@ -331,6 +337,14 @@ impl Pane {
     pub fn inside(&self) -> Option<String> {
         match &self.source {
             Source::Guest(_, guest) => guest.inside(),
+            _ => None,
+        }
+    }
+
+    /// The same as the container's root, if that is someone else.
+    pub fn inside_as_root(&self) -> Option<String> {
+        match &self.source {
+            Source::Guest(_, guest) => guest.inside_as_root(),
             _ => None,
         }
     }
@@ -433,6 +447,8 @@ pub struct Window {
     pub peek: crate::attached::Peek,
     pub panes: BTreeMap<PaneId, Pane>,
     pub ports: Vec<crate::ports::Port>,
+    /// Root on the servers in use, for files that follow the shell.
+    pub access: Vec<crate::root::Access>,
     pub shells: Vec<Shell>,
     /// The fonts to choose from, once they were looked for.
     pub fonts: Vec<String>,
@@ -490,6 +506,7 @@ impl Window {
             peek: Default::default(),
             panes: BTreeMap::new(),
             ports: Vec::new(),
+            access: Vec::new(),
             shells: local_shells(),
             fonts: Vec::new(),
             font_epoch: 0,
@@ -791,6 +808,9 @@ impl Window {
         self.tabs[at].bell = false;
         self.tabs[at].news = false;
         self.bring_files(self.tabs[at].focus);
+        if let Some(id) = self.files_pane() {
+            self.look_for_root(id);
+        }
         self.watch_usage();
         for id in self.tabs[at].layout.panes() {
             self.take_screen(id);
@@ -967,7 +987,7 @@ impl Window {
             false => shown,
         };
         self.panes.remove(&id);
-        self.close_unused_ports();
+        self.close_unused();
         self.safe.forget_typed(id);
         self.questions.retain(|q| q.pane != id);
         if let Some(at) = self.tab_at(tab)
@@ -1182,7 +1202,7 @@ impl Window {
         pane.stranger = None;
         pane.log = None;
         let source = pane.source.clone();
-        self.close_unused_ports();
+        self.close_unused();
         match source {
             Source::Local(shell) => match spawn_local(&shell, size) {
                 Ok(wire) => self.attach(id, wire),
@@ -1382,7 +1402,7 @@ impl Window {
         }));
     }
 
-    fn attach(&mut self, id: PaneId, wire: Wire) {
+    pub fn attach(&mut self, id: PaneId, wire: Wire) {
         let scrollback = self.settings.scrollback_bytes();
         let theme = &self.look().term;
         let Some(pane) = self.panes.get_mut(&id) else {
@@ -1488,7 +1508,7 @@ impl Window {
                         End::Lost(reason) => reason,
                     });
                 }
-                self.close_unused_ports();
+                self.close_unused();
                 if lost && self.settings.reconnect {
                     self.wait_for(id);
                 }
@@ -1638,6 +1658,7 @@ impl Window {
         self.settings = new;
         self.hotkeys_changed(tx);
         self.settle_memory();
+        self.settle_sudo();
         tx.set_color_scheme(scheme(self.settings.appearance));
         let font = self.settings.font.clone();
         self.set_font(&font, tx);
@@ -1699,7 +1720,7 @@ fn begin(pane: &Pane, host: &Host) {
 }
 
 /// Tells the terminal of a pane from all others in its container, also those of another window.
-fn mark(id: PaneId) -> String {
+pub fn mark(id: PaneId) -> String {
     format!("{}-{}.", std::process::id(), id.0)
 }
 

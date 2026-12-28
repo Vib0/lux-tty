@@ -109,6 +109,7 @@ pub struct Safe {
     /// The file as it was last read or written.
     bytes: Vec<u8>,
     accounts: Vec<Account>,
+    changed: Vec<AccountId>,
 }
 
 impl fmt::Debug for Safe {
@@ -136,6 +137,7 @@ impl Safe {
             key,
             bytes: Vec::new(),
             accounts: Vec::new(),
+            changed: Vec::new(),
         };
         let bytes = file::seal(&safe.header, &safe.key, &[])?;
         file::write(path, &bytes, true)?;
@@ -164,6 +166,7 @@ impl Safe {
             key,
             bytes,
             accounts,
+            changed: Vec::new(),
         })
     }
 
@@ -172,7 +175,10 @@ impl Safe {
         let bytes = file::read(&self.path)?;
         if bytes != self.bytes {
             let header = Header::read(file::SAFE, &bytes)?;
-            self.accounts = names(&file::unseal(&bytes, &self.key)?);
+            let records = file::unseal(&bytes, &self.key)?;
+            let changed = self.changed_in(&records);
+            self.changed.extend(changed);
+            self.accounts = names(&records);
             (self.header, self.bytes) = (header, bytes);
         }
         Ok(())
@@ -196,6 +202,22 @@ impl Safe {
         let records = file::unseal(&self.bytes, &self.key)?;
         let record = records.into_iter().find(|r| r.account.id == id);
         record.map(|r| r.password).ok_or(Error::NoSuchAccount)
+    }
+
+    /// Those that got another password since this was last asked, here or in another window.
+    pub fn take_changed(&mut self) -> Vec<AccountId> {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The accounts with another password than now.
+    fn changed_in(&self, records: &[Record]) -> Vec<AccountId> {
+        let old = file::unseal(&self.bytes, &self.key).unwrap_or_default();
+        let differs = |new: &&Record| {
+            let mut old = old.iter().filter(|o| o.account.id == new.account.id);
+            old.any(|o| *o.password != *new.password)
+        };
+        let changed = records.iter().filter(differs);
+        changed.map(|r| r.account.id).collect()
     }
 
     /// The account with exactly this user name and password.
@@ -289,7 +311,9 @@ impl Safe {
         let mut records = file::unseal(&self.bytes, &self.key)?;
         f(&mut records)?;
         let bytes = file::seal(&self.header, &self.key, &records)?;
+        let changed = self.changed_in(&records);
         self.store(bytes)?;
+        self.changed.extend(changed);
         self.accounts = names(&records);
         Ok(())
     }

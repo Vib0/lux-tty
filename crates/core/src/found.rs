@@ -130,6 +130,18 @@ impl Guest {
         }
     }
 
+    /// The same as the container's root, where its commands may run as someone else. In a Proxmox
+    /// container they are root's already.
+    pub fn inside_as_root(&self) -> Option<String> {
+        self.reach().ok()?;
+        let id = &self.id;
+        match self.kind {
+            GuestKind::Lxc | GuestKind::Vm => None,
+            GuestKind::Podman => Some(format!("podman exec -i -u 0 {id}")),
+            GuestKind::Docker => Some(format!("docker exec -i -u 0 {id}")),
+        }
+    }
+
     /// Whether its host can be told to do something with it.
     fn reach(&self) -> Result<(), String> {
         let name = &self.name;

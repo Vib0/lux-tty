@@ -10,13 +10,25 @@ After connecting, the sidebar shows the files of the host or container. "Hosts" 
 - Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.
 - The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. Use it after `sudo -i` or `su`.
 
+### Files follow sudo
+
+With "Files follow sudo" on (Settings, off by default), the list opens as root while the shell in front is root, and goes back to your own files after `exit`. Turned off meanwhile, the list stays root's until you press the shield.
+
+- Lux uses `sudo` without a password, or the password from the open password safe. It never asks by itself.
+- If neither works, the shield is highlighted: the shell is root, press to open the files as root. A wrong saved password is sent once per Lux window and safe entry, until it is changed in the safe or Lux restarts.
+- After `su` without `sudo`, `sudo` as another user, `sudo bash -i`, or anything typed with Broadcast, no password is sent. The shield is highlighted instead.
+- A script run with `sudo`, also `curl … | sudo bash`, changes nothing.
+- While the files are root's, the shield is red and "root" stands before the path. Press it to switch by hand. That choice holds until the shell changes user again.
+- Once open, root's files stay available until the connection ends, so a typed password is needed once.
+- Lux looks after Enter and Ctrl+D, and every few seconds while root's files are in sight because the shell was root. A copy or an open dialog is finished first. Inside `tmux` or `screen`, and on servers that hide other users' processes, it can't tell, and the list goes back to your own files after about 15 seconds.
+
 A replaced file keeps its owner and permissions. During the upload the old content is kept as `name.bak` and restored if the upload fails.
 
 A new file over 256 KB is named `name.part` until complete. If the connection breaks, Lux tells you what was left and removes it when the terminal reconnects, provided the file is still the start of your upload.
 
 ## `lux` on the server
 
-`lux name` in a terminal opens the file in Lux's editor. `lux` alone shows the current folder.
+`lux name` in a terminal opens the file in Lux's editor. `lux` alone shows the current folder. With "Files follow sudo" on, it opens files as root only from a root shell.
 
 ## Editor
 

@@ -146,9 +146,28 @@ pub fn icon_toggle(
     help: &str,
     on: bool,
 ) -> El {
-    let ink = if on { l.accent } else { l.muted };
-    let button = el()
-        .key(key.into())
+    let over = if on { l.accent } else { l.text };
+    let button = icon_inked(
+        l,
+        key,
+        symbol,
+        help,
+        if on { l.accent } else { l.muted },
+        over,
+    );
+    if on { button.fill(l.active) } else { button }
+}
+
+/// A button in a colour of its own, and in another under the pointer.
+pub fn icon_inked(
+    l: &Look,
+    key: impl Into<String>,
+    symbol: &'static Icon,
+    help: &str,
+    ink: rune::Color,
+    over: rune::Color,
+) -> El {
+    el().key(key.into())
         .size(28.0, 28.0)
         .center()
         .radius(7.0)
@@ -159,12 +178,7 @@ pub fn icon_toggle(
         .role("button")
         .label(help)
         .help(help)
-        .child(
-            icon(symbol, 16.0)
-                .color(ink)
-                .group_color(if on { l.accent } else { l.text }),
-        );
-    if on { button.fill(l.active) } else { button }
+        .child(icon(symbol, 16.0).color(ink).group_color(over))
 }
 
 fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {

@@ -636,10 +636,8 @@ pub fn view(s: &Window, leading: f32) -> El {
     let files = s.shown_files();
     let body = match files {
         Some((id, panel)) if filter.trim().is_empty() => {
-            let guest = s.panes.get(&id).is_some_and(|p| p.is_guest());
-            let user = s.panes.get(&id).and_then(|p| p.connection.as_ref());
-            let sudo = !guest && user.is_some_and(|c| c.user() != "root");
-            crate::files::view(l, id, panel, sudo, width)
+            let shield = s.panes.get(&id).and_then(crate::root::shield);
+            crate::files::view(l, id, panel, shield, width)
         }
         _ => list,
     };

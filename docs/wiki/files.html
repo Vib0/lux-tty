@@ -63,10 +63,21 @@
 <li>Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.</li>
 <li>The list follows <code>cd</code>, but not inside <code>tmux</code> or <code>screen</code>. The shield button opens the files as root through <code>sudo</code>. Use it after <code>sudo -i</code> or <code>su</code>.</li>
 </ul>
+<h3 id="files-follow-sudo">Files follow sudo</h3>
+<p>With "Files follow sudo" on (Settings, off by default), the list opens as root while the shell in front is root, and goes back to your own files after <code>exit</code>. Turned off meanwhile, the list stays root's until you press the shield.</p>
+<ul>
+<li>Lux uses <code>sudo</code> without a password, or the password from the open password safe. It never asks by itself.</li>
+<li>If neither works, the shield is highlighted: the shell is root, press to open the files as root. A wrong saved password is sent once per Lux window and safe entry, until it is changed in the safe or Lux restarts.</li>
+<li>After <code>su</code> without <code>sudo</code>, <code>sudo</code> as another user, <code>sudo bash -i</code>, or anything typed with Broadcast, no password is sent. The shield is highlighted instead.</li>
+<li>A script run with <code>sudo</code>, also <code>curl … | sudo bash</code>, changes nothing.</li>
+<li>While the files are root's, the shield is red and "root" stands before the path. Press it to switch by hand. That choice holds until the shell changes user again.</li>
+<li>Once open, root's files stay available until the connection ends, so a typed password is needed once.</li>
+<li>Lux looks after Enter and Ctrl+D, and every few seconds while root's files are in sight because the shell was root. A copy or an open dialog is finished first. Inside <code>tmux</code> or <code>screen</code>, and on servers that hide other users' processes, it can't tell, and the list goes back to your own files after about 15 seconds.</li>
+</ul>
 <p>A replaced file keeps its owner and permissions. During the upload the old content is kept as <code>name.bak</code> and restored if the upload fails.</p>
 <p>A new file over 256 KB is named <code>name.part</code> until complete. If the connection breaks, Lux tells you what was left and removes it when the terminal reconnects, provided the file is still the start of your upload.</p>
 <h2 id="lux-on-the-server"><code>lux</code> on the server</h2>
-<p><code>lux name</code> in a terminal opens the file in Lux's editor. <code>lux</code> alone shows the current folder.</p>
+<p><code>lux name</code> in a terminal opens the file in Lux's editor. <code>lux</code> alone shows the current folder. With "Files follow sudo" on, it opens files as root only from a root shell.</p>
 <h2 id="editor">Editor</h2>
 <p>Double click a text file of up to 2 MB. Open files are listed under the tabs of their server, and its tab shows a dot when something is unsaved. They stay open if the connection drops, and closing the server asks before unsaved changes are lost.</p>
 <p>Editor keys can be normal, <a href="shortcuts.html">Vim or nano</a>. Find and replace is included. Lux warns if the file changed on the server since you opened it.</p>

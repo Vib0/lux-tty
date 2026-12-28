@@ -85,8 +85,11 @@ No password manager can protect you from a PC that is already taken over.
 - If you type another user name than the connection began with, or choose an identity, Lux connects again and
   sends each password you gave for this connection once more, to the server you gave it for.
 - A password from the safe is tried once. A wrong one is not repeated, which could lock your account.
-- "Reopen with sudo" gives the server's `sudo` the password of the account you signed in with, if the safe is
-  open and has it, and asks you otherwise. The password is sent once and never shows in a command line.
+- "Reopen with sudo" gives the server's `sudo` the password of the account you signed in with, if the safe is open and
+  has it, and asks you otherwise. The password is sent once and never shows in a command line. A saved one that sudo
+  refused, or did not answer to, is not sent to that address, port and user again, over any connection, until this
+  window sees that password change in the safe, or Lux restarts. The same password in a new entry of the safe, or in a
+  second Lux window, is sent once more. "Files follow sudo", below, does this without a press.
 - "Forgotten?" does not open a safe. It renames the file to `passwords.safe.old` and starts an empty one. The old
   one still opens with its master password only, so delete it yourself if you don't want it kept.
 - A copied password is left out of the clipboard history and removed after 20 seconds.
@@ -261,6 +264,41 @@ A server you connect to is not trusted, also after its key was checked.
   In the same way, when you delete a folder over SFTP, they could swap a folder in it for a link while it is being
   emptied, and files elsewhere would be deleted. In a container one command does it, which can't be led astray so.
 
+## Files that follow sudo
+
+"Files follow sudo" is off until you turn it on. While the shell in front is root's, the list of files is root's too,
+and it goes back once a look finds that the shell is not root's any more, or several in a row can't tell, as in `tmux`.
+
+- **What counts** is the server's list of processes, which Lux reads over a channel of its own after you press Enter
+  or Ctrl+D, when you turn to a terminal, and every few seconds while a list is in sight that is root's because the
+  shell was. Text in the terminal, a title, a reported folder or the name of another user's program can't bring it
+  about. A script run with sudo doesn't count, also not one that a shell reads, as in `curl … | sudo bash`: a shell in
+  which somebody types is one that ignores the signal SIGTTOU, as the server shows. A script that ignores it too would
+  count. Root in a container that was entered from the server's shell doesn't count either.
+- **What is sent**: `sudo -n` first, which can leave a line in the server's log. If that needs a password, the one in
+  the open safe for this address, port and user, as with the shield button. Both happen at most once for each
+  connection, and a password that was refused once is not sent again, as above. Lux doesn't unlock the safe for it and
+  doesn't ask: without a password, or with a wrong one, the shield is highlighted and the rest is up to you.
+- **No password goes out by itself** after `su` without sudo, for a sudo that another user or root started, after
+  `sudo bash -i`, which may read from anything, or once anything was typed or pasted into several sessions, until Lux
+  has seen root's shell in that terminal end. Only the terminal in use is looked at. Production hosts are treated like
+  others.
+- **Root stays open in the background** until the connection ends, also after you left the root shell, so that no
+  password is needed twice. The password itself is wiped after it was sent. Whoever sits at your unlocked PC could
+  open root's files again without it. Turning the setting off closes what is not in use. A list that is root's then
+  stays so until you press the shield.
+- **A server that lies** about its processes, or a program there that runs as you and puts its own `sudo` in the way, can
+  get the password of the account you signed in with, without your press on the shield. It can't get another account's.
+  Leave the setting off for servers where that password is worth more than the account. A backup that would turn it on
+  says so before it is imported.
+- With `targetpw` or `rootpw` in the server's sudoers, sudo wants another account's password, and yours is tried as that.
+- What you began keeps its rights: the list doesn't change hands during a copy or while a dialog is open, and a file
+  that was opened as root is saved as root.
+- The list can stay root's for a few seconds after a shell that ends by itself. `lux name` asks the server whose shell it
+  is, and opens nothing as root from yours.
+- In Podman and Docker containers whose commands don't run as root, the files open with `exec -u 0` once the shell is
+  root's. That takes no password: whoever may use `exec` there can do the same.
+
 ## The program file
 
 - Lux takes Windows' libraries only from Windows' own folder, and needs none that Windows doesn't come with. So a
@@ -279,12 +317,13 @@ A server you connect to is not trusted, also after its key was checked.
 
 The server can't open a file in Lux. Only you can, by pressing Enter: Lux then looks at the line on the screen,
 and at the program in front, which has to be a shell. Nothing a server prints counts as a command by itself.
-What opens is always a file of that same server, seen with the rights the files are open with, and it is
-only ever saved when you save it. A server could show a line that begins with `lux` and wait for your Enter. All it
-gets is one of its own files on your screen.
+What opens is always a file of that same server, seen with the rights the files are open with, or with "Files follow
+sudo" on, as root only if the shell is root's too. It is only ever saved when you save it. A server could show a line
+that begins with `lux` and wait for your Enter. All it gets is one of its own files on your screen.
 
 A program in a terminal can move the list of files by reporting a folder, as shells do. That shows another folder of
-the same server and opens nothing. While the files are open as root, such reports are ignored.
+the same server and opens nothing. While the files are open as root, such reports are ignored, and the list follows only
+the folder that the server's system gives for the shell.
 
 ## Graphical programs (X11)
 

@@ -10,6 +10,8 @@ To find them, Lux reads `/etc/os-release` and the Proxmox guest configuration an
 - "Detect at every start" in a host's menu signs in at each start without opening a terminal. It never prompts: the host key must be known already, and it waits while the password safe is locked.
 - "Save to hosts…" saves a guest as a host.
 
+With [Files follow sudo](files.md#files-follow-sudo), the files of a Podman or Docker container open as root once the shell in it is root. Proxmox containers always show them as root.
+
 ## A serial console for a Proxmox VM
 
 Lux opens a VM with `qm terminal`, which needs a serial port. On the Proxmox host:

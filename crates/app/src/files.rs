@@ -8,21 +8,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{
-    Cursor, El, FileDialogOptions, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit,
-    Tx, col, el, icon, row, text, text_input,
+    Color, Cursor, El, FileDialogOptions, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec,
+    TextEdit, Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::{Button, ButtonVariant, Menu, MenuItem, ScrollBar as _, TextInput};
 use tokio::task::AbortHandle;
 use tty_core::FileSort;
-use tty_ssh::{Entry, Error, Files, Kind, Leftover, Progress, RemotePath, Replace, Zeroizing};
+use tty_ssh::{Entry, Error, Files, Kind, Leftover, Progress, RemotePath, Replace};
 
 use crate::dialogs::{Dialog, Then};
 use crate::icons;
 use crate::layout::PaneId;
 use crate::look::{BODY, Look, SMALL, TINY};
 use crate::menus::About;
+use crate::root::Sudo;
 use crate::state::{Window, downloads, field};
-use crate::view::icon_button;
+use crate::view::{icon_button, icon_inked};
 
 const ROW: f32 = 26.0;
 /// How long the files wait for the terminal's folder when they open.
@@ -61,6 +62,8 @@ pub struct FilesPanel {
     over: Option<usize>,
     /// Seen with sudo.
     root: bool,
+    /// Where the user's own files were, while these are root's.
+    before: Option<RemotePath>,
     sort: FileSort,
 }
 
@@ -104,6 +107,7 @@ impl FilesPanel {
             dropping: false,
             over: None,
             root: false,
+            before: None,
             sort,
         }
     }
@@ -135,6 +139,17 @@ impl FilesPanel {
 
     pub fn is_root(&self) -> bool {
         self.root
+    }
+
+    /// Something was begun with them, and is not done.
+    pub fn is_in_use(&self) -> bool {
+        self.loading || !self.transfers.is_empty() || self.dropping || self.over.is_some()
+    }
+
+    /// Before they open as the user again. Returns where they were.
+    pub fn leave(&mut self) -> Option<RemotePath> {
+        self.loading = true;
+        self.before.clone()
     }
 
     fn keep(&mut self, folder: RemotePath, entries: Vec<Entry>) {
@@ -261,8 +276,13 @@ impl FilesPanel {
             dropping: false,
             over: None,
             root: false,
+            before: None,
             sort: FileSort::Name,
         }
+    }
+
+    pub fn picture_root(&mut self) {
+        self.root = true;
     }
 
     pub fn picture_transfer(&mut self, name: &str, task: AbortHandle) {
@@ -389,7 +409,7 @@ impl Window {
     }
 
     /// Opens the files as whoever the terminal belongs to.
-    fn open_files(&mut self, id: PaneId, there: Option<RemotePath>) {
+    pub fn open_files(&mut self, id: PaneId, there: Option<RemotePath>) {
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
@@ -417,14 +437,24 @@ impl Window {
             let (files, place) = tokio::join!(files, place);
             Ok::<_, Error>((files?, place))
         };
-        self.link.run(work, move |s, result, _| match result {
+        self.link.run(work, move |s, result, tx| match result {
             Ok((files, place)) => {
                 if let Some(place) = &place
                     && let Some(pane) = s.panes.get_mut(&id)
                 {
                     pane.place.is_at(place);
                 }
-                s.show_opened(id, files, there.or(place), false);
+                let show = move |s: &mut Window, _: &mut Tx| {
+                    s.show_opened(id, files, there.or(place), false);
+                    // It may be root's since before they were open.
+                    s.look_for_root(id);
+                };
+                let Some(panel) = s.panel(id) else { return };
+                if !panel.root {
+                    return show(s, tx);
+                }
+                panel.loading = false;
+                s.once_free(id, tx, show);
             }
             Err(e) => {
                 if let Some(panel) = s.panel(id) {
@@ -457,7 +487,12 @@ impl Window {
         let Some(panel) = self.panel(id) else { return };
         let folder = there.unwrap_or_else(|| files.home().clone());
         panel.files = Some(Arc::new(files));
+        if root && !panel.root {
+            panel.before = panel.folder.clone();
+        }
         panel.root = root;
+        // What was chosen was chosen as someone else.
+        panel.selected.clear();
         // Someone else may see other things.
         panel.seen.clear();
         panel.ahead.clear();
@@ -466,7 +501,7 @@ impl Window {
     }
 
     /// Shows the same folder as root, or as the user again.
-    fn turn_root(&mut self, id: PaneId) {
+    pub fn turn_root(&mut self, id: PaneId) {
         let Some(panel) = self.panel(id).filter(|p| !p.loading) else {
             return;
         };
@@ -474,51 +509,163 @@ impl Window {
             self.say("Copy in progress");
             return;
         }
-        if panel.root {
-            let there = panel.folder.clone();
-            panel.loading = true;
-            self.open_files(id, there);
-        } else {
-            self.files_with_sudo(id, None);
+        let (root, there) = (panel.root, panel.folder.clone());
+        if self.access(id).is_some_and(|a| a.busy) || !root && self.is_password_out(id) {
+            return;
         }
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.place.seen.by_hand = true;
+        }
+        if !root {
+            return self.files_with_sudo(id, Sudo::Pressed);
+        }
+        if let Some(panel) = self.panel(id) {
+            panel.loading = true;
+        }
+        self.open_files(id, there);
     }
 
-    /// Opens the files with sudo. Without a password it tries what the safe has, and then asks.
-    pub fn files_with_sudo(&mut self, id: PaneId, typed: Option<Zeroizing<String>>) {
+    /// Whether the saved password for sudo there is on its way, maybe from another terminal.
+    fn is_password_out(&self, id: PaneId) -> bool {
+        let pane = self.panes.get(&id);
+        let user = pane.and_then(|p| Some((p.host()?, p.connection.as_ref()?.user())));
+        let login = user.and_then(|(host, user)| self.sudo_login(host, user));
+        login.is_some_and(|l| self.safe.is_refused(&l) == Some(false))
+    }
+
+    /// Opens the files with sudo, or takes those that are still open. Without a password it tries
+    /// what the safe has, and then asks, but only someone who pressed the button.
+    pub fn files_with_sudo(&mut self, id: PaneId, how: Sudo) {
+        let by_itself = matches!(how, Sudo::Follow);
+        let alone = self.typed_into(id) == [id];
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
         let (Some(connection), Some(host)) = (pane.connection.clone(), pane.host().cloned()) else {
             return;
         };
-        let user = connection.user().to_owned();
+        let (guest, inside) = (pane.is_guest(), pane.inside_as_root());
+        if guest && inside.is_none() {
+            return;
+        }
+        let (start, seen) = (pane.start_count(), &pane.place.seen);
+        let link = seen.link.clone();
+        let link = link.filter(|_| by_itself && self.settings.files_follow);
+        // By itself only to someone who came through sudo, and never to several at once.
+        let gives = !guest && (!by_itself || seen.by_sudo && !seen.together && alone);
+        // If it is wrong, it must not be sent twice.
+        if by_itself && gives && self.is_password_out(id) {
+            return self.settle_later(id);
+        }
+        let Some(access) = self.access(id).filter(|a| !a.busy) else {
+            return;
+        };
+        let kept = access.files.clone();
+        let tried = by_itself && std::mem::replace(&mut access.tried, true);
+        if tried && kept.is_none() {
+            return;
+        }
+        access.busy = true;
+        let gives = gives && !tried;
+        let typed = match how {
+            Sudo::Typed(password) => Some(password),
+            Sudo::Follow | Sudo::Pressed => None,
+        };
         let asked = typed.is_some();
-        let saved = match asked {
-            true => None,
-            false => self.saved_password(&host, &user),
-        };
-        let Some(panel) = self.panel(id) else { return };
-        panel.loading = true;
+        let user = connection.user().to_owned();
+        let login = self.sudo_login(&host, &user);
+        let login = login.filter(|l| gives && !asked && self.safe.is_refused(l).is_none());
+        let saved = login.as_ref().and_then(|l| self.password_of(l));
+        if let Some(login) = login.as_ref() {
+            self.safe.sends(login);
+        }
+        if let Some(panel) = self.panel(id) {
+            panel.loading = true;
+        }
+        let (at, within) = (Arc::downgrade(&connection), self.panes[&id].inside());
         let work = async move {
-            if typed.is_some() {
-                return connection.files_as_root(typed).await;
-            }
-            match connection.files_as_root(None).await {
-                Err(Error::Password) if saved.is_some() => connection.files_as_root(saved).await,
-                other => other,
-            }
+            let mut sent = false;
+            let top = RemotePath::absolute("/").expect("an absolute path");
+            let opened = async {
+                if let Some(files) = kept
+                    && files.resolve(&top).await.is_ok()
+                {
+                    return Ok(files);
+                }
+                if tried {
+                    return Err(Error::Password);
+                }
+                if let Some(inside) = inside {
+                    return connection.files_in(&inside).await;
+                }
+                if typed.is_some() {
+                    return connection.files_as_root(typed).await;
+                }
+                match connection.files_as_root(None).await {
+                    Err(Error::Password) if saved.is_some() => {
+                        sent = true;
+                        connection.files_as_root(saved).await
+                    }
+                    other => other,
+                }
+            };
+            let opened = opened.await;
+            let folder = match (&opened, link) {
+                (Ok(files), Some(link)) => files.resolve(&link).await.ok(),
+                _ => None,
+            };
+            (opened, sent, folder)
         };
-        self.link.run(work, move |s, result, tx| {
+        self.link.run(work, move |s, (opened, sent, folder), tx| {
+            let keeps = s.settings.files_follow_sudo;
+            if let Some(login) = &login {
+                s.safe.answered(login, sent && opened.is_err());
+            }
+            if let Some(access) = s.access.iter_mut().find(|a| a.is_for(&at, &within)) {
+                access.busy = false;
+                access.files = opened.as_ref().ok().filter(|_| keeps).cloned();
+            }
+            if s.panes.get(&id).is_none_or(|p| p.start_count() != start) {
+                return;
+            }
             let Some(panel) = s.panel(id) else { return };
             panel.loading = false;
-            match result {
+            match opened {
+                Ok(files) if by_itself => {
+                    let shown = s.shown_files().is_some_and(|(shown, _)| shown == id);
+                    if s.wants_other(id) != Some(true) || !shown || s.is_in_use(id) {
+                        s.settle_root(id);
+                        return;
+                    }
+                    let mut there = s.panel(id).and_then(|p| p.folder.clone());
+                    // Not the folder in sight, which any program could have reported.
+                    if s.settings.files_follow {
+                        let folder = folder.unwrap_or_else(|| files.home().clone());
+                        if let Some(pane) = s.panes.get_mut(&id) {
+                            pane.place.is_at(&folder);
+                        }
+                        there = Some(folder);
+                    }
+                    s.show_opened(id, files.again(), there, true);
+                    s.watch_root(id);
+                }
                 Ok(files) => {
-                    let there = panel.folder.clone();
-                    s.show_opened(id, files, there, true);
+                    s.once_free(id, tx, move |s, _| {
+                        // Where they are by then.
+                        let there = s.panel(id).and_then(|p| p.folder.clone());
+                        s.show_opened(id, files.again(), there, true);
+                        // The shell may have changed hands meanwhile, or do so later.
+                        s.settle_root(id);
+                        s.watch_root(id);
+                    });
                 }
+                // The button says that the shell is root's. That is all.
+                Err(_) if by_itself => {}
                 Err(Error::Password) => {
-                    s.show(Dialog::sudo(id, &user, host.title(), asked), tx);
+                    let ask = Dialog::sudo(id, &user, host.title(), asked);
+                    s.once_free(id, tx, |s, tx| s.show(ask, tx));
                 }
+                Err(e) if guest => s.say(format!("Root file access failed. {e}")),
                 Err(e) => s.say(format!("sudo file access failed. {e}")),
             }
         });
@@ -677,12 +824,16 @@ impl Window {
         let Some(items) = self.panel(id).map(|p| p.chosen()).filter(|i| !i.is_empty()) else {
             return;
         };
+        let root = self.panel(id).is_some_and(|p| p.root);
         let options = FileDialogOptions {
             title: "Download to".into(),
             directory: downloads(),
             ..Default::default()
         };
         tx.open_folder(options, move |s: &mut Window, picked, _| match picked {
+            Ok(Some(_)) if s.panel(id).is_some_and(|p| p.root != root) => {
+                s.say("Download cancelled: file user changed");
+            }
             Ok(Some(to)) => s.copy(id, Copy::Down { items, to }, Replace::Never),
             Ok(None) => {}
             Err(e) => s.say(format!("Folder dialog failed. {e}")),
@@ -695,10 +846,11 @@ impl Window {
             ..Default::default()
         };
         // The folder in sight when this was asked for is the one that is meant.
-        let meant = self.panel(id).and_then(|p| p.folder.clone());
+        let place = |p: &mut FilesPanel| (p.folder.clone(), p.root);
+        let meant = self.panel(id).map(place);
         tx.open_files(options, move |s: &mut Window, picked, _| match picked {
             Ok(Some(items)) => {
-                if s.panel(id).and_then(|p| p.folder.clone()) == meant {
+                if s.panel(id).map(place) == meant {
                     s.upload(id, items);
                 } else {
                     s.say("Upload cancelled: folder changed");
@@ -926,7 +1078,8 @@ impl Window {
             return;
         }
         let folder = panel.folder.as_ref().map(RemotePath::shown);
-        let place = format!("{} on {}", folder.unwrap_or_default(), pane.name());
+        let who = if panel.root { " as root" } else { "" };
+        let place = format!("{} on {}{who}", folder.unwrap_or_default(), pane.name());
         let prod = self.is_prod(pane);
         self.show(Dialog::delete_files(id, items, &place, prod), tx);
     }
@@ -1205,12 +1358,13 @@ fn not_yet(l: &'static Look, id: PaneId, error: Option<&str>) -> El {
     }
 }
 
-/// With `sudo`, whoever is signed in has something to gain from it.
+/// `shield` is there where someone has something to gain from sudo, and set when their shell has
+/// it already.
 pub fn view(
     l: &'static Look,
     id: PaneId,
     panel: Option<&FilesPanel>,
-    sudo: bool,
+    shield: Option<bool>,
     width: f32,
 ) -> El {
     let Some(panel) = panel else {
@@ -1240,7 +1394,7 @@ pub fn view(
                 panel.dropping = over;
             }
         })
-        .child(tools(l, id, panel, sudo))
+        .child(tools(l, id, panel, shield))
         .child(path_field(l, id, panel))
         .children(filter(l, id, panel, width))
         .children((!panel.entries.is_empty()).then(|| sorting(l, id, panel)))
@@ -1275,7 +1429,7 @@ pub fn view(
     out
 }
 
-fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, sudo: bool) -> El {
+fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>) -> El {
     let key = |name: &str| format!("files-{name}-{}", id.0);
     let up = panel.folder.as_ref().and_then(RemotePath::parent);
     let go_up = icon_button(l, key("up"), &icons::ARROW_UP, "Up one folder (Backspace)");
@@ -1283,15 +1437,20 @@ fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, sudo: bool) -> El {
         Some(up) => go_up.on_press(move |s: &mut Window| s.go(id, up.clone())),
         None => go_up.disabled(true).opacity(0.4),
     };
-    let sudo = sudo.then(|| {
-        let (symbol, help) = match panel.root {
-            true => (&icons::SHIELD_CHECK, "Viewing as root. Switch back"),
-            false => (&icons::SHIELD, "Reopen with sudo"),
+    let sudo = shield.map(|calls| {
+        let inked = |symbol, help, ink: Color| {
+            icon_inked(l, key("sudo"), symbol, help, ink, ink)
+                .fill(ink.alpha(0.16))
+                .border(1.0, ink)
         };
-        let button = icon_button(l, key("sudo"), symbol, help);
-        let button = match panel.root {
-            true => button.fill(l.prod.alpha(0.16)),
-            false => button,
+        let button = match (panel.root, calls) {
+            (true, _) => inked(&icons::SHIELD_CHECK, "Viewing as root. Switch back", l.prod),
+            (false, true) => inked(
+                &icons::SHIELD,
+                "Terminal is root. Open files as root",
+                l.accent,
+            ),
+            (false, false) => icon_button(l, key("sudo"), &icons::SHIELD, "Reopen with sudo"),
         };
         button.on_press(move |s: &mut Window| s.turn_root(id))
     });

@@ -33,8 +33,25 @@ pub struct Keeper {
     busy: bool,
     used: Option<Instant>,
     watch: Option<AbortHandle>,
+    /// What sudo was given, until the password changes. Never the password itself.
+    sent: Vec<Sent>,
     /// What panes sign in with, to be saved once it turns out to be right.
     pub typed: Vec<Given>,
+}
+
+/// A saved password that went to a server's sudo.
+struct Sent {
+    login: Login,
+    refused: bool,
+}
+
+/// Whose password that is, and where.
+#[derive(Clone, PartialEq)]
+pub struct Login {
+    address: String,
+    port: u16,
+    user: String,
+    account: AccountId,
 }
 
 impl Keeper {
@@ -80,6 +97,35 @@ impl Keeper {
         {
             self.open = self.memory.as_ref().and_then(Memory::open);
         }
+        self.forget_changed();
+    }
+
+    /// Another password may be tried again.
+    fn forget_changed(&mut self) {
+        let changed = self.open.as_mut().map(Safe::take_changed);
+        let changed = changed.unwrap_or_default();
+        self.sent.retain(|s| !changed.contains(&s.login.account));
+    }
+
+    /// `None` if sudo never got it, `Some(false)` while the answer is still to come.
+    pub fn is_refused(&self, login: &Login) -> Option<bool> {
+        let sent = self.sent.iter().find(|s| s.login == *login);
+        sent.map(|s| s.refused)
+    }
+
+    pub fn sends(&mut self, login: &Login) {
+        self.sent.push(Sent {
+            login: login.clone(),
+            refused: false,
+        });
+    }
+
+    /// Sudo has answered, or was not asked.
+    pub fn answered(&mut self, login: &Login, refused: bool) {
+        self.sent.retain_mut(|s| {
+            s.refused |= refused && s.login == *login;
+            s.refused || s.login != *login
+        });
     }
 
     pub fn exists(&self) -> bool {
@@ -683,16 +729,19 @@ impl Window {
         at: impl Fn(&Place) -> Option<Place>,
     ) -> Result<Vec<Place>, Error> {
         self.safe.touch();
-        match &mut self.safe.open {
+        let done = match &mut self.safe.open {
             Some(safe) => safe.unpack(parcel, replace, at),
             None => Err(Error::System("The password safe is locked".into())),
-        }
+        };
+        self.safe.forget_changed();
+        done
     }
 
     /// Runs a change to the open safe, and says so when it fails.
     pub fn change_safe<T>(&mut self, f: impl FnOnce(&mut Safe) -> Result<T, Error>) -> Option<T> {
         self.safe.touch();
         let result = f(self.safe.open.as_mut()?);
+        self.safe.forget_changed();
         result.map_err(|e| self.complain(e.to_string())).ok()
     }
 
@@ -871,11 +920,20 @@ impl Window {
         self.may_have_account(host.id).then_some(account.id)
     }
 
-    /// The password the open safe has for `user` on a host, which is what sudo there wants too.
-    pub fn saved_password(&mut self, host: &Host, user: &str) -> Option<Zeroizing<String>> {
+    /// Whose password the open safe has for `user` on a host, which is what sudo there wants too.
+    pub fn sudo_login(&self, host: &Host, user: &str) -> Option<Login> {
         let safe = self.safe.open.as_ref()?;
         let account = safe.account_at(&place(host)).filter(|a| a.user == user)?;
-        let password = safe.password(account.id).ok()?;
+        Some(Login {
+            address: host.address.clone(),
+            port: host.port(),
+            user: user.to_owned(),
+            account: account.id,
+        })
+    }
+
+    pub fn password_of(&mut self, login: &Login) -> Option<Zeroizing<String>> {
+        let password = self.safe.open.as_ref()?.password(login.account).ok()?;
         self.safe.touch();
         Some(password)
     }

@@ -278,6 +278,14 @@ impl Files {
         }
     }
 
+    /// The same for another list, which has uploads of its own.
+    pub fn again(&self) -> Files {
+        Files {
+            left: Arc::default(),
+            ..self.clone()
+        }
+    }
+
     /// Where the user's shell starts.
     pub fn home(&self) -> &RemotePath {
         &self.home

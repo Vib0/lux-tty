@@ -209,6 +209,9 @@ impl Preview {
             if new.leave_backups && !s.settings.leave_backups {
                 notes.push("Settings: keep .bak on save".into());
             }
+            if new.files_follow_sudo && !s.settings.files_follow_sudo {
+                notes.push("Settings: files follow sudo".into());
+            }
             if new.lock_after > s.settings.lock_after {
                 let minutes = new.lock_after;
                 notes.push(format!("Settings: safe auto-lock {minutes} minutes"));
@@ -883,6 +886,7 @@ mod tests {
         let settings = Settings {
             font_size: 18.0,
             commands: vec!["uptime".into()],
+            files_follow_sudo: true,
             ..Settings::default()
         };
         let text = setup::write(&old, &settings, &[]).unwrap();
@@ -920,6 +924,7 @@ mod tests {
         preview.look(&window);
         assert_eq!((preview.hosts.new, preview.hosts.same), (1, 1));
         assert!(preview.take.settings, "nothing was set here yet");
+        assert_eq!(preview.notes, "Settings: files follow sudo");
         let form = SetupForm::new(Page::Look(Box::new(preview)));
         window.dialog = Some(Dialog::Setup(Box::new(form)));
 
