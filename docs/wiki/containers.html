@@ -62,6 +62,7 @@
 <li>"Detect at every start" in a host's menu signs in at each start without opening a terminal. It never prompts: the host key must be known already, and it waits while the password safe is locked.</li>
 <li>"Save to hosts…" saves a guest as a host.</li>
 </ul>
+<p>With <a href="files.html#files-follow-sudo">Files follow sudo</a>, the files of a Podman or Docker container open as root once the shell in it is root. Proxmox containers always show them as root.</p>
 <h2 id="a-serial-console-for-a-proxmox-vm">A serial console for a Proxmox VM</h2>
 <p>Lux opens a VM with <code>qm terminal</code>, which needs a serial port. On the Proxmox host:</p>
 <pre class="sh"><code>qm set 101 -serial0 socket</code></pre>

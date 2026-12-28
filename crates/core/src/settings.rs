@@ -175,6 +175,8 @@ pub struct Settings {
     pub files_after_connect: bool,
     /// The files go where the terminal goes.
     pub files_follow: bool,
+    /// The files are open as root while the shell in front is root's.
+    pub files_follow_sudo: bool,
     pub files_sort: FileSort,
     pub editor_keys: EditorKeys,
     /// The first save of a file in the editor leaves the old one beside it, as `name.bak`. Without
@@ -245,6 +247,7 @@ impl Default for Settings {
             sidebar_files: true,
             files_after_connect: true,
             files_follow: true,
+            files_follow_sudo: false,
             files_sort: FileSort::Name,
             editor_keys: EditorKeys::Normal,
             leave_backups: false,

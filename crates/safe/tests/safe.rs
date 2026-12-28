@@ -242,3 +242,26 @@ fn a_file_can_not_send_a_password_that_is_here_to_a_server_of_its_own() {
     mine.unpack(&parcel, true, |p| Some(p.clone())).unwrap();
     assert_eq!(*mine.password(id).unwrap(), "a guess");
 }
+
+#[test]
+fn only_another_password_counts_as_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("safe");
+    let mut safe = Safe::create(&path, MASTER).unwrap();
+    let id = safe.add("Work", "kim", "old").unwrap();
+    safe.edit(id, "Office", "kim", Some("old")).unwrap();
+    safe.edit(id, "Office", "kim", None).unwrap();
+    assert!(safe.take_changed().is_empty());
+    safe.edit(id, "Office", "kim", Some("new")).unwrap();
+    assert_eq!(safe.take_changed(), [id]);
+    assert!(safe.take_changed().is_empty());
+    // In another window.
+    let mut other = Safe::open(&path, MASTER).unwrap();
+    other.edit(id, "Office", "kim", Some("newer")).unwrap();
+    safe.refresh().unwrap();
+    assert_eq!(safe.take_changed(), [id]);
+    // A change that is not saved is none.
+    other.edit(id, "Office", "kim", Some("newest")).unwrap();
+    assert!(safe.edit(id, "Office", "kim", Some("lost")).is_err());
+    assert!(safe.take_changed().is_empty());
+}

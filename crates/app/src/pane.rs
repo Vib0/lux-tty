@@ -717,7 +717,7 @@ impl Window {
             rune::Ime::Preedit(text, ..) => pane.composing.clone_from(text),
             rune::Ime::Commit(text) => {
                 pane.composing.clear();
-                for id in self.typed_into(id) {
+                for id in self.send_into(id) {
                     self.type_into_desktop(id, text);
                     if let Some(session) = self.session(id) {
                         session.text(text.clone());

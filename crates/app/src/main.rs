@@ -40,6 +40,7 @@ mod place;
 mod ports;
 mod rdp;
 mod replace;
+mod root;
 mod safe;
 mod sessions;
 mod setup;

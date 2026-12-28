@@ -263,7 +263,7 @@ impl Window {
         }
         pane.connection = None;
         pane.let_go_of_files();
-        self.close_unused_ports();
+        self.close_unused();
     }
 
     // The list under another server's tab

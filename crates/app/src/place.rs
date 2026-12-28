@@ -16,10 +16,13 @@ use tty_ghostty::{Key, KeyPress, Mods, Screen};
 use tty_ssh::{Connection, Error, Files, Finder, InFront, Kind, RemotePath};
 
 use crate::layout::PaneId;
+use crate::root::Seen;
 use crate::state::{Source, Window};
 
 /// How long after Enter the shell is looked at: soon, and again for a slow one.
 const LOOKS: [Duration; 2] = [Duration::from_millis(150), Duration::from_millis(900)];
+/// And once more for sudo, which can take its time with a password.
+const SLOW_SUDO: Duration = Duration::from_secs(3);
 /// Enter waits at most this long for an answer.
 const HELD: Duration = Duration::from_secs(3);
 /// Files that one command opens at most.
@@ -40,6 +43,8 @@ pub struct Place {
     /// The shell is a new one, and the files stay where they were. So where it is first found
     /// is where it began, and no move to follow.
     anew: bool,
+    /// Whose shell it is, for files that follow that.
+    pub seen: Seen,
 }
 
 impl Place {
@@ -131,8 +136,25 @@ impl Window {
 
     /// Looks where the terminal is, and lets the files follow if it has moved.
     pub fn follow(&mut self, id: PaneId) {
+        let sudo = self.settings.files_follow_sudo;
+        let waits = LOOKS.into_iter().chain(sudo.then_some(SLOW_SUDO));
+        self.look_at_shell(id, self.settings.files_follow, waits);
+    }
+
+    /// Looks whose shell it is, and lets only that count.
+    pub fn look_for_root(&mut self, id: PaneId) {
+        self.look_at_shell(id, false, [Duration::ZERO, SLOW_SUDO]);
+    }
+
+    pub fn look_at_shell(
+        &mut self,
+        id: PaneId,
+        folders: bool,
+        waits: impl IntoIterator<Item = Duration>,
+    ) {
         let shown = self.shown_files().is_some_and(|(shown, _)| shown == id);
-        if !self.settings.files_follow || !shown {
+        let sudo = self.settings.files_follow_sudo;
+        if !(folders || sudo) || !shown {
             return;
         }
         let root = self.root_files(id);
@@ -143,17 +165,34 @@ impl Window {
         let Some(finder) = pane.place.finder() else {
             return;
         };
-        for wait in LOOKS {
+        for wait in waits {
             let (finder, root) = (finder.clone(), root.clone());
             let work = async move {
                 tokio::time::sleep(wait).await;
-                folder_of(finder.find().await.ok()??, root).await
+                let (front, shell) = match sudo {
+                    true => finder.find_shell().await.ok()??,
+                    false => (finder.find().await.ok()??, None),
+                };
+                let link = front.link.clone();
+                Some((shell, link, folder_of(front, root).await))
             };
-            self.link.run(work, move |s, folder, _| {
-                let pane = s.panes.get(&id);
-                if pane.is_some_and(|p| p.place.line == line && p.start_count() == start)
-                    && let Some(folder) = folder
+            self.link.run(work, move |s, found, _| {
+                // Also an answer that is too late to turn the files.
+                if found.as_ref().is_some_and(|(shell, ..)| shell.is_some())
+                    && let Some(pane) = s.panes.get_mut(&id)
                 {
+                    pane.place.seen.untold = 0;
+                }
+                s.watch_root(id);
+                let pane = s.panes.get(&id);
+                let Some((shell, link, folder)) = found.filter(|_| {
+                    pane.is_some_and(|p| p.place.line == line && p.start_count() == start)
+                }) else {
+                    return;
+                };
+                // The files of the one user don't go where the other one is.
+                let turns = shell.is_some_and(|sh| s.shell_is(id, sh, link, folder.as_ref()));
+                if let Some(folder) = folder.filter(|_| folders && !turns) {
                     s.moved(id, folder);
                 }
             });
@@ -178,7 +217,7 @@ impl Window {
 
     /// Called before a key goes to a terminal. True when Enter is held back.
     pub fn before_key(&mut self, id: PaneId, press: &KeyPress) -> bool {
-        let alone = self.typed_into(id) == [id];
+        let alone = self.send_into(id) == [id];
         // What is typed at once may not be drawn yet.
         let enter = press.key == Key::Enter && press.mods == Mods::default();
         let Some(pane) = self.panes.get_mut(&id) else {
@@ -189,6 +228,12 @@ impl Window {
         }
         let line = pane.screen.as_ref().and_then(typed_line);
         if !enter {
+            // Ends a shell as `exit` does.
+            let ends = press.mods.ctrl && press.key == Key::Char('d');
+            if ends && self.settings.files_follow_sudo {
+                self.line_sent(id);
+                return false;
+            }
             let stops = press.mods.ctrl && press.key == Key::Char('c');
             match (stops, &pane.place.prompt) {
                 (true, _) => pane.place.prompt = None,
@@ -207,13 +252,29 @@ impl Window {
             return true;
         }
         pane.place.prompt = None;
-        pane.place.line += 1;
-        self.follow(id);
+        self.line_sent(id);
         false
     }
 
+    /// The shell may do something now, so the files look where it is and whose.
+    fn line_sent(&mut self, id: PaneId) {
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.place.line += 1;
+        }
+        self.follow(id);
+    }
+
+    /// Remembers of sessions that something was typed into several of them.
+    pub fn note_together(&mut self, panes: &[PaneId]) {
+        for id in panes.iter().filter(|_| panes.len() > 1) {
+            if let Some(pane) = self.panes.get_mut(id) {
+                pane.place.seen.together = true;
+            }
+        }
+    }
+
     /// `lux name` was typed. Opens it if a shell is waiting for a command, and is Enter as ever
-    /// if not.
+    /// if not. With "Files follow sudo", root's files are only for a shell that is root's.
     fn open_typed(&mut self, id: PaneId) {
         let root = self.root_files(id);
         let Some(pane) = self.panes.get(&id) else {
@@ -224,29 +285,35 @@ impl Window {
             return;
         };
         let start = pane.start_count();
-        let as_root = root.is_some();
-        let open = pane
-            .files
-            .as_ref()
-            .and_then(|p| p.opened())
-            .or(root.clone());
+        let sudo = self.settings.files_follow_sudo;
+        let open = pane.files.as_ref().and_then(|p| p.opened());
         let inside = match &pane.source {
             Source::Guest(_, guest) => guest.inside(),
             _ => None,
         };
         let work = async move {
-            let find = tokio::time::timeout(HELD, finder.find()).await;
-            let front = find.ok()?.ok()??;
-            if !is_shell(&front.program) {
+            let find = async {
+                match sudo {
+                    true => finder.find_shell().await,
+                    false => Ok(finder.find().await?.map(|front| (front, None))),
+                }
+            };
+            let find = tokio::time::timeout(HELD, find).await;
+            let (front, shell) = find.ok()?.ok()??;
+            if !front.is_shell() {
                 return None;
             }
-            let folder = folder_of(front, root).await;
+            let is_root = !sudo || shell.is_some_and(|s| s.root);
+            let as_root = root.is_some() && is_root;
+            let open = open.filter(|_| as_root || root.is_none());
+            let link = front.link.clone();
+            let folder = folder_of(front, root.filter(|_| as_root)).await;
             let files = match (open, inside) {
                 (Some(files), _) => Ok(files),
                 (None, Some(inside)) => connection.files_in(&inside).await.map(Arc::new),
                 (None, None) => connection.files().await.map(Arc::new),
             };
-            Some((folder, files))
+            Some((folder, files, as_root, shell.map(|s| (s, link))))
         };
         self.link.run(work, move |s, found, _| {
             // By now the last letters are there too.
@@ -267,11 +334,14 @@ impl Window {
                 },
                 text: None,
             };
-            let (Some((folder, files)), Some(names)) = (found, names) else {
+            let (Some((folder, files, as_root, shell)), Some(names)) = (found, names) else {
                 return session.key(key(Key::Enter, false));
             };
             // The shell never gets to see it: the line is emptied, not run.
             session.key(key(Key::Char('u'), true));
+            if let Some((shell, link)) = shell {
+                s.shell_is(id, shell, link, folder.as_ref());
+            }
             let Some(folder) = folder else {
                 return s.say("Terminal user changed. Reopen files with sudo");
             };
@@ -319,14 +389,6 @@ impl Window {
                 });
         }
     }
-}
-
-fn is_shell(program: &str) -> bool {
-    let name = program.trim_start_matches('-');
-    [
-        "bash", "sh", "zsh", "ash", "dash", "ksh", "mksh", "fish", "busybox",
-    ]
-    .contains(&name)
 }
 
 /// The line with the cursor, up to it, from where it began.

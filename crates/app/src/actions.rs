@@ -277,6 +277,9 @@ impl Window {
             Action::Sidebar => {
                 self.settings.sidebar_open = !self.settings.sidebar_open;
                 self.save_settings();
+                if let Some(id) = self.files_pane() {
+                    self.look_for_root(id);
+                }
             }
             Action::NextTab if !self.tabs.is_empty() => {
                 self.next_tab(false, tx);

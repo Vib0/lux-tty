@@ -1239,7 +1239,8 @@ async fn complaints_from_a_shell_make_sense() {
 /// Needs a user who may use sudo with their password.
 #[tokio::test]
 async fn sudo_opens_files_as_root() {
-    let (Some((user, password)), Ok(_)) = (account(), std::env::var("TTY_TEST_SUDO")) else {
+    let kind = std::env::var("TTY_TEST_SUDO").ok();
+    let (Some((user, password)), Some(_)) = (account(), kind.filter(|k| k != "free")) else {
         eprintln!("skipped: no account that may use sudo");
         return;
     };

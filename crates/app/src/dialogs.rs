@@ -20,6 +20,7 @@ use crate::look::{BODY, Look, SMALL, STRONG, Under};
 use crate::offer::Offer;
 use crate::picks::Batch;
 use crate::ports::PortsForm;
+use crate::root::Sudo;
 use crate::safe::SafeForm;
 use crate::setup::SetupForm;
 use crate::state::{Window, field};
@@ -945,7 +946,7 @@ impl Window {
         let password = Zeroizing::new(std::mem::take(&mut form.edit.text));
         let pane = form.pane;
         self.close_dialog(tx);
-        self.files_with_sudo(pane, Some(password));
+        self.files_with_sudo(pane, Sudo::Typed(password));
     }
 
     fn answer_sure(&mut self, tx: &mut Tx) {
@@ -1812,6 +1813,10 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
             s.settings.files_follow = !s.settings.files_follow;
         },
     );
+    let sudo = switch(s.settings.files_follow_sudo, "Files follow sudo", |s| {
+        s.settings.files_follow_sudo = !s.settings.files_follow_sudo;
+        s.settle_sudo();
+    });
     let old_files = switch(s.settings.leave_backups, "Keep .bak on save", |s| {
         s.settings.leave_backups = !s.settings.leave_backups;
     });
@@ -1953,6 +1958,11 @@ fn settings(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         Page::Files => {
             rows.push(line("Show files on connect", "", after));
             rows.push(line("Files follow terminal folder", "", follow));
+            rows.push(line(
+                "Files follow sudo",
+                "Opens files as root while the shell is root",
+                sudo,
+            ));
             rows.push(line("Editor keys", "", keys));
             rows.push(line("Keep .bak on save", "", old_files));
         }

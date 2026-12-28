@@ -55,6 +55,18 @@ pub const SCENES: &[Scene] = &[
     ("theme-latte", |s| themed(s, "Catppuccin Latte")),
     ("theme-gruvbox-light", |s| themed(s, "Gruvbox Light")),
     ("files", with_files),
+    ("files-root", |s| as_root(s, true)),
+    ("files-root-shell", |s| as_root(s, false)),
+    ("files-root-light", |s| {
+        s.dark = false;
+        s.settings.appearance = Appearance::Light;
+        as_root(s, true);
+    }),
+    ("files-root-shell-light", |s| {
+        s.dark = false;
+        s.settings.appearance = Appearance::Light;
+        as_root(s, false);
+    }),
     ("files-light", |s| {
         s.dark = false;
         s.settings.appearance = Appearance::Light;
@@ -1051,6 +1063,18 @@ fn container(s: &mut Window) {
         let id = s.open_picture(source, shown, (at > 0).then_some(true));
         if let Some(pane) = s.panes.get_mut(&id) {
             pane.title = title.into();
+        }
+    }
+}
+
+/// A shell that is root's, with root's files or still the user's.
+fn as_root(s: &mut Window, files: bool) {
+    work(s);
+    s.settings.files_follow_sudo = true;
+    if let Some(pane) = s.panes.values_mut().find(|p| p.files.is_some()) {
+        pane.place.seen.root = Some(true);
+        if let Some(panel) = pane.files.as_mut().filter(|_| files) {
+            panel.picture_root();
         }
     }
 }

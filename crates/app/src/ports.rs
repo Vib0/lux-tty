@@ -106,8 +106,9 @@ impl Window {
         });
     }
 
-    /// Closes the ports whose connection has no terminal any more.
-    pub fn close_unused_ports(&mut self) {
+    /// Closes the ports whose connection has no terminal any more, and what is open as root there.
+    pub fn close_unused(&mut self) {
+        self.close_unused_access();
         let panes = &self.panes;
         self.ports.retain(|port| {
             let mut used = panes.values().filter_map(|p| p.connection.as_ref());

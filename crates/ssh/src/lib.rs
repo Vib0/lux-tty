@@ -32,7 +32,7 @@ pub use files::{Entry, Files, Kind, Leftover, Progress, RemotePath, Replace, Sta
 pub use forward::Tunnel;
 pub use knock::{Knock, knock};
 pub use known_hosts::forget;
-pub use place::{Finder, InFront};
+pub use place::{Finder, InFront, Shell};
 pub use watch::Watch;
 pub use x11::{Cookie, Display, Opened, Pipe};
 
