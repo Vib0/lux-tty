@@ -18,6 +18,7 @@ Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host
 | Monitoring | on |
 | Reachability check | off |
 | Detect containers and VMs | on |
+| [Detect when a host is added](containers.md) (only with the setting above) | on |
 | Show files on connect | on |
 | Files follow terminal folder | on |
 | [Files follow sudo](files.md#files-follow-sudo) (root's files while the shell is root) | off |

@@ -567,6 +567,9 @@ impl Window {
         self.safe.touch();
         self.watch_safe();
         // Connections that waited for it.
+        for question in self.visits.take_accounts() {
+            self.hand_over(question.ask);
+        }
         for question in std::mem::take(&mut self.questions) {
             if question.is_account() {
                 self.hand_over(question.ask);
@@ -849,6 +852,7 @@ impl Window {
         let panes: Vec<PaneId> = self
             .questions
             .iter()
+            .chain(&self.visits.held)
             .filter(|q| waits(q))
             .map(|q| q.pane)
             .collect();
@@ -1288,6 +1292,7 @@ pub fn ask_unlock(
         .w_full()
         .gap(14.0)
         .child(paragraph(l, &words))
+        .children(crate::visits::reason(s, l, question))
         .child(labelled(l, t("Master password"), input))
         .children(once(s, l));
     if !question.error.is_empty() {

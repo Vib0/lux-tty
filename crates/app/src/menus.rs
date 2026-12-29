@@ -155,10 +155,8 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                         .icon(&icons::COPY),
                 );
                 menu = menu.item(
-                    then(t("Detect containers and VMs"), move |s, tx| {
-                        s.ask_look(id, tx)
-                    })
-                    .icon(&icons::REFRESH),
+                    then(t("Detect containers and VMs"), move |s, _| s.ask_look(id))
+                        .icon(&icons::REFRESH),
                 );
                 let by_itself = then(t("Detect at every start"), move |s, _| s.toggle_look(id));
                 menu = menu.item(by_itself.icon(&icons::MONITOR).checked(host.look_at_start));
@@ -206,7 +204,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             }
             menu = menu
                 .separator()
-                .item(then(t("Refresh"), move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+                .item(then(t("Refresh"), move |s, _| s.ask_look(host)).icon(&icons::REFRESH));
         }
         About::Mux(id) => {
             let Some(session) = s.mux_session(id) else {
@@ -222,7 +220,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .item(then(open, move |s, tx| s.open_mux_session(&id, tx)).icon(&icons::TERMINAL))
                 .item(then(t("Copy name"), move |_, tx| tx.copy(name.clone())).icon(&icons::COPY))
                 .separator()
-                .item(then(t("Refresh"), move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+                .item(then(t("Refresh"), move |s, _| s.ask_look(host)).icon(&icons::REFRESH));
         }
         About::Folder(path) => {
             let of = || path.clone();

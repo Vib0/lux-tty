@@ -604,6 +604,14 @@ impl Finds {
         }
     }
 
+    /// Keeps what was found when it turns out who has signed in to a host.
+    pub fn follow(&mut self, from: &Host, to: &Host) {
+        let mut hosts = self.hosts.iter_mut();
+        if let Some(found) = hosts.find(|f| f.host == from.id && f.target == from.target()) {
+            found.target = to.target();
+        }
+    }
+
     pub fn forget(&mut self, id: HostId) {
         self.hosts.retain(|f| f.host != id);
     }

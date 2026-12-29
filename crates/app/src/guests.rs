@@ -274,16 +274,16 @@ impl Window {
         self.save_finds();
     }
 
-    /// Looks because the user asked to. Without a connection it opens one first.
-    pub fn ask_look(&mut self, id: HostId, tx: &mut Tx) {
+    /// Looks because the user asked to. Without a connection it signs in for that.
+    pub fn ask_look(&mut self, id: HostId) {
         let Some(host) = self.library.host(id).cloned() else {
             return;
         };
-        self.look_loud = Some(id);
-        if self.shared_connection(&host).is_some() {
+        if self.shared_connection(&host).is_some() && !self.visits.is_at(id) {
+            self.look_loud = Some(id);
             self.look_now(id);
         } else {
-            self.open(host, tx);
+            self.visit_host(id, true);
         }
     }
 
@@ -298,7 +298,7 @@ impl Window {
         }
     }
 
-    fn look_now(&mut self, id: HostId) {
+    pub fn look_now(&mut self, id: HostId) {
         self.paces.entry(id).or_default().ask(Instant::now());
         self.look_when_due(id);
     }
@@ -452,6 +452,7 @@ impl Window {
     /// Asks a connected host what runs on it. This never opens a connection.
     fn look_at(&mut self, id: HostId, look: Look, skips: bool) {
         let kept = self.paces.get_mut(&id).and_then(|p| p.kept.take());
+        let visit = self.visits.connected_to(id);
         let host = self.library.host(id).cloned();
         let host = host.filter(|h| h.protocol == Protocol::Ssh);
         let connection = host.as_ref().and_then(|h| self.shared_connection(h));
@@ -459,7 +460,7 @@ impl Window {
             if let Some(pace) = self.paces.get_mut(&id) {
                 pace.give_up();
             }
-            return;
+            return self.end_visit(visit);
         };
         if look == Look::Sessions {
             let work = async move {
@@ -489,8 +490,10 @@ impl Window {
         let refused = self.finds.of(&host).filter(|_| skips);
         let skipped = refused.map_or_else(Vec::new, |f| f.refused.clone());
         let script = look_without(&skipped);
+        let user = connection.user().to_owned();
         let work = async move { connection.script(&script).await };
         self.link.run(work, move |s, result, _| {
+            let host = s.signed_in_as(&host, &user);
             let loud = s.look_loud == Some(id);
             if loud {
                 s.look_loud = None;
@@ -520,6 +523,7 @@ impl Window {
             if loud {
                 s.say(news);
             }
+            s.end_visit(visit);
             s.look_when_due(id);
         });
     }
@@ -558,7 +562,7 @@ pub fn refusal(found: &Found) -> Option<String> {
 
 /// Against a real server, tmux and screen, and a `docker` made here that prints what it is told.
 #[cfg(all(test, unix, feature = "demo"))]
-mod tests {
+pub mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -574,7 +578,7 @@ mod tests {
     use crate::layout::Layout;
     use crate::state::Link;
 
-    struct Server(Child);
+    pub struct Server(Child);
 
     impl Drop for Server {
         fn drop(&mut self) {
@@ -583,7 +587,7 @@ mod tests {
         }
     }
 
-    fn has(program: &str, arg: &str) -> bool {
+    pub fn has(program: &str, arg: &str) -> bool {
         Command::new(program).arg(arg).output().is_ok()
     }
 
@@ -591,7 +595,7 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    fn serve(dir: &Path) -> (Server, Host) {
+    pub fn serve(dir: &Path) -> (Server, Host) {
         for key in ["host_key", "key"] {
             let mut keygen = Command::new("ssh-keygen");
             let keygen = keygen.args(["-qt", "ed25519", "-N", "", "-f"]);
@@ -643,7 +647,7 @@ mod tests {
         (server, host)
     }
 
-    fn until(run: &mut Runtime<Window>, what: &str, secs: u64, is: impl Fn(&Window) -> bool) {
+    pub fn until(run: &mut Runtime<Window>, what: &str, secs: u64, is: impl Fn(&Window) -> bool) {
         let begin = Instant::now();
         while !is(&run.state) {
             let found: Vec<_> = run.state.library.search("").into_iter().cloned().collect();

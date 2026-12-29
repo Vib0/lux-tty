@@ -74,6 +74,12 @@ pub fn user_to_ask(ask: &Ask) -> Option<&str> {
     }
 }
 
+impl Offer {
+    pub fn host(&self) -> &Host {
+        &self.whose.host
+    }
+}
+
 impl crate::safe::Keeper {
     pub fn forget_typed(&mut self, pane: PaneId) {
         self.typed.retain(|g| g.pane != pane);
@@ -150,6 +156,9 @@ impl Window {
         for given in self.safe.typed.iter_mut().filter(|g| g.pane == pane) {
             given.ready = true;
         }
+        if !self.panes.contains_key(&pane) && !self.visits.asks(pane) {
+            self.safe.forget_typed(pane);
+        }
     }
 
     /// Answers a connection with what was given for it just now. The question comes back if that
@@ -203,6 +212,8 @@ impl Window {
 
     /// The connection of a pane is there, or it failed.
     pub fn settle_typed(&mut self, pane: PaneId, worked: bool, tx: &mut Tx) {
+        // Nobody waits at a visit, so its offer waits too.
+        let holds = self.visits.asks(pane);
         let all = std::mem::take(&mut self.safe.typed);
         let (mine, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|g| g.pane == pane);
         self.safe.typed = rest;
@@ -214,7 +225,7 @@ impl Window {
                 Some(id) => {
                     self.keep_identity(&given.whose.host, id);
                 }
-                None => self.offer(given.whose, given.password, given.refused, tx),
+                None => self.offer(given.whose, given.password, given.refused, holds, tx),
             }
         }
     }
@@ -243,7 +254,12 @@ impl Window {
             && let Some(listed) = self.library.host_mut(host.id)
         {
             // As the host's own dialog does.
+            let before = listed.clone();
             listed.user = user;
+            if listed.user != before.user {
+                self.finds.follow(&before, listed);
+                self.save_finds();
+            }
         }
         self.mark(&[host.id], true);
         self.save_library();
@@ -263,6 +279,7 @@ impl Window {
         whose: Whose,
         password: Zeroizing<String>,
         refused: Option<AccountId>,
+        holds: bool,
         tx: &mut Tx,
     ) {
         // As it is set now. Its dialog may have been open meanwhile.
@@ -283,13 +300,12 @@ impl Window {
             Some(kind) => offer.kind = kind,
             None => return,
         }
-        self.show_offer(offer, tx);
-    }
-
-    fn show_offer(&mut self, offer: Offer, tx: &mut Tx) {
         self.safe.touch();
         self.watch_safe();
-        self.show_in_turn(Dialog::Offer(Box::new(offer)), tx);
+        match holds {
+            true => self.visits.offers.push_back(Box::new(offer)),
+            false => self.show_in_turn(Dialog::Offer(Box::new(offer)), tx),
+        }
     }
 
     /// What to do with it, as far as the safe can tell. None: it has it already.
@@ -435,6 +451,7 @@ impl Window {
             _ => false,
         };
         self.later.retain(|d| !holds(d));
+        self.visits.offers.clear();
         if self.dialog.as_ref().is_some_and(holds) {
             self.close_dialog(tx);
         }
@@ -541,6 +558,7 @@ pub fn ask(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<El
     let no: Act = |s, tx| s.answer(false, tx);
     let yes: Act = |s, tx| s.answer(true, tx);
     let mut body = col().w_full().gap(14.0);
+    body = body.children(crate::visits::reason(s, l, question));
     if !note.trim().is_empty() {
         body = body.child(paragraph(l, note.trim()));
     }

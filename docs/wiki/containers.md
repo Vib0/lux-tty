@@ -2,7 +2,7 @@
 
 ## What runs on a host
 
-After you connect, Proxmox containers and VMs and Podman and Docker containers are listed under the host. Double click one for a terminal.
+Proxmox containers and VMs and Podman and Docker containers are listed under their host. Lux signs in to a new host once for that, right after you save it, and looks again each time you connect. Double click one for a terminal.
 
 Running tmux, GNU screen and herdr sessions of your user are listed there too. Double click one to attach to it in a new tab, or to go to the tab that already is; others stay attached. The tab's files are the host's.
 
@@ -14,7 +14,9 @@ To find them, Lux reads `/etc/os-release` and the Proxmox guest configuration an
 
 The list is kept for the next start. While a host is connected, Lux updates it by itself: after Enter or Ctrl+D in a terminal, when the list comes into sight, when the window comes to the front, and when a session's tab ends. Sessions are checked at most every 5 seconds, containers and VMs every 20 seconds. A command that was refused is tried again after 5 minutes, and a server that doesn't answer is left alone for a minute or longer. "Refresh" in the menu of an entry checks at once.
 
-- "Detect containers and VMs" in Settings turns all of this off. The same entry in a host's menu still runs it once.
+- After you add a host, or change its address, port, user or jump host, Lux signs in without opening a terminal. If the host key is unknown or a password is needed, a card shows at the bottom right: "Continue" opens the question, "Cancel" ends it, and the host stays. Imported hosts are listed once you connect. "Detect when a host is added" in Settings turns this off.
+- "Detect containers and VMs" in a host's menu does the same at any time.
+- "Detect containers and VMs" in Settings turns all of this off, except for that entry in the menu.
 - "Detect at every start" in a host's menu signs in at each start without opening a terminal. It never prompts: the host key must be known already, and it waits while the password safe is locked.
 - "Save to hosts…" saves a guest as a host.
 

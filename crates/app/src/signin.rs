@@ -114,6 +114,13 @@ impl Window {
     /// not come back.
     pub fn renew_notice(&mut self, pane: PaneId, said: Option<Said>, tx: &mut Tx) {
         let notice = |q: &Question| q.pane == pane && matches!(q.ask, Ask::Notice { .. });
+        if let Some(at) = self.visits.held.iter().position(notice) {
+            match said {
+                Some(said) => self.visits.held[at].said = Some(with_links(said)),
+                None => _ = self.visits.held.remove(at),
+            }
+            return;
+        }
         let Some(at) = self.questions.iter().position(notice) else {
             return;
         };
@@ -151,7 +158,13 @@ pub fn view(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<E
                 algorithm
             );
             s.frame(&tf!("New host key: {host}", host), 460.0, no)
-                .child(said_with(l, &words, fingerprint))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(12.0)
+                        .children(crate::visits::reason(s, l, question))
+                        .child(said_with(l, &words, fingerprint)),
+                )
                 .footer(buttons(vec![
                     cancel(l, no).key(s.first()),
                     primary(l, t("Trust and connect"), false, yes),
@@ -164,6 +177,7 @@ pub fn view(s: &Window, l: &'static Look, question: &Question, layer: &mut Vec<E
             let body = col()
                 .w_full()
                 .gap(14.0)
+                .children(crate::visits::reason(s, l, question))
                 .child(paragraph(l, t("Waiting for the server.")))
                 .children(said(l, question));
             s.frame(title, 460.0, no)

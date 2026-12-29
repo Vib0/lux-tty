@@ -379,20 +379,36 @@ fn hosts_page(s: &Window, l: &'static Look) -> Vec<El> {
         l,
         s.settings.look_for_guests,
         t("Detect containers and VMs"),
-        |s| s.settings.look_for_guests = !s.settings.look_for_guests,
+        |s| {
+            s.settings.look_for_guests = !s.settings.look_for_guests;
+            s.settle_visits();
+        },
+    );
+    let new_hosts = switch(
+        l,
+        s.settings.look_at_new_hosts,
+        t("Detect when a host is added"),
+        |s| {
+            s.settings.look_at_new_hosts = !s.settings.look_at_new_hosts;
+            s.settle_visits();
+        },
     );
     let usage = switch(l, s.settings.show_usage, t("Monitoring"), |s| {
         s.toggle_usage();
     });
     let tags = pill(l, t("Edit…")).on_press(Window::show_tags);
-    vec![
+    let mut rows = vec![
         line(t("Production frame"), "", frames),
         line(t("Confirm closing on production hosts"), "", sure),
         line(t("Tags"), "", tags),
         line(t("Monitoring"), "", usage),
         line(t("Reachability check"), t("Open folders, at start"), checks),
         line(t("Detect containers and VMs"), "", looks),
-    ]
+    ];
+    if s.settings.look_for_guests {
+        rows.push(line(t("Detect when a host is added"), "", new_hosts));
+    }
+    rows
 }
 
 /// Files and the editor.

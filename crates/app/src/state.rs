@@ -42,6 +42,7 @@ use crate::themes::{Themes, scheme};
 use crate::update::Updates;
 use crate::usage::Monitor;
 use crate::versions::Versions;
+use crate::visits::Visits;
 
 /// Runs work beside the window, and brings its result back.
 #[derive(Clone)]
@@ -456,6 +457,10 @@ pub struct Window {
     pub paces: BTreeMap<HostId, Pace>,
     /// The host whose next look was asked for, so its result is said.
     pub look_loud: Option<HostId>,
+    /// Sign-ins for a look, without a pane.
+    pub visits: Visits,
+    /// Where known server keys are kept.
+    pub known_hosts_file: Option<PathBuf>,
     pub safe: Keeper,
     pub updates: Updates,
     pub settings: Settings,
@@ -522,6 +527,8 @@ impl Window {
             checks: Checks::default(),
             paces: BTreeMap::new(),
             look_loud: None,
+            visits: Visits::default(),
+            known_hosts_file: std::env::home_dir().map(|h| h.join(".ssh").join("known_hosts")),
             safe: Keeper::at(safe),
             updates: Updates::at(login),
             settings: Settings::default(),
@@ -661,6 +668,7 @@ impl Window {
             Ok(Some(library)) => {
                 let before = std::mem::replace(&mut self.library, library);
                 self.library.repair();
+                self.stop_stray_visit();
                 let problems = self.library.problems();
                 let known = before.problems();
                 if let Some(new) = problems.iter().find(|p| !known.contains(p)) {
@@ -731,6 +739,7 @@ impl Window {
             sidebar_files: ours.sidebar_files,
             ..theirs
         };
+        self.settle_visits();
         self.settle_language();
         if keys_differ {
             self.hotkeys_changed(tx);
@@ -1147,11 +1156,13 @@ impl Window {
     /// An open connection to the same place, signed in the same way.
     pub fn shared_connection(&self, host: &Host) -> Option<Arc<Connection>> {
         let same = |other: &Host| is_same_way(other, host);
+        let visited = self.visits.connected().filter(|(h, _)| same(h));
         let mut panes = self
             .panes
             .values()
             .filter(|p| p.signed_in_to().is_some_and(same));
-        panes.find_map(|p| p.connection.clone().filter(|c| !c.is_closed()))
+        let own = panes.find_map(|p| p.connection.clone().filter(|c| !c.is_closed()));
+        own.or_else(|| visited.map(|(_, c)| c.clone()).filter(|c| !c.is_closed()))
     }
 
     /// Called with the size of a pane's terminal, in points, whenever it changes.
@@ -1209,6 +1220,9 @@ impl Window {
 
     /// Starts a pane's program, or starts it again.
     pub fn start(&mut self, id: PaneId, tx: &mut Tx) {
+        if self.visits.asks(id) {
+            return self.begin_visit(false);
+        }
         let Some(size) = self.panes.get(&id).and_then(|p| p.size) else {
             return;
         };
@@ -1364,13 +1378,19 @@ impl Window {
         });
     }
 
-    /// Another pane that is signing in to `host` just now, and what closes when that is over.
-    fn signing_in_to(&self, host: &Host, but: PaneId) -> Option<(PaneId, watch::Receiver<()>)> {
+    /// Another pane or a visit that is signing in to `host` just now, and what closes when that is
+    /// over.
+    pub fn signing_in_to(&self, host: &Host, but: PaneId) -> Option<(PaneId, watch::Receiver<()>)> {
         let mut panes = self.panes.iter().filter(|(id, _)| **id != but);
-        panes.find_map(|(id, p)| {
+        let pane = panes.find_map(|(id, p)| {
             let over = p.signs_in.clone().filter(|o| o.has_changed().is_ok())?;
             p.host().filter(|h| is_same_way(h, host))?;
             Some((*id, over))
+        });
+        let visit = || self.visits.signing_in().filter(|(id, ..)| *id != but);
+        pane.or_else(|| {
+            let (id, _, over) = visit().filter(|(_, h, _)| is_same_way(h, host))?;
+            Some((id, over))
         })
     }
 
@@ -1389,6 +1409,9 @@ impl Window {
             Ok::<_, ()>(())
         };
         self.run_connecting(id, work, move |s, _, _| {
+            if s.fail_like_visit(first, id) {
+                return;
+            }
             let first = s.panes.get(&first).filter(|p| !p.unattended);
             if let Some((Run::Failed { title, detail }, unreached)) =
                 first.map(|p| (p.run.clone(), p.unreached))
@@ -1451,15 +1474,13 @@ impl Window {
 
     /// Where known server keys are kept, or a pane that says why not.
     pub fn known_hosts(&mut self, id: PaneId) -> Option<PathBuf> {
-        let home = std::env::home_dir();
-        if home.is_none() {
-            let reason = t("Home folder not found (known_hosts)").to_string();
-            self.fail(id, t("Can't connect").into(), reason);
+        if self.known_hosts_file.is_none() {
+            self.fail(id, t("Can't connect").into(), no_home().to_string());
         }
-        home.map(|h| h.join(".ssh").join("known_hosts"))
+        self.known_hosts_file.clone()
     }
 
-    /// Brings the questions of a connection to the window, for as long as its pane waits.
+    /// Brings the questions of a connection to the window, for as long as its pane or visit waits.
     pub fn asker(
         &self,
         id: PaneId,
@@ -1469,12 +1490,12 @@ impl Window {
         move |ask: Ask| {
             app.update(move |s, tx| {
                 // Letting go of a question nobody waits for cancels it.
-                if s.panes.get(&id).is_some_and(|p| p.start == start) {
+                let pane = s.panes.get(&id);
+                let unattended = pane.is_some_and(|p| p.unattended);
+                if pane.is_some_and(|p| p.start == start) || s.visits.asks_in(id, start) {
                     let ask = match ask {
                         Ask::NoticeNow(said) => return s.renew_notice(id, said, tx),
-                        Ask::Notice { .. } | Ask::Secrets { said: Some(_), .. }
-                            if s.panes[&id].unattended =>
-                        {
+                        Ask::Notice { .. } | Ask::Secrets { said: Some(_), .. } if unattended => {
                             return s.leave_sign_in(id, tx);
                         }
                         ask => ask,
@@ -1485,7 +1506,11 @@ impl Window {
                     if !s.wants_account(&ask) {
                         return s.hand_over(ask);
                     }
-                    s.questions.push_back(Question::new(id, ask));
+                    let question = Question::new(id, ask);
+                    if s.visits.asks(id) {
+                        return s.visits.held.push_back(question);
+                    }
+                    s.questions.push_back(question);
                     if s.dialog.is_none() && s.questions.len() == 1 {
                         s.focus_dialog(tx);
                     }
@@ -1829,6 +1854,10 @@ fn paint(look: &Look) -> term::Paint {
         found: found.bg,
         current: found.current_bg,
     }
+}
+
+pub fn no_home() -> Error {
+    Error::Files(t("Home folder not found (known_hosts)").into())
 }
 
 /// What went wrong, and what it means.

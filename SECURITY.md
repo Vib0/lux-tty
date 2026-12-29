@@ -236,10 +236,16 @@ readable to everyone on the way. So Lux never speaks it over a network by itself
 
 ## What Lux looks at on a connected host
 
-"Detect containers and VMs" is on at first. It runs a fixed script with `/bin/sh` as your user, over the connection that
-is there, never with sudo and never over a new connection. It lists the system, Proxmox guests, containers, and the
+"Detect containers and VMs" is on at first. It runs a fixed script with `/bin/sh` as your user, never with
+sudo. It uses the connection that is there. Lux opens one for it only in the cases below. It lists the system, Proxmox guests, containers, and the
 user's tmux, screen and herdr sessions. While files are open as root, root is asked for containers too, as below. Lux keeps the answer in `found.toml` as readable text, also names and images.
 
+- **A connection of its own**: after you save a new SSH host in the dialog, or another address, port, user or jump host for one,
+  and when you choose "Detect containers and VMs" in a host's menu. Lux then signs in without a terminal, to one host at a time, and signs out
+  after the look. Keys, passwords and questions are handled as for a terminal: an unknown key is shown first, and "Cancel" ends it.
+  A question waits in a card that takes no keys until you press "Continue", so nothing typed into a terminal gets into it.
+  "Detect when a host is added" in Settings turns off the first of the two.
+  Hosts that were imported or came into `hosts.toml` in another way are not signed in to for this. "Detect at every start" is described above.
 - **When**: after signing in, after Enter or Ctrl+D in a terminal, when the list or the window comes into sight, and when
   a terminal closes. One look at a time runs on a host: for sessions at most every 5 seconds, for everything at
   most every 20, and that only if it has Proxmox, Podman or Docker. After a failure Lux waits a minute, then longer, up to

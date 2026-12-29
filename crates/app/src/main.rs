@@ -67,6 +67,7 @@ mod usage;
 mod versions;
 mod view;
 mod vim;
+mod visits;
 
 use rune::{App, AppSpec, CloseResponse, Titlebar};
 use tty_core::{NAME, Paths, Settings};

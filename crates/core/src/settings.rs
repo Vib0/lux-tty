@@ -268,6 +268,8 @@ pub struct Settings {
     pub check_hosts: bool,
     /// See what runs on a host after connecting to it.
     pub look_for_guests: bool,
+    /// Sign in for that once a host is added, if [`Settings::look_for_guests`] is on too.
+    pub look_at_new_hosts: bool,
     /// Show how busy the host in use is, below its terminal.
     pub show_usage: bool,
     /// Ask GitHub once a day for a newer version.
@@ -337,6 +339,7 @@ impl Default for Settings {
             confirm_multiline_paste: true,
             check_hosts: false,
             look_for_guests: true,
+            look_at_new_hosts: true,
             show_usage: true,
             look_for_updates: true,
             ask_master: false,

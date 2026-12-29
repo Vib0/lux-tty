@@ -18,7 +18,7 @@ const STARTUP: &str = "startup-command";
 pub struct HostForm {
     pub host: Host,
     /// The host as it was when the form opened.
-    opened: Host,
+    pub opened: Host,
     address: TextEdit,
     port: TextEdit,
     pub user: TextEdit,
@@ -187,6 +187,8 @@ impl Window {
         self.look_at_hosts();
         // Another window may have changed the host, or given its number to another one.
         let now = self.library.host(host.id).cloned();
+        let same = |now: &Host| now.leads_like(&host) && now.user == host.user;
+        let leads_elsewhere = !now.as_ref().is_some_and(same);
         let Some(form) = self.host_form() else { return };
         if now.is_some_and(|now| now != form.opened) {
             form.error = Some(t("Host was changed in another window. Reopen this dialog").into());
@@ -206,6 +208,9 @@ impl Window {
         self.close_dialog(tx);
         self.show_in_list(host.id, tx);
         self.settle_sign_in(&host, sign);
+        if leads_elsewhere {
+            self.visit_new(host.id);
+        }
     }
 }
 

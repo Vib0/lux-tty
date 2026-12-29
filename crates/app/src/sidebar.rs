@@ -27,7 +27,7 @@ use crate::state::{Pane, Run, Source, Window, field};
 use crate::view::glider;
 
 const UNDO: &str = crate::keys::shown("Ctrl+Z", "⌘Z");
-const FIELD: &str = "host-filter";
+pub const FIELD: &str = "host-filter";
 pub const LIST: &str = "hosts";
 const ROW: f32 = 30.0;
 /// Above a group that is not the first.
@@ -454,6 +454,7 @@ impl Window {
         if self.library.put_back(&before, &after) {
             self.sidebar.picks.clear();
             self.save_library();
+            self.stop_stray_visit();
             self.say(t("Undone"));
         } else {
             self.say(t("Cannot undo: the list has changed"));
@@ -507,6 +508,7 @@ impl Window {
     pub fn delete_batch(&mut self, batch: &Batch, tx: &mut Tx) {
         tx.focus(LIST, false);
         self.change_hosts(|l| l.remove_all(&batch.hosts, &batch.folders));
+        self.stop_stray_visit();
         // What ran on them is forgotten at the next start, so that they can come back whole.
         self.sidebar.picks.clear();
         self.say(tf!(
@@ -1406,6 +1408,11 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -
             .label(t("Unreachable")),
         _ => dot(l, answers),
     };
+    let looks = s.visits.is_at(id).then(|| {
+        let turning = rune_kit::Spinner::new().size(14.0).color(l.muted);
+        el().label(t("Checking…")).child(turning.build(&l.kit))
+    });
+    let line = line.children(looks);
     let shown = s.settings.check_hosts || answers.is_some();
     let line = line.children(shown.then_some(dot));
     line.on_press(move |s: &mut Window, tx: &mut Tx| {

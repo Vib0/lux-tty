@@ -121,6 +121,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     crate::peek::view(s, &mut layer);
     menus::view(s, &mut layer);
     palette::view(s, &mut layer);
+    layer.extend(crate::visits::card(s, l));
     dialogs::view(s, &mut layer);
     layer.extend(s.notice.as_deref().map(|n| notice(l, n)));
     let behind = (MAC && s.themes.glass).then(|| {

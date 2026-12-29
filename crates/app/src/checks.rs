@@ -88,6 +88,13 @@ pub struct Checks {
     loud: Option<HostId>,
 }
 
+impl Checks {
+    /// Signing in to this host is up to someone else until the next start.
+    pub fn leave_out(&mut self, id: HostId) {
+        self.looked.insert(id);
+    }
+}
+
 struct Seen {
     door: (String, u16),
     at: Instant,
@@ -316,7 +323,7 @@ impl Window {
         self.checks.trouble.remove(&id);
         let shared = self.shared_connection(&host);
         let route = self.library.route(&host);
-        let known_hosts = std::env::home_dir().map(|h| h.join(".ssh").join("known_hosts"));
+        let known_hosts = self.known_hosts_file.clone();
         let (ask, quiet) = self.quiet_asker();
         let inside = Arc::new(AtomicBool::new(false));
         let came_in = inside.clone();
