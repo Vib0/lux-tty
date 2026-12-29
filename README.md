@@ -10,10 +10,9 @@
 Fast and flexible. A session manager for all your servers.
 
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe"><img src="docs/art/download-windows.svg" height="52" alt="Download for Windows"></a>
+<a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe"><img src="docs/art/download-windows-portable.svg" height="52" alt="Download for Windows, portable"></a>
 <a href="#mac"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
 <a href="#linux"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, preview"></a>
-
-**Windows portable:** [Lux.exe](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe), a single file, no installation
 
 [Website](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki](docs/wiki/index.md) &nbsp;·&nbsp; [Releases](https://github.com/Vib0/lux-tty/releases) &nbsp;·&nbsp; [Security](SECURITY.md)
 

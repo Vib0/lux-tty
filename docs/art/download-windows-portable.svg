@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="56" viewBox="0 0 200 56" role="img" aria-label="Download for Windows, portable">
+  <rect x=".5" y=".5" width="199" height="55" rx="11.5" fill="#16191b" stroke="#2f3835"/>
+  <path transform="translate(18 17) scale(.92)" fill="#e3e8e6" d="M1 1H11.4V11.4H1ZM12.6 1H23V11.4H12.6ZM1 12.6H11.4V23H1ZM12.6 12.6H23V23H12.6Z"/>
+  <g font-family="Inter, 'Segoe UI', system-ui, sans-serif">
+    <text x="54" y="25" font-size="15" font-weight="600" fill="#e3e8e6">Windows portable</text>
+    <text x="54" y="42" font-size="12" fill="#9aa5a1">no installation</text>
+  </g>
+</svg>
