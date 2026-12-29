@@ -159,6 +159,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("files-below", files_below),
     ("files-root-below", root_below),
+    ("files-lxc-below", lxc_below),
     ("select-menu", select_menu),
     ("select-beside", select_beside),
     ("files-below-folded", |s| {
@@ -1755,6 +1756,39 @@ fn root_below(s: &mut Window) {
     }
 }
 
+/// The files of a Proxmox container, and below them what runs in it.
+fn lxc_below(s: &mut Window) {
+    guests(s);
+    s.tabs.clear();
+    s.panes.clear();
+    s.tab_room = tab_room();
+    let look = "==look 1\n==docker\n0123456789ab|cloud-db|postgres:18|Up 3 days\n\
+         0123456789ac|cloud-web|nextcloud:32|Up 3 days\n\
+         0123456789ad|cloud-cache|valkey:9|Up 3 days\n==end 0\n\
+         ==tmux\n$0 sync\n$1 upgrade\n==end 0\n==done\n";
+    let Some(host) = s.library.by_title("nas").cloned() else {
+        return;
+    };
+    let lxc = tty_core::Lxc::new("102", "nextcloud");
+    if let Some(found) = tty_core::read_look(look) {
+        s.finds.put_in(&host, lxc, found, &[]);
+    }
+    let guests = s.finds.of(&host).map(|found| found.guests.clone());
+    let guest = guests.into_iter().flatten().find(|g| g.id() == "102");
+    let Some(guest) = guest else { return };
+    let shown = screen(s, 90, 40, "root@nextcloud:~# ", None);
+    let source = Source::Guest(Box::new(host), Box::new(guest));
+    let id = s.open_picture(source, shown, None);
+    s.show_tab(0, &mut rune::Tx::default());
+    s.settings.sidebar_files = true;
+    let panel = files(s);
+    if let Some(pane) = s.panes.get_mut(&id) {
+        pane.title = "root@nextcloud: ~".into();
+        pane.files = Some(panel);
+        pane.turns = false;
+    }
+}
+
 /// Three containers of a host.
 fn three_containers(s: &mut Window) -> Vec<crate::guests::GuestId> {
     guests(s);
@@ -2449,6 +2483,41 @@ mod tests {
         let mut run = app.with_state(s).headless_runtime(size, Env::default());
         (0..60).for_each(|_| _ = run.frame(0.016));
         run
+    }
+
+    #[test]
+    fn below_the_files_of_a_proxmox_container_is_what_runs_in_it() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, lxc_below);
+        run.frame(0.1);
+        let s = &run.state;
+        let lines = crate::below::lines(s);
+        let opened: Vec<Source> = lines
+            .iter()
+            .filter(|row| row.selects().opens())
+            .map(|row| s.source_of(&row.selects()).unwrap())
+            .collect();
+        let names: Vec<&str> = opened
+            .iter()
+            .map(|source| match source {
+                Source::Guest(_, guest) => guest.name.as_str(),
+                Source::Mux(_, session) => session.name.as_str(),
+                _ => "",
+            })
+            .collect();
+        let all = ["sync", "upgrade", "cloud-cache", "cloud-db", "cloud-web"];
+        assert_eq!(names, all);
+        // Neither their files nor their lists are those of the host.
+        run.update(move |s, _| {
+            for source in opened {
+                let id = s.add_pane(source);
+                let pane = &s.panes[&id];
+                let inside = pane.inside().unwrap();
+                assert!(inside.starts_with("/usr/sbin/pct exec 102 --"), "{inside}");
+                assert!(pane.is_guest() && pane.machine() == "nextcloud");
+                assert_eq!(pane.spot().unwrap().lxc.as_deref(), Some("102"));
+            }
+        });
     }
 
     #[test]

@@ -266,7 +266,7 @@ async fn scripts_and_commands_run_beside_a_shell() {
 /// The names of the sessions that a look finds.
 async fn sessions(connection: &Arc<Connection>) -> Vec<tty_core::MuxSession> {
     let time = Duration::from_secs(8);
-    let said = connection.short_script(tty_core::LOOK_AT_SESSIONS, time);
+    let said = connection.short_script(String::new(), tty_core::LOOK_AT_SESSIONS, time);
     tty_core::read_sessions(&said.await.unwrap()).unwrap().list
 }
 
@@ -334,18 +334,28 @@ async fn a_short_script_gives_its_channel_back() {
     let time = Duration::from_secs(1);
     for _ in 0..2 {
         assert_eq!(
-            connection.short_script("echo a\n", time).await.unwrap(),
+            connection
+                .short_script(String::new(), "echo a\n", time)
+                .await
+                .unwrap(),
             "a\n"
         );
         let begin = Instant::now();
-        let slow = connection.short_script("sleep 2\n", time).await;
+        let slow = connection
+            .short_script(String::new(), "sleep 2\n", time)
+            .await;
         assert!(slow.is_err() && begin.elapsed() < time * 2);
         // The server counts the channel until what runs in it has ended.
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     // With all channels in use it is refused, and what is open goes on.
     let _second = terminal().await.unwrap().0;
-    assert!(connection.short_script("echo a\n", time).await.is_err());
+    assert!(
+        connection
+            .short_script(String::new(), "echo a\n", time)
+            .await
+            .is_err()
+    );
     let watch = connection.watch(None, "read -r x").await;
     assert!(watch.is_err_and(|e| e.is_no_room()));
     say(&wire, "echo still$((40 + 2))\r");
@@ -1654,10 +1664,21 @@ async fn a_folder_in_a_container_is_not_one_of_its_host() {
     let front = through.find().await.unwrap().unwrap();
     assert_eq!(front.folder, RemotePath::absolute("/etc"));
 
+    // One more inside that has files of its own.
+    say(&wire, &format!("{begin}\n"));
+    say(&wire, "cd /usr; echo deep-$PWD\n");
+    until(&mut wire, "deep-/usr").await;
+    assert_eq!(through.find().await.unwrap(), None);
+    say(&wire, "exit\n");
+    say(&wire, "echo again-$PWD\n");
+    until(&mut wire, "again-/etc").await;
+    assert!(through.find().await.unwrap().is_some());
+
     say(&wire, "exit\n");
     say(&wire, "echo back-$PWD\n");
     until(&mut wire, "back-/usr/lib").await;
     assert!(outside.find().await.unwrap().is_some());
+    assert_eq!(through.find().await.unwrap(), None);
 }
 
 /// Passes connections on to `port`, and holds back everything for `delay` each way.

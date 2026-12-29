@@ -32,12 +32,12 @@ exit 0"#;
 const MOST: usize = 20_000;
 /// Terminals inside each other.
 const DEEPEST: usize = 16;
-/// The number of a program in a container, or 0 if it is in none, and its folder.
-const WHERE: &str = r#"n=
-while read -r k _ b _; do
-  [ "$k" = NSpid: ] && n=$b
+/// How many numbers a program has, one more for each container it is in, and its folder.
+const WHERE: &str = r#"n=0
+while read -r k v; do
+  [ "$k" = NSpid: ] && for x in $v; do n=$((n+1)); done
 done < "/proc$1/status" 2>/dev/null
-echo "${n:-0}"
+echo "$n"
 readlink "/proc$1/cwd"
 exit 0"#;
 /// Who is asking, then a line for each program: its number, whose it is, whose rights it has, its
@@ -87,8 +87,9 @@ pub struct Shell {
 pub struct Finder {
     shell: ShellWay,
     terminal: Terminal,
-    /// The files are those of a container too, so its folders are the right ones.
-    contained: bool,
+    /// The files are those of a container that is seen from outside, and only its folders are the
+    /// right ones: not its host's, and not those of a container in it.
+    through: bool,
 }
 
 /// How to tell a terminal from others.
@@ -112,11 +113,11 @@ struct Program {
 }
 
 impl Finder {
-    pub(crate) fn new(shell: ShellWay, terminal: Terminal, contained: bool) -> Finder {
+    pub(crate) fn new(shell: ShellWay, terminal: Terminal, through: bool) -> Finder {
         Finder {
             shell,
             terminal,
-            contained,
+            through,
         }
     }
 
@@ -166,10 +167,15 @@ impl Finder {
         let said = self.shell.ask(WHERE, &[&program]).await?;
         let (inner, path) = match said.iter().position(|b| *b == b'\n') {
             Some(end) => (&said[..end], &said[end + 1..]),
-            None => (&b"0"[..], &said[..0]),
+            None => return Ok(None),
         };
-        // Its folder has the same name as another one outside.
-        if inner != b"0" && !self.contained {
+        // Elsewhere, its folder has the same name as another one here.
+        let is_here = match self.through {
+            true => inner == b"2",
+            // Old systems say nothing of containers.
+            false => inner == b"1" || inner == b"0",
+        };
+        if !is_here {
             return Ok(None);
         }
         let folder = RemotePath(path.strip_suffix(b"\n").unwrap_or(path).to_vec());

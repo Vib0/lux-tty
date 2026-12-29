@@ -16,7 +16,7 @@ include!("name.rs");
 
 use found::clean;
 pub use found::{
-    Finds, Found, Guest, GuestKind, LOOK, LOOK_AS_ROOT, LOOK_AT_SESSIONS, Mux, MuxSession,
+    Finds, Found, Guest, GuestKind, LOOK, LOOK_AS_ROOT, LOOK_AT_SESSIONS, Lxc, Mux, MuxSession,
     Sessions, hides, hides_at_sign_in, look_without, read_look, read_sessions,
 };
 pub use hosts::{

@@ -48,11 +48,16 @@ pub enum OpenPart {
         host: HostId,
         kind: GuestKind,
         id: String,
+        /// The Proxmox container it runs in, by number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lxc: Option<String>,
     },
     Session {
         host: HostId,
         mux: Mux,
         id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lxc: Option<String>,
     },
     /// A local shell, by its name.
     Shell(String),
@@ -108,11 +113,13 @@ mod tests {
                 host: HostId(3),
                 kind: GuestKind::Docker,
                 id: "0123456789ab".into(),
+                lxc: Some("102".into()),
             },
             OpenPart::Session {
                 host: HostId(3),
                 mux: Mux::Tmux,
                 id: "$1".into(),
+                lxc: None,
             },
         ];
         let shell = vec![OpenPart::Shell("bash".into())];

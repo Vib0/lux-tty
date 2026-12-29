@@ -1,16 +1,16 @@
-//! What runs on a host, below its files, in groups as the hosts are: sessions, then containers and
+//! What runs on a host, or in a Proxmox container, below its files, in groups as the hosts are: sessions, then containers and
 //! virtual machines. It only needs to know which host, and how high it may be.
 
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el};
 use rune_kit::ScrollBar as _;
-use tty_core::{Found, Guest, GuestKind, Host};
+use tty_core::{Found, Guest, GuestKind};
 use tty_lang::t;
 
 use crate::guests::{GuestId, MuxId};
 use crate::look::Look;
 use crate::picks::Selected;
 use crate::sidebar::{Row, arranged, height};
-use crate::state::Window;
+use crate::state::{Pane, Window};
 
 pub const LIST: &str = "below";
 /// How much of the place for the files it may take.
@@ -41,9 +41,14 @@ impl Part {
     }
 }
 
-/// What is known to run on `host`, as long as it is where it was when it was connected to.
-fn rows(s: &Window, host: &Host) -> Vec<Row> {
-    let listed = s.library.host(host.id).and_then(|h| s.finds.of(h));
+/// What is known to run where `pane` is: on its host, or in a Proxmox container. That is as long as
+/// the host is where it was when it was connected to.
+fn rows(s: &Window, pane: &Pane) -> Vec<Row> {
+    let (Some(host), Some(spot)) = (pane.host(), pane.spot()) else {
+        return Vec::new();
+    };
+    let listed = s.library.host(host.id);
+    let listed = listed.and_then(|h| s.finds.of_in(h, spot.lxc.as_deref()));
     let Some(found) = listed.filter(|f| f.target == host.target()) else {
         return Vec::new();
     };
@@ -89,8 +94,7 @@ fn rows(s: &Window, host: &Host) -> Vec<Row> {
 /// The lines in sight, or that would be with more room.
 pub fn lines(s: &Window) -> Vec<Row> {
     let pane = s.files_pane().and_then(|id| s.panes.get(&id));
-    pane.and_then(|p| p.host())
-        .map_or_else(Vec::new, |host| rows(s, host))
+    pane.map_or_else(Vec::new, |pane| rows(s, pane))
 }
 
 /// Those that run, and then the others if there is room for that.
@@ -102,8 +106,8 @@ fn guests(found: &Found) -> Vec<&Guest> {
 }
 
 /// `None` where there is nothing to show, or no room for it.
-pub fn view(s: &Window, l: &'static Look, host: &Host, most: f32) -> Option<El> {
-    let rows = rows(s, host);
+pub fn view(s: &Window, l: &'static Look, pane: &Pane, most: f32) -> Option<El> {
+    let rows = rows(s, pane);
     if rows.is_empty() || most < LEAST {
         return None;
     }

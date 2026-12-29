@@ -9,6 +9,8 @@ use tty_ssh::Connection;
 
 /// Between two looks for sessions.
 const SESSIONS: Duration = Duration::from_secs(5);
+/// The same in a Proxmox container, where the host starts a program of its own for each.
+const INSIDE: Duration = Duration::from_secs(15);
 /// The same where no program is installed that keeps some.
 const NO_SESSIONS: Duration = Duration::from_secs(60);
 /// Between two looks at everything, which costs the host more.
@@ -63,6 +65,8 @@ impl Turn {
 
 #[derive(Default)]
 pub struct Pace {
+    /// It is for a Proxmox container.
+    inside: bool,
     sessions: Turn,
     all: Turn,
     /// Someone signed in or asked, which does not wait.
@@ -81,6 +85,13 @@ pub struct Pace {
 }
 
 impl Pace {
+    pub fn new(inside: bool) -> Pace {
+        Pace {
+            inside,
+            ..Pace::default()
+        }
+    }
+
     pub fn want(&mut self, at: Instant) {
         self.sessions.want(at);
         if self.lists != Lists::None {
@@ -107,6 +118,8 @@ impl Pace {
         }
         let sessions = if self.no_sessions {
             NO_SESSIONS
+        } else if self.inside {
+            INSIDE
         } else {
             SESSIONS
         };

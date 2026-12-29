@@ -189,7 +189,7 @@ pub struct Host {
 pub struct ContainerStart {
     pub kind: GuestKind,
     /// A Proxmox container's number, or the name of a Docker or Podman one, whose id is new
-    /// each time it is made again.
+    /// each time it is made again. In a Proxmox container that is `102/name`.
     #[serde(deserialize_with = "crate::written::word")]
     pub guest: String,
     /// As `start` of a host.
@@ -199,10 +199,14 @@ pub struct ContainerStart {
 
 impl ContainerStart {
     /// What a guest is known by, for as long as it is the same one to its user.
-    fn key(guest: &Guest) -> &str {
-        match guest.kind {
+    fn key(guest: &Guest) -> String {
+        let name = match guest.kind {
             GuestKind::Lxc | GuestKind::Vm => guest.id(),
             GuestKind::Podman | GuestKind::Docker => &guest.name,
+        };
+        match &guest.lxc {
+            Some(lxc) => format!("{}/{name}", lxc.id()),
+            None => name.to_owned(),
         }
     }
 
@@ -268,7 +272,7 @@ impl Host {
         if !start.is_empty() {
             self.containers.push(ContainerStart {
                 kind: guest.kind,
-                guest: ContainerStart::key(guest).to_owned(),
+                guest: ContainerStart::key(guest),
                 start: start.to_owned(),
             });
         }

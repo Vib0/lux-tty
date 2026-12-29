@@ -142,6 +142,44 @@ const LONGEST: usize = 80;
 const PROXMOX: &str = "Proxmox";
 const MOST_SESSIONS: usize = 50;
 
+/// A Proxmox container on a host, as the place where something runs. All commands for what is in
+/// there are run through it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lxc {
+    id: String,
+    pub name: String,
+}
+
+impl Lxc {
+    pub fn new(id: &str, name: &str) -> Lxc {
+        Lxc {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// What goes before a command so that it runs in here. The error is for the user.
+    pub fn inside(&self) -> Result<String, String> {
+        // A saved list may have been changed by hand.
+        if !is_id(GuestKind::Lxc, &self.id) {
+            return Err(tf!("{name} has an invalid ID", name = self.name));
+        }
+        Ok(format!("/usr/sbin/pct exec {} --", self.id))
+    }
+}
+
+/// `command`, to be run where `lxc` says, or on the host itself.
+fn through(lxc: Option<&Lxc>, command: String) -> Result<String, String> {
+    match lxc {
+        Some(lxc) => Ok(format!("{} {command}", lxc.inside()?)),
+        None => Ok(command),
+    }
+}
+
 /// What keeps a session running on its host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -161,7 +199,8 @@ impl Mux {
     }
 }
 
-/// A running terminal session on a host. It is not a machine of its own: its files are the host's.
+/// A running terminal session on a host, or in a Proxmox container of it. It is not a machine of
+/// its own: its files are those of where it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuxSession {
     pub mux: Mux,
@@ -169,6 +208,9 @@ pub struct MuxSession {
     /// herdr only knows names.
     id: String,
     pub name: String,
+    /// The container it runs in, if that is not the host itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lxc: Option<Lxc>,
 }
 
 impl MuxSession {
@@ -183,14 +225,21 @@ impl MuxSession {
         if !is_session_id(self.mux, id) {
             return Err(tf!("{name} has an invalid ID", name = self.name));
         }
-        Ok(match self.mux {
+        let command = match self.mux {
             Mux::Tmux => format!("tmux -u attach-session -t '{id}'"),
             // It takes what a session begins with. The point keeps 1234 from also being 12345.
             Mux::Screen => format!("screen -U -x {id}."),
             Mux::Herdr => format!(
                 "/bin/sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; exec herdr session attach {id}'"
             ),
-        })
+        };
+        match &self.lxc {
+            Some(_) => through(
+                self.lxc.as_ref(),
+                format!("env TERM=xterm-256color {command}"),
+            ),
+            None => Ok(command),
+        }
     }
 }
 
@@ -219,6 +268,7 @@ fn tmux_sessions(lines: &[&str]) -> Vec<MuxSession> {
             mux: Mux::Tmux,
             id: id.to_owned(),
             name: named(name, id),
+            lxc: None,
         })
     };
     lines.iter().filter_map(session).collect()
@@ -243,6 +293,7 @@ fn screen_sessions(lines: &[&str]) -> Option<Vec<MuxSession>> {
             mux: Mux::Screen,
             id: id.to_owned(),
             name: named(name, id),
+            lxc: None,
         })
     };
     Some(lines.iter().filter_map(session).collect())
@@ -259,6 +310,7 @@ fn herdr_sessions(json: &str) -> Option<Vec<MuxSession>> {
             mux: Mux::Herdr,
             id: id.to_owned(),
             name: id.to_owned(),
+            lxc: None,
         })
     };
     Some(list?.iter().filter_map(session).collect())
@@ -294,6 +346,9 @@ pub struct Guest {
     /// A virtual machine with a serial port, which is what its terminal goes through.
     #[serde(default)]
     pub serial: bool,
+    /// The Proxmox container that a Podman or Docker one runs in, if that is not the host itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lxc: Option<Lxc>,
 }
 
 impl Guest {
@@ -332,8 +387,8 @@ impl Guest {
                 "{name} has no serial console. Add it as an SSH host",
                 name
             )),
-            GuestKind::Podman => Ok(inside("podman")),
-            GuestKind::Docker => Ok(inside("docker")),
+            GuestKind::Podman => through(self.lxc.as_ref(), inside("podman")),
+            GuestKind::Docker => through(self.lxc.as_ref(), inside("docker")),
         }
     }
 
@@ -347,8 +402,8 @@ impl Guest {
             // Its input is not a terminal, so the bytes go through as they are.
             GuestKind::Lxc => Some(format!("/usr/sbin/pct exec {id} --")),
             GuestKind::Vm => None,
-            GuestKind::Podman => Some(format!("podman exec -i {id}")),
-            GuestKind::Docker => Some(format!("docker exec -i {id}")),
+            GuestKind::Podman => through(self.lxc.as_ref(), format!("podman exec -i {id}")).ok(),
+            GuestKind::Docker => through(self.lxc.as_ref(), format!("docker exec -i {id}")).ok(),
         }
     }
 
@@ -359,8 +414,12 @@ impl Guest {
         let id = &self.id;
         match self.kind {
             GuestKind::Lxc | GuestKind::Vm => None,
-            GuestKind::Podman => Some(format!("podman exec -i -u 0 {id}")),
-            GuestKind::Docker => Some(format!("docker exec -i -u 0 {id}")),
+            GuestKind::Podman => {
+                through(self.lxc.as_ref(), format!("podman exec -i -u 0 {id}")).ok()
+            }
+            GuestKind::Docker => {
+                through(self.lxc.as_ref(), format!("docker exec -i -u 0 {id}")).ok()
+            }
         }
     }
 
@@ -368,8 +427,11 @@ impl Guest {
     fn reach(&self) -> Result<(), String> {
         let name = &self.name;
         // A saved list may have been changed by hand.
-        if !is_id(self.kind, &self.id) {
+        if !is_id(self.kind, &self.id) || self.lxc.is_some() && self.is_proxmox() {
             return Err(tf!("{name} has an invalid ID", name));
+        }
+        if let Some(lxc) = &self.lxc {
+            lxc.inside()?;
         }
         if !self.node.is_empty() {
             let node = &self.node;
@@ -379,7 +441,7 @@ impl Guest {
     }
 }
 
-/// What was found on one host.
+/// What was found on one host, or in one Proxmox container of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Found {
@@ -394,6 +456,9 @@ pub struct Found {
     pub closed: bool,
     pub guests: Vec<Guest>,
     pub sessions: Vec<MuxSession>,
+    /// The container that was looked into, if it was not the host itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lxc: Option<Lxc>,
     /// Programs that are there but did not let this user see their list.
     #[serde(skip)]
     pub refused: Vec<String>,
@@ -417,6 +482,26 @@ pub struct Found {
 }
 
 impl Found {
+    fn is_in(&self, lxc: Option<&str>) -> bool {
+        self.lxc.as_ref().map(Lxc::id) == lxc
+    }
+
+    /// Says of all in it where that runs.
+    fn place(&mut self) {
+        for guest in &mut self.guests {
+            guest.lxc.clone_from(&self.lxc);
+        }
+        for session in &mut self.sessions {
+            session.lxc.clone_from(&self.lxc);
+        }
+    }
+
+    /// Whether all in it says the same about where it runs. A file changed by hand may not.
+    fn is_placed(&self) -> bool {
+        self.guests.iter().all(|g| g.lxc == self.lxc)
+            && self.sessions.iter().all(|s| s.lxc == self.lxc)
+    }
+
     /// What the user sees too stays the user's, as that takes no sudo.
     fn settle(&mut self) {
         let users = self.guests.iter().filter(|g| !g.root);
@@ -483,16 +568,45 @@ impl Sessions {
 #[serde(default)]
 pub struct Finds {
     hosts: Vec<Found>,
+    /// What runs in Proxmox containers. Apart, as older versions take each of `hosts` for a
+    /// host.
+    lxc: Vec<Found>,
 }
 
 impl Finds {
     pub fn is_empty(&self) -> bool {
-        self.hosts.is_empty()
+        self.hosts.is_empty() && self.lxc.is_empty()
     }
 
     pub fn of(&self, host: &Host) -> Option<&Found> {
-        let mut hosts = self.hosts.iter();
-        hosts.find(|f| f.host == host.id && f.target == host.target())
+        self.of_in(host, None)
+    }
+
+    /// What runs in the Proxmox container `lxc` of `host`, by its number, or on the host itself.
+    pub fn of_in(&self, host: &Host, lxc: Option<&str>) -> Option<&Found> {
+        let mut list = if lxc.is_some() {
+            &self.lxc
+        } else {
+            &self.hosts
+        }
+        .iter();
+        let found =
+            list.find(|f| f.host == host.id && f.target == host.target() && f.is_in(lxc))?;
+        found.is_placed().then_some(found)
+    }
+
+    fn list(&mut self, lxc: Option<&str>) -> &mut Vec<Found> {
+        if lxc.is_some() {
+            &mut self.lxc
+        } else {
+            &mut self.hosts
+        }
+    }
+
+    fn entry(&mut self, host: &Host, lxc: Option<&str>) -> Option<&mut Found> {
+        let target = host.target();
+        let mut list = self.list(lxc).iter_mut();
+        list.find(|f| f.host == host.id && f.target == target && f.is_in(lxc) && f.is_placed())
     }
 
     /// Like `of`, for a pass over the whole host list. An id alone can belong to a new address.
@@ -503,6 +617,7 @@ impl Finds {
                 .entry((found.host, found.target.as_str()))
                 .or_insert(found);
         }
+        index.retain(|_, found| found.is_placed() && found.is_in(None));
         move |host| {
             if index.is_empty() {
                 return None;
@@ -513,10 +628,42 @@ impl Finds {
 
     /// Keeps what was found on `host` in place of what was known before. Programs that were
     /// skipped, or did not answer, keep what they had. True when that is news worth saving.
-    pub fn put(&mut self, host: &Host, mut found: Found, skipped: &[String]) -> bool {
+    pub fn put(&mut self, host: &Host, found: Found, skipped: &[String]) -> bool {
+        let news = self.put_at(host, None, found, skipped);
+        if !self.lxc.is_empty()
+            && let Some(found) = self.of(host).cloned()
+        {
+            let known = found.listed && !found.refused.iter().any(|r| r == PROXMOX);
+            let is_there = |id: &str| {
+                let mut guests = found.guests.iter();
+                guests.any(|g| g.kind == GuestKind::Lxc && g.id == id && g.node.is_empty())
+            };
+            self.lxc.retain(|f| {
+                let there = !known || f.lxc.as_ref().is_some_and(|lxc| is_there(&lxc.id));
+                f.host != host.id || f.target == found.target && there
+            });
+        }
+        news
+    }
+
+    /// The same for the Proxmox container `lxc` of `host`.
+    pub fn put_in(&mut self, host: &Host, lxc: Lxc, mut found: Found, skipped: &[String]) -> bool {
+        found.guests.retain(|g| !g.is_proxmox());
+        self.put_at(host, Some(lxc), found, skipped)
+    }
+
+    fn put_at(
+        &mut self,
+        host: &Host,
+        lxc: Option<Lxc>,
+        mut found: Found,
+        skipped: &[String],
+    ) -> bool {
         found.host = host.id;
         found.target = host.target();
-        let before = self.of(host).cloned();
+        let id = lxc.as_ref().map(|lxc| lxc.id.clone());
+        found.lxc = lxc;
+        let before = self.of_in(host, id.as_deref()).cloned();
         if let Some(before) = &before {
             found.closed = before.closed;
             found.fresh_root = before.fresh_root;
@@ -538,6 +685,7 @@ impl Finds {
             }
         }
         found.refused.extend_from_slice(skipped);
+        found.place();
         let news = before.is_none_or(|b| {
             (&b.system, &b.system_name, &b.guests, &b.sessions)
                 != (
@@ -547,17 +695,16 @@ impl Finds {
                     &found.sessions,
                 )
         });
-        self.forget(host.id);
-        self.hosts.push(found);
+        let list = self.list(id.as_deref());
+        list.retain(|f| f.host != host.id || !f.is_in(id.as_deref()));
+        list.push(found);
         news
     }
 
     /// Keeps what an answer to [`LOOK_AS_ROOT`] says of `host`, beside what its user sees. Without
     /// one, it is only no longer known what of that runs. True when that is news worth saving.
     pub fn put_root(&mut self, host: &Host, text: Option<&str>) -> bool {
-        let target = host.target();
-        let mut hosts = self.hosts.iter_mut();
-        let Some(found) = hosts.find(|f| f.host == host.id && f.target == target) else {
+        let Some(found) = self.entry(host, None) else {
             return false;
         };
         let root = text.and_then(read_look);
@@ -576,15 +723,22 @@ impl Finds {
 
     /// Keeps the sessions found on `host`, and leaves all else as it is. True when that is news
     /// worth saving.
-    pub fn put_sessions(&mut self, host: &Host, mut sessions: Sessions) -> bool {
-        let target = host.target();
-        let mut hosts = self.hosts.iter_mut();
-        if let Some(found) = hosts.find(|f| f.host == host.id && f.target == target) {
+    pub fn put_sessions(&mut self, host: &Host, sessions: Sessions) -> bool {
+        self.put_sessions_at(host, None, sessions)
+    }
+
+    /// The same for the Proxmox container `lxc` of `host`.
+    pub fn put_sessions_in(&mut self, host: &Host, lxc: Lxc, sessions: Sessions) -> bool {
+        self.put_sessions_at(host, Some(lxc), sessions)
+    }
+
+    fn put_sessions_at(&mut self, host: &Host, lxc: Option<Lxc>, mut sessions: Sessions) -> bool {
+        if let Some(found) = self.entry(host, lxc.as_ref().map(Lxc::id)) {
             sessions.fill(&found.sessions);
             found.fresh_sessions = true;
-            let news = found.sessions != sessions.list;
-            found.sessions = sessions.list;
-            return news;
+            let before = std::mem::replace(&mut found.sessions, sessions.list);
+            found.place();
+            return found.sessions != before;
         }
         let news = !sessions.list.is_empty();
         if news {
@@ -593,7 +747,7 @@ impl Finds {
                 fresh_sessions: true,
                 ..Found::default()
             };
-            self.put(host, found, &[]);
+            self.put_at(host, lxc, found, &[]);
         }
         news
     }
@@ -606,21 +760,23 @@ impl Finds {
 
     /// Keeps what was found when it turns out who has signed in to a host.
     pub fn follow(&mut self, from: &Host, to: &Host) {
-        let mut hosts = self.hosts.iter_mut();
-        if let Some(found) = hosts.find(|f| f.host == from.id && f.target == from.target()) {
+        let all = self.hosts.iter_mut().chain(&mut self.lxc);
+        for found in all.filter(|f| f.host == from.id && f.target == from.target()) {
             found.target = to.target();
         }
     }
 
     pub fn forget(&mut self, id: HostId) {
-        self.hosts.retain(|f| f.host != id);
+        self.keep(|host| host != id);
     }
 
     /// Drops what belongs to hosts that are gone, or are not looked at. True when there was some.
     pub fn keep(&mut self, stays: impl Fn(HostId) -> bool) -> bool {
-        let before = self.hosts.len();
+        let count = |s: &Finds| s.hosts.len() + s.lxc.len();
+        let before = count(self);
         self.hosts.retain(|f| stays(f.host));
-        self.hosts.len() != before
+        self.lxc.retain(|f| stays(f.host));
+        count(self) != before
     }
 }
 
@@ -799,6 +955,7 @@ fn proxmox_guests(json: &str, here: &str) -> Vec<Guest> {
             running: word("status") == "running",
             node: if node == here { String::new() } else { node },
             serial: false,
+            lxc: None,
             id,
         })
     };
@@ -854,6 +1011,7 @@ fn containers(kind: GuestKind, lines: &[&str]) -> Vec<Guest> {
             running: status.starts_with("Up") && !status.contains("Paused"),
             node: String::new(),
             serial: false,
+            lxc: None,
             id: id.to_owned(),
         })
     };

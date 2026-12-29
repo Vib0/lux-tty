@@ -119,7 +119,8 @@ ports = [
 ### Containers
 
 Containers are detected, not listed. Only their startup line is stored, after the host's other fields. `kind` is `lxc`,
-`docker` or `podman`. `guest` is the Proxmox number or the container name. The host's `start` doesn't apply to them.
+`docker` or `podman`. `guest` is the Proxmox number or the container name, or both for a container inside a
+Proxmox one, such as `102/web`. The host's `start` doesn't apply to them.
 
 ```toml
 [[host]]

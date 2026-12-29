@@ -121,7 +121,7 @@ impl Window {
         if let Some(now) = self.visits.now.as_mut().filter(|v| v.host.id == id) {
             now.loud |= loud;
             if now.loud {
-                self.look_loud = Some(id);
+                self.look_loud = Some(id.into());
             }
             return;
         }
@@ -149,7 +149,7 @@ impl Window {
             };
             let id = host.id;
             if loud {
-                self.look_loud = Some(id);
+                self.look_loud = Some(id.into());
             }
             self.visits.now = Some(Visit {
                 asks: PaneId(self.id()),
@@ -261,7 +261,7 @@ impl Window {
             (visit.host, visit.connection) = (host, Some(Arc::new(connection)));
         }
         if loud {
-            self.look_loud = Some(at);
+            self.look_loud = Some(at.into());
         }
         self.look_now(at);
     }
@@ -306,7 +306,7 @@ impl Window {
         self.visits.held.clear();
         self.questions.retain(|q| q.pane != visit.asks);
         self.safe.forget_typed(visit.asks);
-        self.look_loud.take_if(|loud| *loud == id);
+        self.look_loud.take_if(|loud| *loud == id.into());
         self.next_visit();
     }
 

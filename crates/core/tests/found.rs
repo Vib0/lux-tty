@@ -1,5 +1,6 @@
 use tty_core::{
-    Finds, Guest, GuestKind, Host, HostId, Library, Mux, look_without, read_look, read_sessions,
+    Finds, Guest, GuestKind, Host, HostId, Library, Lxc, Mux, look_without, read_look,
+    read_sessions,
 };
 
 const PROXMOX: &str = r#"Welcome!
@@ -571,4 +572,144 @@ fn the_look_of_root_only_lists() {
             "  part podman $limit podman ps -a --format \"$list\"",
         ]
     );
+}
+
+/// A Docker container and a tmux session, as any system lists them.
+fn inner(name: &str) -> String {
+    look(&format!(
+        "==docker\n0123456789ab|{name}|nginx|Up 2 days\n==end 0\n==tmux\n$0 work\n==end 0"
+    ))
+}
+
+#[test]
+fn what_runs_in_a_container_is_only_reached_through_it() {
+    let host = Host {
+        id: HostId(4),
+        address: "pve1.lan".into(),
+        ..Host::default()
+    };
+    let mut finds = Finds::default();
+    finds.put(&host, read_look(PROXMOX).unwrap(), &[]);
+    let cloud = || Lxc::new("102", "cloud");
+    assert!(finds.put_in(&host, cloud(), read_look(&inner("web")).unwrap(), &[]));
+    assert!(!finds.put_in(&host, cloud(), read_look(&inner("web")).unwrap(), &[]));
+    // What a nested Proxmox says would be numbers of this one.
+    assert!(!finds.put_in(
+        &host,
+        cloud(),
+        {
+            let mut found = read_look(&inner("web")).unwrap();
+            found.guests.extend(read_look(PROXMOX).unwrap().guests);
+            found
+        },
+        &[]
+    ));
+    assert!(finds.of(&host).unwrap().sessions.is_empty());
+
+    let saved: Finds = toml::from_str(&toml::to_string_pretty(&finds).unwrap()).unwrap();
+    for finds in [&finds, &saved] {
+        let found = finds.of_in(&host, Some("102")).unwrap();
+        assert_eq!((found.guests.len(), found.sessions.len()), (1, 1));
+        let (web, work) = (&found.guests[0], &found.sessions[0]);
+        let through = "/usr/sbin/pct exec 102 -- ";
+        for command in [
+            web.command("7-1").unwrap(),
+            web.inside().unwrap(),
+            web.inside_as_root().unwrap(),
+            work.command().unwrap(),
+        ] {
+            assert!(command.starts_with(through), "{command}");
+        }
+        assert_eq!(
+            work.command().unwrap(),
+            format!("{through}env TERM=xterm-256color tmux -u attach-session -t '$0'")
+        );
+        assert_eq!(finds.of_in(&host, Some("110")), None);
+    }
+
+    // The same name on the host is another container.
+    let mut starts = host.clone();
+    let there = finds.of_in(&host, Some("102")).unwrap().guests[0].clone();
+    let here = read_look(&inner("web")).unwrap().guests.remove(0);
+    starts.set_start_in(&there, "cd /srv");
+    assert_eq!(starts.containers[0].guest, "102/web");
+    assert_eq!(
+        (starts.start_in(&there), starts.start_in(&here)),
+        ("cd /srv", "")
+    );
+    starts.set_start_in(&here, "htop");
+    assert_eq!(
+        (starts.start_in(&there), starts.start_in(&here)),
+        ("cd /srv", "htop")
+    );
+}
+
+#[test]
+fn a_changed_file_does_not_bring_what_is_in_a_container_to_its_host() {
+    let host = Host {
+        id: HostId(4),
+        address: "pve1.lan".into(),
+        ..Host::default()
+    };
+    let mut finds = Finds::default();
+    finds.put_in(
+        &host,
+        Lxc::new("102", "cloud"),
+        read_look(&inner("web")).unwrap(),
+        &[],
+    );
+    let text = toml::to_string(&finds).unwrap();
+    let changed = |from: &str, to: &str| {
+        assert!(text.contains(from), "{text}");
+        toml::from_str::<Finds>(&text.replace(from, to)).unwrap()
+    };
+    let elsewhere = changed("[lxc.guests.lxc]", "[lxc.guests.other]");
+    assert_eq!(elsewhere.of_in(&host, Some("102")), None);
+    // Another look does not make it right, either.
+    let mut again = elsewhere.clone();
+    again.put_sessions_in(
+        &host,
+        Lxc::new("102", "cloud"),
+        read_sessions(&look("==tmux\n==end 124")).unwrap(),
+    );
+    assert_eq!(again.of_in(&host, Some("102")), None);
+    let wrong = changed("\"102\"", "\"102; reboot\"");
+    let found = wrong.of_in(&host, Some("102; reboot")).unwrap();
+    let (web, work) = (&found.guests[0], &found.sessions[0]);
+    assert!(web.command("").is_err() && work.command().is_err());
+    assert_eq!((web.inside(), web.inside_as_root()), (None, None));
+}
+
+#[test]
+fn what_runs_in_a_container_goes_with_it() {
+    let mut host = Host {
+        id: HostId(4),
+        address: "pve1.lan".into(),
+        ..Host::default()
+    };
+    let mut finds = Finds::default();
+    finds.put(&host, read_look(PROXMOX).unwrap(), &[]);
+    finds.put_in(
+        &host,
+        Lxc::new("102", "cloud"),
+        read_look(&inner("web")).unwrap(),
+        &[],
+    );
+    let is_there = |finds: &Finds, host: &Host| finds.of_in(host, Some("102")).is_some();
+    finds.put(&host, read_look(PROXMOX).unwrap(), &[]);
+    assert!(is_there(&finds, &host));
+    // Proxmox gave no list this time.
+    finds.put(&host, read_look(&look("==guests\n==end 2")).unwrap(), &[]);
+    assert!(is_there(&finds, &host));
+    // It has moved to another node.
+    let moved = PROXMOX.replace("\"cloud\",\"node\":\"pve1\"", "\"cloud\",\"node\":\"pve2\"");
+    let mut other = finds.clone();
+    other.put(&host, read_look(&moved).unwrap(), &[]);
+    assert!(!is_there(&other, &host));
+
+    let before = host.clone();
+    host.user = "root".into();
+    finds.follow(&before, &host);
+    assert!(is_there(&finds, &host) && !is_there(&finds, &before));
+    assert!(finds.keep(|_| false) && finds.is_empty());
 }

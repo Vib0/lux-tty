@@ -172,11 +172,13 @@ impl Window {
                 host: host.id,
                 kind: guest.kind,
                 id: guest.id().to_owned(),
+                lxc: guest.lxc.as_ref().map(|lxc| lxc.id().to_owned()),
             },
             Source::Mux(host, session) => OpenPart::Session {
                 host: host.id,
                 mux: session.mux,
                 id: session.id().to_owned(),
+                lxc: session.lxc.as_ref().map(|lxc| lxc.id().to_owned()),
             },
             Source::File(_) => return None,
         })
@@ -204,13 +206,20 @@ impl Window {
             {
                 return None;
             }
-            OpenPart::Guest { host, kind, id } => Selected::Guest(GuestId {
+            OpenPart::Guest {
+                host,
+                kind,
+                id,
+                lxc,
+            } => Selected::Guest(GuestId {
                 host: *host,
+                lxc: lxc.clone(),
                 kind: *kind,
                 id: id.clone(),
             }),
-            OpenPart::Session { host, mux, id } => Selected::Mux(MuxId {
+            OpenPart::Session { host, mux, id, lxc } => Selected::Mux(MuxId {
                 host: *host,
+                lxc: lxc.clone(),
                 mux: *mux,
                 id: id.clone(),
             }),
