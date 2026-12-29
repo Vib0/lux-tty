@@ -2,6 +2,7 @@
 //! `libxcb-cursor`, which a standard Ubuntu does not have, only to show an arrow where a program has
 //! set no cursor. X servers have that arrow themselves.
 
+#![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
 use xcb::{Connection, x};

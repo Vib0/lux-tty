@@ -124,7 +124,7 @@ mod unix {
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[tokio::test]
     async fn links_are_deleted_and_never_followed() {
@@ -364,7 +364,7 @@ mod unix {
         assert_eq!(error.to_string(), "Disk full");
         assert!(!disk.0.join("doc").exists());
         // The unfinished one goes behind that.
-        let begin = Instant::now();
+        let begin = std::time::Instant::now();
         while count() > 0 {
             assert!(
                 begin.elapsed() < Duration::from_secs(5),
