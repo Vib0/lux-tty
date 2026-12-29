@@ -1803,7 +1803,7 @@ impl Screen {
             .args(["add", "localhost/unix:0", "MIT-MAGIC-COOKIE-1", &hex])
             .status();
         let child = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-nolisten", "tcp", "-auth"])
+            .args(["-displayfd", "1", "-nolisten", "tcp", "-noreset", "-auth"])
             .arg(&auth)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
