@@ -123,15 +123,17 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo build --release --locked -p tty-app
+      - run: sudo apt-get update -q && sudo apt-get install -qy squashfs-tools
       - run: scripts/linux-package.sh target/release/tty-app target/lux-linux
       - name: See that it installs and starts
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy xvfb ./target/lux-linux/*.deb
-          code=0
-          xvfb-run -a timeout 20 lux-tty || code=$?
-          # Still open after 20 seconds.
-          test "$code" = 124
+          sudo apt-get install -qy xvfb fuse3 ./target/lux-linux/*.deb
+          for program in lux-tty target/lux-linux/*.AppImage; do
+            code=0
+            xvfb-run -a timeout 20 "$program" || code=$?
+            # Still open after 20 seconds.
+            test "$code" = 124
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lux-linux

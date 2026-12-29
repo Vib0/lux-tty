@@ -1,8 +1,8 @@
 #!/bin/bash
 # Packs a finished Linux program: linux-package.sh <program> <folder>
 #
-# Makes a .deb for Debian and Ubuntu, and a .tar.gz for everything else. Both run on systems with the glibc of the
-# computer that built the program, or a newer one.
+# Makes a .deb for Debian and Ubuntu, a .tar.gz for everything else, and an AppImage, which starts without installing. All
+# run on systems with the glibc of the computer that built the program, or a newer one.
 set -euo pipefail
 program=$1
 folder=$2
@@ -38,4 +38,17 @@ END
 dpkg-deb --root-owner-group -Zxz --build "$root" "$folder/lux-tty_${version}_amd64.deb"
 rm -r "$root/DEBIAN"
 tar -C "$root/usr" --owner=0 --group=0 --sort=name -czf "$folder/lux-tty-$version-linux-x64.tar.gz" .
+
+# An AppImage is a small program of the AppImage project, which mounts the image behind it and starts AppRun there.
+runtime=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+curl -fsSL --retry 3 -o "$work/runtime" "$runtime"
+echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $work/runtime" | sha256sum --check
+ln -s usr/bin/lux-tty "$root/AppRun"
+ln -s usr/share/applications/lux-tty.desktop "$root/lux-tty.desktop"
+ln -s usr/share/icons/hicolor/scalable/apps/lux-tty.svg "$root/lux-tty.svg"
+ln -s lux-tty.svg "$root/.DirIcon"
+mksquashfs "$root" "$work/image" -root-owned -comp zstd -quiet -no-progress
+image=$folder/lux-tty-$version-x86_64.AppImage
+cat "$work/runtime" "$work/image" >"$image"
+chmod 755 "$image"
 (cd "$folder" && sha256sum lux-tty[-_]"$version"*)

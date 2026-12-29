@@ -132,7 +132,7 @@ Paste into a terminal ([read the script](https://github.com/Vib0/lux-tty/blob/ma
 curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-linux.sh | bash
 ```
 
-Or take the [`.deb` or `.tar.gz`](https://github.com/Vib0/lux-tty/releases/latest) and see [how](docs/wiki/linux.md). x86-64 only.
+Or take the [`.deb`, `.tar.gz` or AppImage](https://github.com/Vib0/lux-tty/releases/latest) and see [how](docs/wiki/linux.md). x86-64 only.
 
 [Keyboard shortcuts](docs/wiki/shortcuts.md) &nbsp;·&nbsp; [Not supported](docs/wiki/limits.md)
 

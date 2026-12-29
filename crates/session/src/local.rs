@@ -165,6 +165,12 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     if cfg!(target_os = "macos") && !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(says) {
         command.env("LC_CTYPE", "UTF-8");
     }
+    // An AppImage sets these for its own program. With ARGV0, zsh starts others under a wrong name.
+    if cfg!(target_os = "linux") && says("APPIMAGE") {
+        for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            command.env_remove(name);
+        }
+    }
     if let Some(home) = std::env::home_dir() {
         command.cwd(home);
     }
