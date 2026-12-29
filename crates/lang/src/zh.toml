@@ -1125,6 +1125,7 @@
 "Too many hosts in file" = "文件中的主机过多"
 "Too many tags in file" = "文件中的标签过多"
 "{name}: clipboard sharing on" = "{name}：启用剪贴板共享"
+"{name}: detection of containers and VMs on" = "{name}：启用容器和虚拟机检测"
 "{name}: jump host removed" = "{name}：移除跳板机"
 "{name}: no longer production" = "{name}：不再是生产主机"
 "{name}: now via {way}" = "{name}：现在经由 {way}"

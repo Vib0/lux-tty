@@ -154,6 +154,8 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                     then(t("Copy address"), move |_, tx| tx.copy(target.clone()))
                         .icon(&icons::COPY),
                 );
+            }
+            if host.protocol == Protocol::Ssh && !host.undetected {
                 menu = menu.item(
                     then(t("Detect containers and VMs"), move |s, _| s.ask_look(id))
                         .icon(&icons::REFRESH),

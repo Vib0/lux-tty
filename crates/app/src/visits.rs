@@ -125,7 +125,7 @@ impl Window {
             }
             return;
         }
-        let Some(host) = self.library.host(id).cloned() else {
+        let Some(host) = self.library.host(id).filter(|h| !h.undetected).cloned() else {
             return;
         };
         let mut waiting = self.visits.waiting.iter_mut();
@@ -142,7 +142,8 @@ impl Window {
         {
             // Its number can be another host's by now, which nobody asked about.
             let host = self.library.host(queued.id).cloned();
-            let host = host.filter(|h| h.protocol == Protocol::Ssh && is_same(h, &queued));
+            let host = host.filter(|h| h.protocol == Protocol::Ssh && !h.undetected);
+            let host = host.filter(|h| is_same(h, &queued));
             let Some(host) = host.filter(|_| loud || self.looks_at_new()) else {
                 continue;
             };
@@ -309,16 +310,16 @@ impl Window {
         self.next_visit();
     }
 
-    /// Ends it if its host was deleted or is somewhere else now.
+    /// Ends it if its host was deleted, is somewhere else now, or is not to be looked at any more.
     pub fn stop_stray_visit(&mut self) {
-        let listed = |h: &Host| self.library.host(h.id).is_some_and(|now| is_same(now, h));
+        let now = |h: &Host| self.library.host(h.id).filter(|now| !now.undetected);
+        let listed = |h: &Host| now(h).is_some_and(|now| is_same(now, h));
         self.visits.waiting.retain(|(h, _)| listed(h));
         let Some(visit) = &self.visits.now else {
             return;
         };
         let was = &visit.host;
-        let now = self.library.host(was.id);
-        if !now.is_some_and(|now| now.leads_like(was)) {
+        if !now(was).is_some_and(|now| now.leads_like(was)) {
             self.stop_visit(was.id);
         }
     }
@@ -920,6 +921,149 @@ mod tests {
         desk.until("end", |s| s.visits.now.is_none());
         desk.wait(300);
         assert!(desk.is_idle() && desk.run.state.notice.is_none());
+    }
+
+    impl Desk {
+        /// Has the server write down each question for sessions and containers, and what the shell
+        /// of root beside its files is sent. The `sudo` made here just goes on.
+        fn writes_down(&self) {
+            use std::os::unix::fs::PermissionsExt;
+            let d = self.dir.path().display();
+            let noted = format!("#!/bin/sh\necho \"${{0##*/}} $*\" >> {d}/asked\n");
+            let docker = format!("{noted}[ \"$1\" = ps ] && cat {d}/containers\nexit 0\n");
+            let sudo = format!(
+                "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\n\
+                 run=$(printf %s \"$4\" | sed 's#/usr/bin/env#/usr/bin/tee -a {d}/asked | &#')\n\
+                 exec /bin/sh -c \"$run\"\n"
+            );
+            for (name, script) in [("tmux", &noted), ("docker", &docker), ("sudo", &sudo)] {
+                let path = self.dir.path().join("bin").join(name);
+                std::fs::write(&path, script).unwrap();
+                let mode = std::fs::Permissions::from_mode(0o755);
+                std::fs::set_permissions(path, mode).unwrap();
+            }
+            self.forget_asked();
+        }
+
+        fn asked(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join("asked")).unwrap()
+        }
+
+        fn forget_asked(&self) {
+            std::fs::write(self.dir.path().join("asked"), "").unwrap();
+        }
+
+        /// Everything that is a reason to look at a connected host.
+        fn gives_reasons(&mut self) {
+            self.act(|s, tx| {
+                let id = id_of(s, "one");
+                let pane = *s.panes.keys().next().unwrap();
+                let host = s.library.host(id).unwrap().clone();
+                let enter = KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::NONE,
+                };
+                assert!(s.term_key(pane, &enter, tx));
+                s.look_after_sign_in(&host);
+                s.look_in_sight();
+                s.look_with_root(pane);
+                s.ask_look(id);
+                s.look_now(id);
+            });
+        }
+
+        fn detects(&mut self, on: bool) {
+            let mut host = self.run.state.library.by_title("one").unwrap().clone();
+            host.undetected = !on;
+            self.save(host);
+        }
+    }
+
+    fn files(s: &Window) -> Option<&crate::files::FilesPanel> {
+        s.panes.values().next()?.files.as_ref()
+    }
+
+    #[test]
+    fn a_host_with_it_off_is_never_asked_what_runs_there() {
+        let Some(mut desk) = Desk::new() else { return };
+        desk.writes_down();
+        let start = tty_core::ContainerStart {
+            kind: tty_core::GuestKind::Docker,
+            guest: "db".into(),
+            start: "psql".into(),
+        };
+        // Added, and asked for: it is not even signed in to.
+        desk.save(Host {
+            undetected: true,
+            containers: vec![start.clone()],
+            ..desk.host.clone()
+        });
+        assert!(desk.is_idle());
+        desk.act(|s, _| s.ask_look(id_of(s, "one")));
+        assert!(desk.is_idle() && desk.run.state.look_loud.is_none());
+
+        // Connected to, with the files open as root.
+        desk.act(|s, tx| s.open_host(id_of(s, "one"), tx));
+        desk.until_asked();
+        desk.act(|s, tx| s.answer(true, tx));
+        desk.until("files", |s| files(s).is_some_and(|f| f.opened().is_some()));
+        desk.act(|s, _| {
+            let pane = *s.panes.keys().next().unwrap();
+            s.files_with_sudo(pane, crate::root::Sudo::Pressed);
+        });
+        desk.until("root's files", |s| files(s).is_some_and(|f| f.is_root()));
+        desk.gives_reasons();
+        desk.wait(3000);
+        assert_eq!(desk.asked(), "");
+        assert!(desk.run.state.finds.is_empty() && desk.run.state.paces.is_empty());
+
+        // On again, the same is asked at once.
+        desk.detects(true);
+        desk.until("container", |s| listed(s, "one"));
+        let is_fresh = |s: &Window| {
+            let found = s.library.by_title("one").and_then(|h| s.finds.of(h));
+            found.is_some_and(|f| f.fresh_root)
+        };
+        desk.until("answer of root", is_fresh);
+        let asked = desk.asked();
+        for part in ["tmux -u list-sessions", "docker ps -a", "==look 1"] {
+            assert!(asked.contains(part), "{part}: {asked}");
+        }
+
+        // Off again, what was found goes, and what the user set up stays.
+        desk.detects(false);
+        assert!(desk.run.state.finds.is_empty());
+        assert_eq!(
+            desk.run.state.library.by_title("one").unwrap().containers,
+            [start]
+        );
+        desk.wait(500);
+        desk.forget_asked();
+        desk.gives_reasons();
+        desk.wait(3000);
+        desk.act(|s, tx| {
+            let pane = *s.panes.keys().next().unwrap();
+            s.drop_pane(pane, tx);
+        });
+        desk.wait(1000);
+        assert_eq!(desk.asked(), "");
+        assert!(desk.run.state.finds.is_empty() && desk.is_idle());
+    }
+
+    /// What is under way brings nothing, and its question goes.
+    #[test]
+    fn switched_off_for_one_host_the_visit_ends() {
+        let Some(mut desk) = Desk::new() else { return };
+        desk.save(desk.host.clone());
+        desk.until_asked();
+        desk.act(|s, _| s.ask_look(id_of(s, "one")));
+        desk.act(|s, _| {
+            let id = id_of(s, "one");
+            s.change_hosts(|l| l.host_mut(id).unwrap().undetected = true);
+        });
+        assert!(desk.is_idle() && desk.run.state.look_loud.is_none());
+        desk.wait(300);
+        assert_eq!(desk.calls(), 0);
     }
 
     #[test]

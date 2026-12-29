@@ -473,6 +473,9 @@ impl Setup {
             if old.protocol == Protocol::Rdp && old.own_clipboard && !new.own_clipboard {
                 out.push(tf!("{name}: clipboard sharing on", name));
             }
+            if new.protocol == Protocol::Ssh && old.undetected && !new.undetected {
+                out.push(tf!("{name}: detection of containers and VMs on", name));
+            }
             let stops = after.stops(new);
             if here.stops(old) != stops {
                 let way = stops.unwrap_or_default();
@@ -808,6 +811,27 @@ mod tests {
         assert_eq!(setup.warnings(&here, false), Vec::<String>::new());
         let said = "desk: clipboard sharing on";
         assert_eq!(setup.warnings(&here, true), [said]);
+    }
+
+    #[test]
+    fn detection_that_is_off_comes_along_and_is_said_when_it_is_on_again() {
+        let web = |undetected| Host {
+            undetected,
+            ..host("web", "")
+        };
+        let mut here = library(&[web(true)]);
+        let setup = through(&here, &Settings::default(), &[]);
+        assert_eq!(setup.compare_hosts(&here).same, 1);
+        let mut list = Library::default();
+        setup.merge_hosts(&mut list, false);
+        assert!(list.by_title("web").unwrap().undetected);
+
+        let setup = through(&library(&[web(false)]), &Settings::default(), &[]);
+        assert_eq!(setup.warnings(&here, false), Vec::<String>::new());
+        let said = "web: detection of containers and VMs on";
+        assert_eq!(setup.warnings(&here, true), [said]);
+        setup.merge_hosts(&mut here, false);
+        assert!(here.by_title("web").unwrap().undetected);
     }
 
     #[test]

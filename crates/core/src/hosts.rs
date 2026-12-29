@@ -171,6 +171,14 @@ pub struct Host {
     /// computer's list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub look_at_start: bool,
+    /// It is never asked what runs on it, whatever the reason. In the file it is the other way
+    /// round, as `detect = false`.
+    #[serde(
+        rename = "detect",
+        skip_serializing_if = "std::ops::Not::not",
+        with = "turned"
+    )]
+    pub undetected: bool,
     /// What is typed in its containers, which are found again at each look.
     #[serde(rename = "container", skip_serializing_if = "Vec::is_empty")]
     pub containers: Vec<ContainerStart>,

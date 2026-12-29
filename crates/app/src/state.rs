@@ -636,6 +636,7 @@ impl Window {
         // Only a memory of what can be looked up again, so a broken file is not worth a word.
         self.finds = tty_core::load(&paths.found).unwrap_or_default();
         self.finds.keep(|id| self.library.host(id).is_some());
+        self.settle_undetected();
     }
 
     /// The host list is there, but makes no sense, so nothing is saved to it.
@@ -675,6 +676,7 @@ impl Window {
                 let before = std::mem::replace(&mut self.library, library);
                 self.library.repair();
                 self.stop_stray_visit();
+                self.settle_undetected();
                 let problems = self.library.problems();
                 let known = before.problems();
                 if let Some(new) = problems.iter().find(|p| !known.contains(p)) {
@@ -688,6 +690,7 @@ impl Window {
 
     /// False when it was not saved, which the user is told. The list may then be another one.
     pub fn save_library(&mut self) -> bool {
+        self.settle_undetected();
         // There may be new ones, or a folder was unfolded.
         self.check_hosts();
         let Some(file) = &mut self.hosts_file else {

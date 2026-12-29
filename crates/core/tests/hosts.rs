@@ -583,6 +583,29 @@ fn the_clipboard_is_shared_unless_the_file_says_no() {
 }
 
 #[test]
+fn a_host_is_looked_at_unless_the_file_says_no() {
+    let read = |line: &str| {
+        let text = format!("[[host]]\naddress = \"web\"\n{line}");
+        toml::from_str::<Library>(&text).unwrap()
+    };
+    let mut library = read("");
+    assert!(!library.hosts()[0].undetected);
+    assert!(!toml::to_string(&library).unwrap().contains("detect"));
+    assert!(!read("detect = true").hosts()[0].undetected);
+    let id = library.put(Host {
+        undetected: true,
+        ..library.hosts()[0].clone()
+    });
+    let text = toml::to_string(&library).unwrap();
+    assert!(text.contains("detect = false"), "{text}");
+    let again: Library = toml::from_str(&text).unwrap();
+    assert_eq!(again, library);
+    assert!(again.host(id).unwrap().undetected);
+    let broken = read("detect = \"no\"");
+    assert_eq!(broken.problems(), ["web: detect can't be \"no\""]);
+}
+
+#[test]
 fn a_pinned_host_is_first_and_keeps_its_folder() {
     let mut l = library();
     let id = l.by_title("web-10").unwrap().id;

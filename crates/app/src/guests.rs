@@ -274,9 +274,32 @@ impl Window {
         self.save_finds();
     }
 
+    /// Whether a host may be asked what runs on it at all.
+    pub fn may_detect(&self, id: HostId) -> bool {
+        self.library.host(id).is_some_and(|h| !h.undetected)
+    }
+
+    /// After the host list changed: ends looks at hosts that are not to be asked any more, and
+    /// drops what was found on them. What the user set up for their containers stays.
+    pub fn settle_undetected(&mut self) {
+        let hosts = self.library.hosts().iter();
+        let off: BTreeSet<HostId> = hosts.filter(|h| h.undetected).map(|h| h.id).collect();
+        if off.is_empty() {
+            return;
+        }
+        self.stop_stray_visit();
+        self.look_loud.take_if(|id| off.contains(id));
+        self.paces.retain(|id, _| !off.contains(id));
+        self.stop_own_looks(&off);
+        if self.finds.keep(|id| !off.contains(&id)) {
+            self.drop_gone_picks();
+            self.save_finds();
+        }
+    }
+
     /// Looks because the user asked to. Without a connection it signs in for that.
     pub fn ask_look(&mut self, id: HostId) {
-        let Some(host) = self.library.host(id).cloned() else {
+        let Some(host) = self.library.host(id).filter(|h| !h.undetected).cloned() else {
             return;
         };
         if self.shared_connection(&host).is_some() && !self.visits.is_at(id) {
@@ -299,6 +322,9 @@ impl Window {
     }
 
     pub fn look_now(&mut self, id: HostId) {
+        if !self.may_detect(id) {
+            return;
+        }
         self.paces.entry(id).or_default().ask(Instant::now());
         self.look_when_due(id);
     }
@@ -334,6 +360,9 @@ impl Window {
 
     /// Asks root too, where its files are open. Nobody waits for that.
     fn look_at_root(&mut self, host: &Host) {
+        if !self.may_detect(host.id) {
+            return;
+        }
         let files = self.root_of_host(host).filter_map(|p| p.root_files());
         let Some(files) = files.into_iter().find(|f| f.can_look_as_root()) else {
             // What is known was seen by one that can't look any more, or not at all.
@@ -347,6 +376,10 @@ impl Window {
                 Ok(said) => said,
                 Err(_) => None,
             };
+            // Switched off meanwhile, and maybe on again.
+            if !s.may_detect(host.id) {
+                return;
+            }
             let news = s.finds.put_root(&host, said.as_deref());
             if s.finds.of(&host).is_some_and(|f| f.fresh_root && f.listed) {
                 s.paces.entry(host.id).or_default().saw_root();
@@ -360,7 +393,7 @@ impl Window {
 
     /// Looks again by itself at a host that is connected, not more often than [`Pace`] lets it.
     pub fn look_soon(&mut self, id: HostId, wait: Duration) {
-        let host = self.library.host(id);
+        let host = self.library.host(id).filter(|h| !h.undetected);
         let connected = host.is_some_and(|h| self.shared_connection(h).is_some());
         if self.settings.look_for_guests && connected {
             let pace = self.paces.entry(id).or_default();
@@ -410,7 +443,8 @@ impl Window {
         };
         let connection = pane.connection.clone().filter(|c| !c.is_closed());
         let wanted = self.paces.get(&host).is_some_and(Pace::is_wanted);
-        let Some(connection) = connection.filter(|_| is_session || wanted) else {
+        let wanted = (is_session || wanted) && self.may_detect(host);
+        let Some(connection) = connection.filter(|_| wanted) else {
             return;
         };
         self.look_soon(host, AFTER_END);
@@ -454,7 +488,7 @@ impl Window {
         let kept = self.paces.get_mut(&id).and_then(|p| p.kept.take());
         let visit = self.visits.connected_to(id);
         let host = self.library.host(id).cloned();
-        let host = host.filter(|h| h.protocol == Protocol::Ssh);
+        let host = host.filter(|h| h.protocol == Protocol::Ssh && !h.undetected);
         let connection = host.as_ref().and_then(|h| self.shared_connection(h));
         let (Some(host), Some(connection)) = (host, connection.or(kept)) else {
             if let Some(pace) = self.paces.get_mut(&id) {
@@ -473,7 +507,7 @@ impl Window {
                     Some(sessions) => {
                         pace.saw_sessions(sessions.has_program);
                         // Its address may have changed meanwhile.
-                        let same = |h: &Host| h.target() == host.target();
+                        let same = |h: &Host| h.target() == host.target() && !h.undetected;
                         if s.library.host(id).is_some_and(same)
                             && s.finds.put_sessions(&host, sessions)
                         {
@@ -530,8 +564,9 @@ impl Window {
 
     /// `skipped` are the programs that were not asked, as they had refused before.
     pub fn keep_found(&mut self, host: &Host, found: Found, skipped: &[String]) {
-        // It may have been deleted meanwhile. If it was changed, this shows with its old address.
-        if self.library.host(host.id).is_some() && self.finds.put(host, found, skipped) {
+        // It may have been deleted or switched off meanwhile. If it was changed, this shows with its
+        // old address.
+        if self.may_detect(host.id) && self.finds.put(host, found, skipped) {
             self.drop_gone_picks();
             self.save_finds();
         }

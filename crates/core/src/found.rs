@@ -616,9 +616,11 @@ impl Finds {
         self.hosts.retain(|f| f.host != id);
     }
 
-    /// Drops what belongs to hosts that are gone.
-    pub fn keep(&mut self, exists: impl Fn(HostId) -> bool) {
-        self.hosts.retain(|f| exists(f.host));
+    /// Drops what belongs to hosts that are gone, or are not looked at. True when there was some.
+    pub fn keep(&mut self, stays: impl Fn(HostId) -> bool) -> bool {
+        let before = self.hosts.len();
+        self.hosts.retain(|f| stays(f.host));
+        self.hosts.len() != before
     }
 }
 

@@ -17,6 +17,7 @@ The list is kept for the next start. While a host is connected, Lux updates it b
 - After you add a host, or change its address, port, user or jump host, Lux signs in without opening a terminal. If the host key is unknown or a password is needed, a card shows at the bottom right: "Continue" opens the question, "Cancel" ends it, and the host stays. Imported hosts are listed once you connect. "Detect when a host is added" in Settings turns this off.
 - "Detect containers and VMs" in a host's menu does the same at any time.
 - "Detect containers and VMs" in Settings turns all of this off, except for that entry in the menu.
+- "Detect containers and VMs" in a host's settings turns it off for that host alone, sessions and containers of root included. Lux then runs none of the commands above there, the entries that were found go, and the menu no longer offers detection. Hosts and startup commands you saved stay.
 - "Detect at every start" in a host's menu signs in at each start without opening a terminal. It never prompts: the host key must be known already, and it waits while the password safe is locked.
 - "Save to hosts…" saves a guest as a host.
 
