@@ -815,6 +815,16 @@ mod tests {
         desk.press();
         desk.until("the user's files", |s, id| root(s, id) == Some(false));
 
+        // A program is no shell.
+        desk.line("sudo sh -c 'cd /var; sleep 6'");
+        desk.wait(1500);
+        desk.press();
+        desk.until("root's files", |s, id| root(s, id) == Some(true));
+        assert_eq!(desk.folder(), "/usr");
+        desk.press();
+        desk.until("the user's files", |s, id| root(s, id) == Some(false));
+        desk.wait(5000);
+
         desk.line("sudo -i");
         desk.wait(2000);
         assert_eq!(desk.folder(), "/usr");

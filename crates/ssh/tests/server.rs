@@ -1622,6 +1622,44 @@ async fn the_folder_of_a_terminal_is_found() {
     assert_eq!(folder(1).await.folder, RemotePath::absolute("/var/log"));
 }
 
+#[tokio::test]
+async fn a_folder_in_a_container_is_not_one_of_its_host() {
+    let begin = "unshare -rpf --mount-proc sh";
+    let can = Command::new("sh")
+        .args(["-c", &format!("{begin} -c true")])
+        .output();
+    if !can.is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: no container can be made");
+        return;
+    }
+    let Some(server) = Server::start("") else {
+        return;
+    };
+    let person = Person::default();
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let (mut wire, number) = connection.terminal(Some("/bin/sh"), SIZE).await.unwrap();
+    let outside = connection.finder(number);
+    let through = connection.finder_through(number);
+    say(&wire, "cd /usr/lib; echo at-$PWD\n");
+    until(&mut wire, "at-/usr/lib").await;
+    let front = outside.find().await.unwrap().unwrap();
+    assert_eq!(front.folder, RemotePath::absolute("/usr/lib"));
+
+    say(&wire, &format!("{begin}\n"));
+    say(&wire, "cd /etc; echo in-$PWD\n");
+    until(&mut wire, "in-/etc").await;
+    assert_eq!(outside.find().await.unwrap(), None);
+    assert!(outside.find_shell().await.unwrap().is_none());
+    let front = through.find().await.unwrap().unwrap();
+    assert_eq!(front.folder, RemotePath::absolute("/etc"));
+
+    say(&wire, "exit\n");
+    say(&wire, "echo back-$PWD\n");
+    until(&mut wire, "back-/usr/lib").await;
+    assert!(outside.find().await.unwrap().is_some());
+}
+
 /// Passes connections on to `port`, and holds back everything for `delay` each way.
 async fn far_away(port: u16, delay: Duration) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

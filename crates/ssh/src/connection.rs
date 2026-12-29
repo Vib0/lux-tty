@@ -577,9 +577,16 @@ impl Connection {
     }
 
     /// Finds the folder that a terminal is in. Its number is from [`Connection::terminal`].
+    /// Nothing is found while a shell in a container is in front.
     pub fn finder(self: &Arc<Self>, number: u64) -> Finder {
         let shell = ShellWay::new(self.clone(), "");
-        Finder::new(shell, Terminal::Of(self.clone(), number))
+        Finder::new(shell, Terminal::Of(self.clone(), number), false)
+    }
+
+    /// The same for a terminal that begins in a container its host can look into.
+    pub fn finder_through(self: &Arc<Self>, number: u64) -> Finder {
+        let shell = ShellWay::new(self.clone(), "");
+        Finder::new(shell, Terminal::Of(self.clone(), number), true)
     }
 
     /// The same for a terminal in a container that its host can't look into. `mark` is in the
@@ -587,7 +594,7 @@ impl Connection {
     pub fn finder_in(self: &Arc<Self>, inside: &str, mark: &str) -> Finder {
         let shell = ShellWay::new(self.clone(), inside);
         let mark = RemotePath(format!("/{mark}").into_bytes());
-        Finder::new(shell, Terminal::Marked(mark))
+        Finder::new(shell, Terminal::Marked(mark), true)
     }
 
     /// Runs a script with `/bin/sh`, without a terminal, and returns what it prints.

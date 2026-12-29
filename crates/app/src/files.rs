@@ -574,10 +574,10 @@ impl Window {
         let (start, seen) = (pane.start_count(), &pane.place.seen);
         let link = seen.link.clone();
         let link = link.filter(|_| by_itself && self.settings.files_follow);
-        // After a press the files go where the shell is, if it is not the user's any more.
+        // After a press the files go where the shell is, if that is root's.
         let finder = pane.place.finder();
         let finder = finder.filter(|_| !by_itself && self.settings.files_follow);
-        let before = pane.files.as_ref().and_then(|p| p.folder.clone());
+        let visit = pane.files.as_ref().map(|p| p.visit);
         // By itself only to someone who came through sudo, and never to several at once.
         let gives = !guest && (!by_itself || seen.by_sudo && !seen.together && alone);
         // If it is wrong, it must not be sent twice.
@@ -683,8 +683,10 @@ impl Window {
                 Ok(files) => {
                     s.once_free(id, tx, move |s, _| {
                         // Where they are by then.
-                        let mut there = s.panel(id).and_then(|p| p.folder.clone());
-                        if let Some(folder) = folder.filter(|_| there == before) {
+                        let panel = s.panel(id);
+                        let went_on = panel.as_ref().map(|p| p.visit) != visit;
+                        let mut there = panel.and_then(|p| p.folder.clone());
+                        if let Some(folder) = folder.filter(|_| !went_on) {
                             if let Some(pane) = s.panes.get_mut(&id) {
                                 pane.place.is_at(&folder);
                             }
@@ -2031,14 +2033,15 @@ fn ago(at: u32) -> String {
     }
 }
 
-/// Where someone else's shell is that is in front of a terminal, as after `sudo -i`. `None` while
-/// it is the user's own.
+/// Where root's shell is, if that is in front of a terminal, as after `sudo -i`. `None` while it
+/// is the user's own, also with `sudo something` running in it.
 async fn theirs(finder: &Finder, root: &Files) -> Option<RemotePath> {
-    let front = finder.find().await.ok()??;
-    match front.folder {
-        Some(_) => None,
-        None => root.resolve(&front.link).await.ok(),
-    }
+    let look = async {
+        let (front, shell) = finder.find_shell().await.ok()??;
+        shell.filter(|s| s.root)?;
+        root.resolve(&front.link).await.ok()
+    };
+    tokio::time::timeout(FIRST_FIND, look).await.ok()?
 }
 
 #[cfg(test)]

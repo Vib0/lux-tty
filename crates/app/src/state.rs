@@ -645,11 +645,12 @@ impl Window {
 
     /// Takes over what another window, or the user, wrote to the files since they were read.
     pub fn look_at_files(&mut self, tx: &mut Tx) {
-        let asked = !self.questions.is_empty() && self.dialog.is_none();
+        let asked = self.questions.front().map(|q| q.pane);
+        let asked = asked.filter(|_| self.dialog.is_none());
         self.look_at_hosts();
-        if asked && self.questions.is_empty() {
+        if asked.is_some() && self.questions.front().map(|q| q.pane) != asked {
             // It was for a host that is gone, and had the keyboard.
-            self.refocus(tx);
+            self.next_question(tx);
         }
         self.check_hosts();
         self.look_at_shells();
