@@ -123,7 +123,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo build --release --locked -p tty-app
-      - run: sudo apt-get update -q && sudo apt-get install -qy squashfs-tools
+      - run: sudo apt-get update -q && sudo apt-get install -qy squashfs-tools zsync
       - run: scripts/linux-package.sh target/release/tty-app target/lux-linux
       - name: See that it installs and starts
         run: |

@@ -43,6 +43,18 @@ tar -C "$root/usr" --owner=0 --group=0 --sort=name -czf "$folder/lux-tty-$versio
 runtime=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 curl -fsSL --retry 3 -o "$work/runtime" "$runtime"
 echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $work/runtime" | sha256sum --check
+# Programs that update AppImages read these, and what the runtime has room for: where the newest one is.
+cat >>"$root/usr/share/applications/lux-tty.desktop" <<END
+X-AppImage-Name=Lux
+X-AppImage-Version=$version
+X-AppImage-Arch=x86_64
+X-AppImage-Homepage=https://github.com/Vib0/lux-tty
+X-AppImage-UpdateURL=https://github.com/Vib0/lux-tty
+END
+place=$(objdump -h "$work/runtime" | awk '$2 == ".upd_info" && $3 == "00000400" { print $6 }')
+[[ -n $place ]] || { echo "The runtime has no room for where updates are" >&2; exit 1; }
+printf %s 'gh-releases-zsync|Vib0|lux-tty|latest|lux-tty-*-x86_64.AppImage.zsync' |
+  dd of="$work/runtime" bs=1 seek="$((16#$place))" conv=notrunc status=none
 ln -s usr/bin/lux-tty "$root/AppRun"
 ln -s usr/share/applications/lux-tty.desktop "$root/lux-tty.desktop"
 ln -s usr/share/icons/hicolor/scalable/apps/lux-tty.svg "$root/lux-tty.svg"
@@ -51,4 +63,6 @@ mksquashfs "$root" "$work/image" -root-owned -comp zstd -quiet -no-progress
 image=$folder/lux-tty-$version-x86_64.AppImage
 cat "$work/runtime" "$work/image" >"$image"
 chmod 755 "$image"
+# With it, only the parts that changed are downloaded.
+(cd "$folder" && zsyncmake -u "${image##*/}" "${image##*/}")
 (cd "$folder" && sha256sum lux-tty[-_]"$version"*)

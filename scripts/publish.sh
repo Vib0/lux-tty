@@ -52,7 +52,7 @@ releases() {
 release() {
   local mac=Lux-mac-apple-silicon commit out newest id drafts early=() latest=(--latest)
   local files=(Lux.exe update.toml update.sig Lux-Setup.exe "lux-tty-$version-linux-x64.tar.gz"
-    "lux-tty_${version}_amd64.deb" "lux-tty-$version-x86_64.AppImage" "$mac.dmg" "$mac.toml" "$mac.sig" LICENSE THIRD-PARTY.md x11-source.tar)
+    "lux-tty_${version}_amd64.deb" "lux-tty-$version-x86_64.AppImage" "lux-tty-$version-x86_64.AppImage.zsync" "$mac.dmg" "$mac.toml" "$mac.sig" LICENSE THIRD-PARTY.md x11-source.tar)
 
   commit=$(tagged)
   out=$(releases false)

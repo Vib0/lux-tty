@@ -353,6 +353,8 @@ and it goes back once a look finds that the shell is not root's any more, or sev
   like any folder a portable copy would be in.
 - **The Linux files are not signed.** GitHub builds them, and `SHA256SUMS` in each release tells a broken download from a
   whole one. It does not help against someone who can change the release. Lux for Linux does not update itself.
+  Programs that update AppImages don't check Lux's signature. They trust the release on GitHub, so whoever can
+  change that can give you another program.
 
 ## `lux name` in a terminal
 

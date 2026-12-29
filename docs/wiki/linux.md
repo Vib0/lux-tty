@@ -28,7 +28,7 @@ mkdir -p ~/.local && tar -xzf lux-tty-*-linux-x64.tar.gz -C ~/.local    # starts
 chmod +x lux-tty-*.AppImage && ./lux-tty-*.AppImage
 ```
 
-The AppImage uses the libraries of your desktop, as the others do, and needs `fusermount3` (package `fuse3`). Without that, start it with `--appimage-extract-and-run`.
+The AppImage uses the libraries of your desktop, as the others do, and needs `fusermount3` (package `fuse3`). Without that, start it with `--appimage-extract-and-run`. From 0.1.4 on, programs such as AppImageUpdate can update it.
 
 To check a download: `sha256sum -c --ignore-missing SHA256SUMS`.
 
