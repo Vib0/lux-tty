@@ -155,8 +155,11 @@ fn finds_belong_to_the_address_they_were_made_at() {
     let again = saved.of(&host).unwrap();
     assert!(!again.fresh);
     assert_eq!(again.guests, finds.of(&host).unwrap().guests);
+    let lookup = saved.indexed();
+    assert_eq!(lookup(&host), Some(again));
     host.address = "pve2.lan".into();
     assert_eq!(finds.of(&host), None);
+    assert_eq!(lookup(&host), None);
 }
 
 #[test]

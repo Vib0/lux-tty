@@ -6,6 +6,8 @@
 //! before it goes into the only other commands there are, [`Guest::command`] and
 //! [`MuxSession::command`].
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tty_lang::tf;
@@ -421,10 +423,29 @@ pub struct Finds {
 }
 
 impl Finds {
+    pub fn is_empty(&self) -> bool {
+        self.hosts.is_empty()
+    }
+
     pub fn of(&self, host: &Host) -> Option<&Found> {
-        let target = host.target();
         let mut hosts = self.hosts.iter();
-        hosts.find(|f| f.host == host.id && f.target == target)
+        hosts.find(|f| f.host == host.id && f.target == host.target())
+    }
+
+    /// Like `of`, for a pass over the whole host list. An id alone can belong to a new address.
+    pub fn indexed<'a>(&'a self) -> impl Fn(&Host) -> Option<&'a Found> {
+        let mut index = HashMap::with_capacity(self.hosts.len());
+        for found in &self.hosts {
+            index
+                .entry((found.host, found.target.as_str()))
+                .or_insert(found);
+        }
+        move |host| {
+            if index.is_empty() {
+                return None;
+            }
+            index.get(&(host.id, host.target().as_str())).copied()
+        }
     }
 
     /// Keeps what was found on `host` in place of what was known before. Programs that were

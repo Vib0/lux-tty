@@ -105,6 +105,49 @@ fn closing_a_folder_hides_what_is_in_it_until_a_filter_needs_it() {
 }
 
 #[test]
+fn folder_counts_include_closed_descendants_and_leave_out_pinned_hosts() {
+    let mut l = Library::default();
+    l.add_folder("Zone-2/empty");
+    let pinned = l.put(host("top", "Zone-2/A/B"));
+    let inside = l.put(host("worker", "Zone-2/A/B"));
+    l.put(host("side", "Zone-2"));
+    l.put(host("other", "Zone-20"));
+    l.pin(&[pinned], true);
+    l.toggle_folder("Zone-2/A");
+    let counts = |rows: Vec<TreeRow>| {
+        rows.into_iter()
+            .filter_map(|r| match r {
+                TreeRow::Folder { name, hosts, .. } => Some((name, hosts)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        counts(l.tree("")),
+        [
+            ("Zone-2".into(), 2),
+            ("A".into(), 1),
+            ("empty".into(), 0),
+            ("Zone-20".into(), 1)
+        ]
+    );
+    assert_eq!(show(&l, "top"), ["top"]);
+    // A match on a guest brings back its host, with just its own folders, all open.
+    let rows = l.tree_and("guest", |h| h.id == inside);
+    assert_eq!(
+        rows.last(),
+        Some(&TreeRow::Host {
+            id: inside,
+            depth: 3
+        })
+    );
+    assert_eq!(
+        counts(rows),
+        [("Zone-2".into(), 1), ("A".into(), 1), ("B".into(), 1)]
+    );
+}
+
+#[test]
 fn moving_a_folder_takes_its_contents_along() {
     let mut l = library();
     assert!(l.move_folder("Work/Web", "Home/Sites"));
@@ -147,6 +190,27 @@ fn search_puts_the_closest_name_first() {
     });
     let names: Vec<_> = l.search("web").iter().map(|h| h.title()).collect();
     assert_eq!(names, ["web-2", "web-10", "api"]);
+}
+
+#[test]
+fn the_best_host_is_the_first_in_the_palette_even_in_a_tie() {
+    let mut l = Library::default();
+    let first = l.put(host("Web-02", "北京"));
+    let tied = l.put(host("web-2", "北京"));
+    let exact = l.put(host("WEB", "Elsewhere"));
+    let other = l.put(host("in-web", ""));
+    let folder = l.put(host("abc", "Web"));
+    let ids: Vec<_> = l.search("web").iter().map(|h| h.id).collect();
+    assert_eq!(ids, [exact, first, tied, other, folder]);
+    for query in ["web", "WEB-2", "北京 web", "elsewhere", "absent", "", "   "] {
+        assert_eq!(
+            l.best_host(query),
+            l.search(query).first().copied(),
+            "{query}"
+        );
+    }
+    assert_eq!(l.best_host("北京").unwrap().id, first);
+    assert!(l.best_host("absent").is_none());
 }
 
 #[test]
