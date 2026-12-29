@@ -16,7 +16,7 @@ use rune::{
 use rune_kit::{Button, ButtonVariant, Menu, MenuItem, ScrollBar as _, TextInput};
 use tokio::task::AbortHandle;
 use tty_core::FileSort;
-use tty_ssh::{Entry, Error, Files, Kind, Leftover, Progress, RemotePath, Replace};
+use tty_ssh::{Entry, Error, Files, Finder, Kind, Leftover, Progress, RemotePath, Replace};
 
 use crate::dialogs::Dialog;
 use crate::icons;
@@ -574,6 +574,10 @@ impl Window {
         let (start, seen) = (pane.start_count(), &pane.place.seen);
         let link = seen.link.clone();
         let link = link.filter(|_| by_itself && self.settings.files_follow);
+        // After a press the files go where the shell is, if it is not the user's any more.
+        let finder = pane.place.finder();
+        let finder = finder.filter(|_| !by_itself && self.settings.files_follow);
+        let before = pane.files.as_ref().and_then(|p| p.folder.clone());
         // By itself only to someone who came through sudo, and never to several at once.
         let gives = !guest && (!by_itself || seen.by_sudo && !seen.together && alone);
         // If it is wrong, it must not be sent twice.
@@ -635,6 +639,10 @@ impl Window {
             let opened = opened.await;
             let folder = match (&opened, link) {
                 (Ok(files), Some(link)) => files.resolve(&link).await.ok(),
+                (Ok(files), None) => match finder {
+                    Some(finder) => theirs(&finder, files).await,
+                    None => None,
+                },
                 _ => None,
             };
             (opened, sent, folder)
@@ -675,7 +683,13 @@ impl Window {
                 Ok(files) => {
                     s.once_free(id, tx, move |s, _| {
                         // Where they are by then.
-                        let there = s.panel(id).and_then(|p| p.folder.clone());
+                        let mut there = s.panel(id).and_then(|p| p.folder.clone());
+                        if let Some(folder) = folder.filter(|_| there == before) {
+                            if let Some(pane) = s.panes.get_mut(&id) {
+                                pane.place.is_at(&folder);
+                            }
+                            there = Some(folder);
+                        }
                         s.show_opened(id, files.again(), there, true);
                         // The shell may have changed hands meanwhile, or do so later.
                         s.settle_root(id);
@@ -2014,6 +2028,16 @@ fn ago(at: u32) -> String {
         n @ 2880..525_600 => tf!("changed {n} days ago", n = n / 1440),
         525_600..1_051_200 => t("changed 1 year ago").into(),
         n => tf!("changed {n} years ago", n = n / 525_600),
+    }
+}
+
+/// Where someone else's shell is that is in front of a terminal, as after `sudo -i`. `None` while
+/// it is the user's own.
+async fn theirs(finder: &Finder, root: &Files) -> Option<RemotePath> {
+    let front = finder.find().await.ok()??;
+    match front.folder {
+        Some(_) => None,
+        None => root.resolve(&front.link).await.ok(),
     }
 }
 

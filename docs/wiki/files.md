@@ -10,7 +10,7 @@ For a local terminal, press "Files". See [Local terminals](#local-terminals).
 - Right click a file for "Download…", "Copy path", "Rename…", "Permissions…" and "Delete…".
 - Sort by name, date or size.
 - Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.
-- The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. Use it after `sudo -i` or `su`. While they are open, [containers of root](containers.md#containers-of-root) are listed too.
+- The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. After `sudo -i` or `su` it goes to the folder of that shell. While they are open, [containers of root](containers.md#containers-of-root) are listed too.
 
 Below the files are the host's [sessions and containers](containers.md).
 

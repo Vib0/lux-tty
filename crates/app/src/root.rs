@@ -794,6 +794,38 @@ mod tests {
         desk.is_quiet();
     }
 
+    /// Without "Files follow sudo", as at first.
+    #[test]
+    fn a_press_goes_where_roots_shell_is() {
+        let Some(mut desk) = desk("free") else { return };
+        desk.run.state.settings.files_follow_sudo = false;
+        // The user's own shell leaves the folder in sight as it is.
+        let usr = RemotePath::absolute("/usr").unwrap();
+        desk.run.state.show_folder(desk.id, usr);
+        desk.until("the folder", |s, id| {
+            let panel = s.panes[&id].files.as_ref();
+            panel
+                .and_then(|p| p.folder())
+                .is_some_and(|f| f.to_string() == "/usr")
+                && root(s, id).is_some()
+        });
+        desk.press();
+        desk.until("root's files", |s, id| root(s, id) == Some(true));
+        assert_eq!(desk.folder(), "/usr");
+        desk.press();
+        desk.until("the user's files", |s, id| root(s, id) == Some(false));
+
+        desk.line("sudo -i");
+        desk.wait(2000);
+        assert_eq!(desk.folder(), "/usr");
+        desk.press();
+        desk.until("root's files", |s, id| root(s, id) == Some(true));
+        assert_eq!(desk.folder(), "/root");
+        desk.line("cd /etc/ssh");
+        desk.wait(3000);
+        assert_eq!(desk.folder(), "/etc/ssh");
+    }
+
     #[test]
     fn a_wrong_password_is_not_sent_over_another_connection() {
         let Some(mut desk) = desk("1") else { return };
