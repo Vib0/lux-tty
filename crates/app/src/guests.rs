@@ -31,8 +31,8 @@ const SHORT_LOOK: Duration = Duration::from_secs(8);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GuestId {
     pub host: HostId,
-    kind: GuestKind,
-    id: String,
+    pub kind: GuestKind,
+    pub id: String,
 }
 
 impl GuestId {
@@ -54,8 +54,8 @@ impl GuestId {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MuxId {
     pub host: HostId,
-    mux: Mux,
-    id: String,
+    pub mux: Mux,
+    pub id: String,
 }
 
 impl MuxId {

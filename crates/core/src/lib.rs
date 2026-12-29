@@ -3,6 +3,7 @@
 mod found;
 mod hosts;
 pub mod import;
+mod open;
 mod settings;
 pub mod setup;
 mod store;
@@ -22,9 +23,10 @@ pub use hosts::{
     ContainerStart, Forward, Host, HostId, Library, Protocol, TreeRow, Tunnel, is_here,
 };
 pub use import::is_elsewhere;
+pub use open::{OpenPart, OpenTab, OpenTabs};
 pub use settings::{
     Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit,
-    LanguageChoice, OpenTabs, Settings,
+    LanguageChoice, Settings,
 };
 pub use store::{Paths, Shared, StoreError, load, save, write};
 pub use tags::{Tag, TagColor, clean_tag};

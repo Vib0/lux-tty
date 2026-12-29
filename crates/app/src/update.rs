@@ -12,6 +12,7 @@ use tty_update::{Error, Files, Github, Source, Update, Version};
 
 use crate::dialogs::{Act, Dialog, buttons, cancel, paragraph, primary};
 use crate::icons;
+use crate::keys::MAC;
 use crate::look::{BODY, Look, SMALL};
 use crate::state::{Link, Window};
 
@@ -51,9 +52,15 @@ pub struct Updates {
     step: Step,
     error: Option<String>,
     stop: Arc<AtomicBool>,
+    /// The new program is being started, and has the tabs of this window.
+    leaves: bool,
 }
 
 impl Updates {
+    pub fn leaves(&self) -> bool {
+        self.leaves
+    }
+
     /// On Linux there are none.
     pub fn at(login: Option<PathBuf>) -> Updates {
         let program = std::env::current_exe().ok();
@@ -229,14 +236,49 @@ impl Window {
         self.dialog = Some(Dialog::Updates);
     }
 
-    /// Starts the new program and closes this one. The dialog has said what ends with it.
+    #[cfg(test)]
+    pub fn restart_with(&mut self, program: PathBuf, tx: &mut Tx) {
+        self.updates.program = program;
+        self.restart(tx);
+    }
+
+    #[cfg(test)]
+    pub fn update_error(&self) -> Option<&str> {
+        self.updates.error.as_deref()
+    }
+
+    /// Starts the new program, which opens the tabs again, and closes this one. The dialog has said
+    /// what ends with it.
     fn restart(&mut self, _: &mut Tx) {
+        if self.updates.leaves {
+            return;
+        }
+        self.remember_tabs();
+        let note = self.paths.as_ref().map(|p| p.reopen.clone());
+        if let Some(note) = &note
+            && let Err(e) = self.open_tabs().leave(note)
+        {
+            self.updates.error = Some(tf!("Saving open tabs failed. {e}", e));
+            return;
+        }
+        self.updates.leaves = true;
+        self.updates.error = None;
         let program = self.updates.program.clone();
         let start = async move { aside(move || Ok(tty_update::start(&program)?)).await };
-        self.link.run(start, |s, started, tx| match started {
-            Ok(()) => tx.close_window(),
-            Err(Error::Io(e)) => s.updates.error = Some(tf!("Restart failed. {e}", e)),
-            Err(e) => s.updates.error = Some(e.to_string()),
+        self.link.run(start, |s, started, tx| {
+            let Err(e) = started else {
+                // Closing the last window would ask about the sessions there.
+                return if MAC { tx.quit() } else { tx.close_window() };
+            };
+            if let Some(note) = note {
+                let _ = std::fs::remove_file(note);
+            }
+            s.updates.leaves = false;
+            s.remember_tabs();
+            s.updates.error = Some(match e {
+                Error::Io(e) => tf!("Restart failed. {e}", e),
+                e => e.to_string(),
+            });
         });
     }
 }
@@ -354,10 +396,18 @@ pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
         }
         Step::Installed(version) => {
             let (live, unsaved) = (s.live_panes(), s.unsaved_panes());
+            let copies = s.copies();
             let ends = match (unsaved, live) {
+                (0, _) if copies > 0 => t(" Restart cancels running copies.").into(),
                 (0, 0) => String::new(),
-                (0, 1) => t(" Restart ends 1 session.").into(),
-                (0, n) => tf!(" Restart ends {n} sessions.", n),
+                (0, 1) => t(
+                    " Restart ends 1 session. Running programs stop, tabs of saved hosts open again.",
+                )
+                .into(),
+                (0, n) => tf!(
+                    " Restart ends {n} sessions. Running programs stop, tabs of saved hosts open again.",
+                    n
+                ),
                 (1, _) => t(" Restart discards 1 unsaved file.").into(),
                 (n, _) => tf!(" Restart discards {n} unsaved files.", n),
             };
@@ -367,7 +417,7 @@ pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
                 version,
                 ends
             )));
-            let loses = live + unsaved > 0;
+            let loses = live + unsaved + copies > 0;
             let again = primary(l, t("Restart now"), loses, Window::restart);
             let wait = rune_kit::Button::new(t("Later"))
                 .variant(rune_kit::ButtonVariant::Ghost)

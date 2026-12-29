@@ -3,7 +3,7 @@ use tty_lang::t;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{HostId, Theme, theme::luminance};
+use crate::{Theme, theme::luminance};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -198,13 +198,6 @@ pub enum FileSort {
     Date,
     /// The largest first.
     Size,
-}
-
-/// `open.toml`: the hosts that were open, for each tab.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OpenTabs {
-    pub tabs: Vec<Vec<HostId>>,
 }
 
 /// `settings.toml`. A missing key keeps its default, so an older file still loads.

@@ -501,6 +501,11 @@ Lux updates itself from the releases of its public GitHub repository. Nothing is
 - **Changing over**: the old program is renamed and the new one takes its place. Only if the PC fails in the
   instant between the two is there no `Lux.exe`; rename `Lux.exe.<number>.old` back then. The old
   one is deleted once the new one has run for 5 seconds. Hosts, settings and the safe are not touched.
+- **Tabs open again after "Restart now"**, from `reopen.toml`, which is deleted before anything in it opens. With "Restore
+  tabs at start" on, `open.toml` has the same for every start. They are readable text with the numbers or names
+  of hosts, containers, sessions and local shells, and how tabs are split: no passwords, nothing you typed and nothing a
+  terminal showed. Lux looks each up in its own lists and leaves out what it doesn't find, so these files can't bring a
+  command of their own.
 - **On a Mac** the signature covers the whole `.dmg`. Lux copies the app out of it, checks that it is whole, and asks
   it for its version: one that doesn't start on this Mac is not installed. Then `Lux.app` changes places the same
   way, and the old one is `Lux.app.<number>.old` until the new one has run. macOS asks nothing about the new one,

@@ -152,6 +152,7 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
                 _ => false,
             }
         })
+        .on_quit(|s, _| s.remember_at_end())
         .on_close_request(|s, tx| match s.may_close(tx) {
             true => CloseResponse::Close,
             false => CloseResponse::Defer,
