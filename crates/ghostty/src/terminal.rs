@@ -683,6 +683,9 @@ impl Terminal {
                     _ => CursorShape::Block,
                 },
             }),
+            writes_at: cursor
+                .viewport_has_value
+                .then_some((cursor.viewport_x, cursor.viewport_y)),
             scrollbar,
             found: (self.searching || self.too_many).then(|| self.found()),
             fg,

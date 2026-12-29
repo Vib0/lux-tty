@@ -3781,4 +3781,65 @@ mod tests {
         run.update(|s, tx| s.drop_pane(terminal, tx));
         assert_eq!(run.state.attached(web).len(), 2);
     }
+
+    /// The input method is on while the kit knows an area for it.
+    #[cfg(unix)]
+    #[test]
+    fn an_input_method_can_be_used_in_a_terminal() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut s = Window::new(link, None);
+        let script = "stty raw -echo; printf shown; head -c 3; printf '\\033[?25lhidden'; cat";
+        let ids = [(); 2].map(|()| {
+            let id = s.add_pane(Source::Local(Shell {
+                args: vec!["-c".into(), script.into()],
+                ..Shell::at("/bin/sh")
+            }));
+            let tab = s.new_tab(Layout::Pane(id), id);
+            s.tabs.push(tab);
+            id
+        });
+        s.active = 0;
+        let mut run = Runtime::new(s, crate::view::view, size, Env::default());
+        run.hooks.on_ime = Some(|s, ime, _| s.ime(ime));
+        // Where the input method is, in columns, once the program has printed that.
+        let until = |run: &mut Runtime<Window>, id, what: &str| {
+            for _ in 0..500 {
+                run.update(|s, _| _ = s.take_screen(id));
+                run.frame(0.016);
+                let screen = run.state.panes[&id].screen.as_ref();
+                if screen.is_some_and(|s| s.rows[0].text.trim_end() == what) {
+                    (0..60).for_each(|_| _ = run.frame(0.016));
+                    let [x, ..] = run.window_ime_area().expect(what);
+                    let ([left, ..], _) = run.presented(&crate::pane::term_key(id)).unwrap();
+                    let columns = (x - left - crate::look::TERM_PAD) / run.state.cell().w;
+                    return columns.round() as usize;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("no {what}");
+        };
+        assert_eq!(until(&mut run, ids[0], "shown"), 5);
+        assert_eq!(run.ime_purpose(), rune::ImePurpose::Terminal);
+        run.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+        run.frame(0.016);
+        assert_eq!(run.state.panes[&ids[0]].composing, "ni");
+        run.ime(rune::Ime::Commit("你".into()));
+        // The row has two blanks for a wide character, which is drawn on its own.
+        assert_eq!(until(&mut run, ids[0], "shown  hidden"), 13);
+        assert!(run.state.panes[&ids[0]].composing.is_empty());
+
+        run.update(|s, tx| s.show_tab(1, tx));
+        assert_eq!(until(&mut run, ids[1], "shown"), 5);
+        // Off for a list with the keyboard, which takes letters itself.
+        run.state.term_focus(ids[1], false);
+        run.update(|_, _| ());
+        run.frame(0.016);
+        assert_eq!(run.window_ime_area(), None);
+    }
 }

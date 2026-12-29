@@ -336,7 +336,10 @@ fn terminal(
         };
         base = base
             .child(shown)
-            .children(caret(l, screen, pane, cell, focused, typed));
+            .children(caret(screen, pane, cell, focused, typed));
+        if s.typing == Some(id) && pane.is_live() {
+            base = base.children(input_method(l, screen, pane, cell));
+        }
         base = base.children(scroll_bar(l, id, screen));
         if let Some(link) = &pane.pointer.link {
             base = base
@@ -456,23 +459,13 @@ fn again(l: &Look, id: PaneId, label: &str) -> El {
         .build(&l.kit)
 }
 
-/// The cursor, and what an input method is composing at it.
-fn caret(
-    l: &Look,
-    screen: &Screen,
-    pane: &Pane,
-    cell: term::Cell,
-    focused: bool,
-    typed: bool,
-) -> Vec<El> {
-    let Some(at) = screen.cursor else {
-        return Vec::new();
-    };
+fn caret(screen: &Screen, pane: &Pane, cell: term::Cell, focused: bool, typed: bool) -> Option<El> {
+    let at = screen.cursor?;
     let x = TERM_PAD + f32::from(at.col) * cell.w;
     let y = TERM_PAD + f32::from(at.row) * cell.h;
     let ink = term::color(screen.cursor_color);
     let block = el().absolute(x, y).inert();
-    let mut caret = if !(focused || typed) || !pane.is_live() {
+    Some(if !(focused || typed) || !pane.is_live() {
         block.size(cell.w, cell.h).border(1.0, ink.alpha(0.5))
     } else {
         match at.shape {
@@ -489,14 +482,24 @@ fn caret(
                     .absolute(0.0, 0.0),
             ),
         }
-    };
-    if focused {
-        caret = caret
-            .key("caret")
-            .ime_cursor()
-            .ime_purpose(rune::ImePurpose::Terminal);
-    }
-    let mut out = vec![caret];
+    })
+}
+
+/// Turns the input method on, and shows what it is composing. Not part of the cursor: programs
+/// hide that, and Rune leaves the input method off for anything `inert`. Nothing wide, so that
+/// it takes no clicks.
+fn input_method(l: &Look, screen: &Screen, pane: &Pane, cell: term::Cell) -> Vec<El> {
+    let last = screen.rows.len().saturating_sub(1) as u16;
+    let (col, row) = screen.writes_at.unwrap_or((0, last));
+    let x = TERM_PAD + f32::from(col) * cell.w;
+    let y = TERM_PAD + f32::from(row) * cell.h;
+    let place = el()
+        .key("input-method")
+        .absolute(x, y)
+        .size(0.0, cell.h)
+        .ime_cursor()
+        .ime_purpose(rune::ImePurpose::Terminal);
+    let mut out = vec![place];
     if !pane.composing.is_empty() {
         out.push(
             text(pane.composing.as_str())
@@ -632,6 +635,9 @@ impl Window {
             true => self.typing = Some(id),
             false if self.typing == Some(id) => self.typing = None,
             false => {}
+        }
+        if !on && let Some(pane) = self.panes.get_mut(&id) {
+            pane.composing.clear();
         }
         if let Some(session) = self.session(id) {
             session.focus(on);
