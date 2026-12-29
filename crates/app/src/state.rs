@@ -444,7 +444,7 @@ impl Drop for Pane {
 pub struct Window {
     pub link: Link,
     pub paths: Option<Paths>,
-    hosts_file: Option<Shared>,
+    pub hosts_file: Option<Shared>,
     settings_file: Option<Shared>,
     pub library: Library,
     /// Where remote desktops show, for as long as their processes run.
@@ -645,7 +645,12 @@ impl Window {
 
     /// Takes over what another window, or the user, wrote to the files since they were read.
     pub fn look_at_files(&mut self, tx: &mut Tx) {
+        let asked = !self.questions.is_empty() && self.dialog.is_none();
         self.look_at_hosts();
+        if asked && self.questions.is_empty() {
+            // It was for a host that is gone, and had the keyboard.
+            self.refocus(tx);
+        }
         self.check_hosts();
         self.look_at_shells();
         let Some(file) = &mut self.settings_file else {

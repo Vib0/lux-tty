@@ -426,7 +426,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use rune::{App, AppSpec, Env, Key, KeyEvent, Mods, Runtime};
-    use tty_core::NAME;
+    use tty_core::{Library, NAME, Shared};
     use tty_ssh::Ask;
 
     use super::*;
@@ -841,6 +841,38 @@ mod tests {
         desk.act(|s, tx| s.answer(false, tx));
         desk.until("end", |s| s.visits.now.is_none());
         assert!(desk.is_idle() && desk.run.state.notice.is_none());
+    }
+
+    #[test]
+    fn a_host_deleted_in_another_window_gives_the_keyboard_back() {
+        let Some(mut desk) = Desk::with_terminal() else {
+            return;
+        };
+        let two = Host {
+            name: "two".into(),
+            user: "no-such-user".into(),
+            ..desk.host.clone()
+        };
+        let file = desk.dir.path().join("hosts.toml");
+        let mut here = Shared::new(file.clone());
+        let mut there = Shared::new(file);
+        here.load::<Library>().unwrap();
+        desk.act(move |s, _| s.hosts_file = Some(here));
+        desk.save(two);
+        desk.until("password question", asks_password);
+        desk.press("visit-continue");
+        desk.types("a");
+        let mut library = there.load::<Library>().unwrap().unwrap();
+        library.remove_all(&[id_of(&desk.run.state, "two")], &[]);
+        there.save(&library).unwrap();
+        desk.act(Window::look_at_files);
+        assert!(desk.is_idle());
+        desk.wait(100);
+        desk.types("typed");
+        desk.until("keys in the terminal", |s| {
+            let screen = s.panes.values().find_map(|p| p.screen.as_ref());
+            screen.is_some_and(|s| s.rows.iter().any(|r| r.text.contains("typed")))
+        });
     }
 
     #[test]
