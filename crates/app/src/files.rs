@@ -1,4 +1,4 @@
-//! The files of a server or a container, in the place of the host list.
+//! The files of a server, a container or this computer, in the place of the host list.
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -18,13 +18,14 @@ use tokio::task::AbortHandle;
 use tty_core::FileSort;
 use tty_ssh::{Entry, Error, Files, Kind, Leftover, Progress, RemotePath, Replace};
 
-use crate::dialogs::{Dialog, Then};
+use crate::dialogs::Dialog;
 use crate::icons;
 use crate::layout::PaneId;
 use crate::look::{BODY, Look, SMALL, TINY};
 use crate::menus::About;
+use crate::prompts::Then;
 use crate::root::Sudo;
-use crate::state::{Window, downloads, field};
+use crate::state::{Pane, Source, Window, downloads, field};
 use crate::view::{icon_button, icon_inked};
 
 const ROW: f32 = 26.0;
@@ -152,6 +153,11 @@ impl FilesPanel {
     pub fn leave(&mut self) -> Option<RemotePath> {
         self.loading = true;
         self.before.clone()
+    }
+
+    /// What is in sight are the drives of Windows, which only open.
+    fn has_drives(&self) -> bool {
+        self.all.iter().any(|e| e.path.is_drive())
     }
 
     fn keep(&mut self, folder: RemotePath, entries: Cow<'_, [Entry]>) {
@@ -330,7 +336,8 @@ impl Window {
         let id = self.files_pane().filter(|_| self.settings.sidebar_files)?;
         let pane = self.panes.get(&id)?;
         // A new connection that has not had its turn leaves the hosts where they are.
-        let waiting = pane.turns && self.settings.files_after_connect;
+        // Nor does a shell on this computer, which connects to nothing, until they are asked for.
+        let waiting = pane.turns && (self.settings.files_after_connect || pane.is_local());
         (!waiting).then_some((id, pane.files.as_ref()))
     }
 
@@ -347,7 +354,7 @@ impl Window {
         if self.focused() != Some(id) {
             return;
         }
-        let Some(pane) = self.panes.get_mut(&id) else {
+        let Some(pane) = self.panes.get_mut(&id).filter(|p| !p.is_local()) else {
             return;
         };
         let opened = pane.files.as_ref().is_some_and(|f| f.files.is_some());
@@ -361,7 +368,9 @@ impl Window {
     /// Turns the sidebar from the hosts to the files, or back.
     pub fn toggle_files(&mut self, tx: &mut Tx) {
         let Some(id) = self.files_pane() else {
-            self.say(t("Connect to a host or container to browse files"));
+            self.say(t(
+                "Open a host, container or local terminal to browse files",
+            ));
             return;
         };
         let on = !(self.settings.sidebar_open && self.shown_files().is_some());
@@ -380,7 +389,8 @@ impl Window {
             }
         } else {
             // The choice of the hosts holds until there is a new connection.
-            let begun = self.panes.values_mut().filter(|p| p.gets_files());
+            let begun = self.panes.values_mut();
+            let begun = begun.filter(|p| p.gets_files() && !p.is_local());
             begun.for_each(|p| p.turns = false);
         }
         self.look_in_sight();
@@ -395,11 +405,12 @@ impl Window {
         let after = self.settings.files_after_connect;
         if let Some(pane) = self.panes.get_mut(&id)
             && (shown || after && pane.turns)
+            && !(pane.is_local() && pane.turns)
             && pane.files.is_none()
             && pane.has_files()
         {
             // Back to where they were, or else where the terminal is, when it says so.
-            let told = || RemotePath::absolute(&pane.directory);
+            let told = || RemotePath::absolute(&pane.directory).filter(|_| !pane.is_local());
             let there = pane.kept.clone().or_else(told);
             pane.files = Some(FilesPanel::new(self.settings.files_sort));
             self.open_files(id, there);
@@ -419,6 +430,9 @@ impl Window {
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
+        if pane.is_local() {
+            return self.open_here(id, there);
+        }
         let Some(connection) = pane.connection.clone() else {
             return;
         };
@@ -489,7 +503,7 @@ impl Window {
         }
     }
 
-    fn show_opened(&mut self, id: PaneId, files: Files, there: Option<RemotePath>, root: bool) {
+    pub fn show_opened(&mut self, id: PaneId, files: Files, there: Option<RemotePath>, root: bool) {
         let Some(panel) = self.panel(id) else { return };
         let folder = there.unwrap_or_else(|| files.home().clone());
         panel.files = Some(Arc::new(files));
@@ -504,6 +518,9 @@ impl Window {
         panel.ahead.clear();
         self.go(id, folder);
         self.turn_sidebar(id);
+        if root {
+            self.look_with_root(id);
+        }
     }
 
     /// Shows the same folder as root, or as the user again.
@@ -784,9 +801,22 @@ impl Window {
         let there = self
             .panel(id)
             .is_some_and(|p| p.folder.as_ref() == Some(&folder));
-        if shown && !there {
-            self.go(id, folder);
+        if !shown || there {
+            return;
         }
+        let local = self.panes.get(&id).filter(|p| p.is_local());
+        let Some(files) = local.and_then(|p| p.files.as_ref()?.opened()) else {
+            return self.go(id, folder);
+        };
+        // What a shell shows may be about another computer.
+        let to = folder.clone();
+        let look = async move { crate::here::is_folder(&files, &to).await };
+        self.link.run(look, move |s, is_there, _| {
+            let still = |p: &Pane| p.place.is_still_at(&folder);
+            if is_there && s.panes.get(&id).is_some_and(still) {
+                s.go(id, folder);
+            }
+        });
     }
 
     /// Sorts all files by the same, here and from now on.
@@ -1031,7 +1061,21 @@ impl Window {
         });
     }
 
+    /// Whether Windows takes this as a name. It would put some elsewhere, and its own programs could
+    /// not delete others.
+    fn takes_name(&mut self, id: PaneId, name: &str) -> bool {
+        let local = self.panes.get(&id).is_some_and(Pane::is_local);
+        let bad = cfg!(windows) && local && !tty_ssh::is_name_here(name);
+        if bad {
+            self.say(t("Windows does not allow this name"));
+        }
+        !bad
+    }
+
     pub fn create_remote_folder(&mut self, id: PaneId, name: &str) {
+        if !self.takes_name(id, name) {
+            return;
+        }
         let Some(folder) = self.panel(id).and_then(|p| p.folder.clone()) else {
             return;
         };
@@ -1040,6 +1084,9 @@ impl Window {
     }
 
     pub fn rename_remote(&mut self, id: PaneId, from: RemotePath, name: &str) {
+        if !self.takes_name(id, name) {
+            return;
+        }
         let Some(folder) = from.parent() else { return };
         let to = folder.join(name.as_bytes());
         self.change(id, |files| async move { files.rename(&from, &to).await });
@@ -1092,20 +1139,38 @@ impl Window {
         if items.is_empty() {
             return;
         }
+        if panel.has_drives() {
+            return;
+        }
         let folder = panel.folder.as_ref().map(RemotePath::shown);
+        let folder = folder.unwrap_or_default();
         let who = if panel.root { t(" as root") } else { "" };
-        let place = tf!(
-            "{folder} on {pane}{who}",
-            folder = folder.unwrap_or_default(),
-            pane = pane.name(),
-            who
-        );
+        // The terminal may show a server by now, so it is said whose files they are.
+        let place = match &pane.source {
+            Source::Local(shell) => {
+                let path = match items.as_slice() {
+                    [one] => one.path.shown(),
+                    _ => tf!("From {place}", place = folder),
+                };
+                match shell.linux() {
+                    Some(linux) => tf!("{path} in {linux} on this computer", path, linux),
+                    None => tf!("{path} on this computer", path),
+                }
+            }
+            _ => tf!(
+                "From {place}",
+                place = tf!("{folder} on {pane}{who}", folder, pane = pane.name(), who)
+            ),
+        };
         let prod = self.is_prod(pane);
         self.show(Dialog::delete_files(id, items, &place, prod), tx);
     }
 
     fn ask_rename_file(&mut self, id: PaneId, tx: &mut Tx) {
-        let first = self.panel(id).and_then(|p| p.chosen().into_iter().next());
+        let first = self
+            .panel(id)
+            .filter(|p| !p.has_drives())
+            .and_then(|p| p.chosen().into_iter().next());
         if let Some(entry) = first {
             let then = Then::RenameFile(id, entry.path);
             self.show(
@@ -1293,7 +1358,13 @@ pub fn menu(
     let Some(panel) = s.panes.get(&id).and_then(|p| p.files.as_ref()) else {
         return menu;
     };
+    let local = s.panes.get(&id).is_some_and(Pane::is_local);
     let chosen = panel.chosen();
+    let download =
+        || then(t("Download…"), Box::new(move |s, tx| s.download(id, tx))).icon(&icons::DOWNLOAD);
+    if !local && chosen.len() > 1 {
+        menu = menu.item(download());
+    }
     if let [entry] = chosen.as_slice() {
         if entry.kind == Kind::Folder {
             let path = entry.path.clone();
@@ -1307,30 +1378,23 @@ pub fn menu(
             menu = menu.item(then(t("Edit"), Box::new(edit)).icon(&icons::PENCIL));
         }
         let path = entry.path.to_string();
-        menu = menu
-            .item(
-                then(t("Download…"), Box::new(move |s, tx| s.download(id, tx)))
-                    .icon(&icons::DOWNLOAD),
-            )
-            .item(
-                then(t("Copy path"), Box::new(move |_, tx| tx.copy(path.clone())))
-                    .icon(&icons::COPY),
-            )
-            .item(
-                then(
-                    t("Rename…"),
-                    Box::new(move |s, tx| s.ask_rename_file(id, tx)),
-                )
-                .icon(&icons::TEXT_SELECT),
-            );
-    } else if !chosen.is_empty() {
+        if !local {
+            menu = menu.item(download());
+        }
         menu = menu.item(
-            then(t("Download…"), Box::new(move |s, tx| s.download(id, tx))).icon(&icons::DOWNLOAD),
+            then(t("Copy path"), Box::new(move |_, tx| tx.copy(path.clone()))).icon(&icons::COPY),
         );
+        if !panel.has_drives() {
+            let rename = move |s: &mut Window, tx: &mut Tx| s.ask_rename_file(id, tx);
+            menu = menu.item(then(t("Rename…"), Box::new(rename)).icon(&icons::TEXT_SELECT));
+        }
     }
-    if !chosen.is_empty() {
+    if !chosen.is_empty() && !panel.has_drives() {
         let ask = move |s: &mut Window, tx: &mut Tx| s.ask_permissions(id, tx);
-        menu = menu.item(then(t("Permissions…"), Box::new(ask)).icon(&icons::KEY));
+        // Windows has no such bits.
+        if !(local && cfg!(windows)) {
+            menu = menu.item(then(t("Permissions…"), Box::new(ask)).icon(&icons::KEY));
+        }
         let delete = then(
             t("Delete…"),
             Box::new(move |s, tx| s.ask_delete_files(id, tx)),
@@ -1352,11 +1416,12 @@ pub fn menu(
             tx,
         );
     };
-    menu.item(
-        then(t("Upload…"), Box::new(move |s, tx| s.pick_uploads(id, tx))).icon(&icons::UPLOAD),
-    )
-    .item(then(t("New folder…"), Box::new(new_folder)).icon(&icons::FOLDER_PLUS))
-    .item(then(t("Refresh"), Box::new(move |s, _| s.refresh(id))).icon(&icons::REFRESH_CW))
+    if !local {
+        let upload = then(t("Upload…"), Box::new(move |s, tx| s.pick_uploads(id, tx)));
+        menu = menu.item(upload.icon(&icons::UPLOAD));
+    }
+    menu.item(then(t("New folder…"), Box::new(new_folder)).icon(&icons::FOLDER_PLUS))
+        .item(then(t("Refresh"), Box::new(move |s, _| s.refresh(id))).icon(&icons::REFRESH_CW))
 }
 
 /// Takes the place of the files until there is something to see of them.
@@ -1396,12 +1461,13 @@ fn not_yet(l: &'static Look, id: PaneId, error: Option<&str>) -> El {
 }
 
 /// `shield` is there where someone has something to gain from sudo, and set when their shell has
-/// it already.
+/// it already. With `local` they are those of this computer.
 pub fn view(
     l: &'static Look,
     id: PaneId,
     panel: Option<&FilesPanel>,
     shield: Option<bool>,
+    local: bool,
     width: f32,
 ) -> El {
     let Some(panel) = panel else {
@@ -1431,12 +1497,12 @@ pub fn view(
                 panel.dropping = over;
             }
         })
-        .child(tools(l, id, panel, shield))
+        .child(tools(l, id, panel, shield, local))
         .child(path_field(l, id, panel))
         .children(filter(l, id, panel, width))
         .children((!panel.entries.is_empty()).then(|| sorting(l, id, panel)))
         .child(list(l, id, panel));
-    out = out.children(panel.transfers.iter().map(|t| transfer(l, id, t)));
+    out = out.children(panel.transfers.iter().map(|t| transfer(l, id, t, local)));
     let over = panel.over.and_then(|at| panel.entries.get(at));
     if panel.dropping || over.is_some() {
         let to = match over {
@@ -1454,10 +1520,13 @@ pub fn view(
                 .child(
                     row().w_full().padding(8.0).justify_center().child(
                         row().px(10.0).py(5.0).radius(6.0).fill(l.accent).child(
-                            text(tf!("Upload to {to}", to))
-                                .font(SMALL)
-                                .color(l.card)
-                                .truncate(),
+                            text(match local {
+                                true => tf!("Copy to {to}", to),
+                                false => tf!("Upload to {to}", to),
+                            })
+                            .font(SMALL)
+                            .color(l.card)
+                            .truncate(),
                         ),
                     ),
                 ),
@@ -1466,7 +1535,13 @@ pub fn view(
     out
 }
 
-fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>) -> El {
+fn tools(
+    l: &'static Look,
+    id: PaneId,
+    panel: &FilesPanel,
+    shield: Option<bool>,
+    local: bool,
+) -> El {
     let key = |name: &str| format!("files-{name}-{}", id.0);
     let up = panel.folder.as_ref().and_then(RemotePath::parent);
     let go_up = icon_button(
@@ -1539,10 +1614,10 @@ fn tools(l: &'static Look, id: PaneId, panel: &FilesPanel, shield: Option<bool>)
                 },
             ),
         )
-        .child(
+        .children((!local).then(|| {
             icon_button(l, key("upload"), &icons::UPLOAD, t("Upload"))
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.pick_uploads(id, tx)),
-        )
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.pick_uploads(id, tx))
+        }))
 }
 
 fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
@@ -1583,7 +1658,7 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
             text_input(&panel.path, SMALL)
                 .key(format!("files-path-{}", id.0))
                 .wrap_anywhere()
-                .label(t("Remote path"))
+                .label(t("Path"))
                 .color(l.muted)
                 .caret_color(l.accent)
                 .grow(1.0)
@@ -1593,7 +1668,13 @@ fn path_field(l: &Look, id: PaneId, panel: &FilesPanel) -> El {
                     let typed = s
                         .panel(id)
                         .map_or(String::new(), |p| p.path.text.trim().to_owned());
-                    match RemotePath::absolute(&typed) {
+                    let native = |p: &Pane| p.is_native();
+                    let native = s.panes.get(&id).is_some_and(native);
+                    let folder = match native {
+                        true => RemotePath::windows(&typed),
+                        false => RemotePath::absolute(&typed),
+                    };
+                    match folder {
                         Some(folder) => s.go(id, folder),
                         None => s.say(t("Enter an absolute path")),
                     }
@@ -1788,7 +1869,7 @@ fn file_row(s: &Window, id: PaneId, at: usize) -> El {
     })
 }
 
-fn transfer(l: &'static Look, id: PaneId, transfer: &Transfer) -> El {
+fn transfer(l: &'static Look, id: PaneId, transfer: &Transfer, local: bool) -> El {
     let Progress { done, total, name } = &transfer.progress;
     let part = if *total == 0 {
         0.0
@@ -1796,7 +1877,9 @@ fn transfer(l: &'static Look, id: PaneId, transfer: &Transfer) -> El {
         (*done as f32 / *total as f32).clamp(0.0, 1.0)
     };
     let number = transfer.id;
-    let verb = if transfer.upload {
+    let verb = if local {
+        t("Copying")
+    } else if transfer.upload {
         t("Uploading")
     } else {
         t("Downloading")

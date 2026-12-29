@@ -275,6 +275,12 @@ impl Host {
         }
     }
 
+    /// Whether both lead to the same place in the same way, no matter who signs in there.
+    pub fn leads_like(&self, other: &Host) -> bool {
+        (self.protocol, self.port(), &self.address, &self.jump)
+            == (other.protocol, other.port(), &other.address, &other.jump)
+    }
+
     /// `[user@]host[:port]`, with an IPv6 address in brackets.
     pub fn target(&self) -> String {
         let mut out = String::new();

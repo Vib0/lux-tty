@@ -10,10 +10,13 @@ use tty_core::{
 };
 use tty_lang::{t, tf};
 
-use crate::dialogs::{Dialog, Then};
+use crate::dialogs::Dialog;
+use crate::files::FilesPanel;
 use crate::icons;
 use crate::layout::PaneId;
 use crate::pace::{Lists, Look, Pace};
+use crate::picks::Selected;
+use crate::prompts::Then;
 use crate::state::{Pane, Run, Source, Window};
 
 /// Until what a line does can be seen.
@@ -99,6 +102,8 @@ pub fn describe(guest: &Guest) -> String {
     let kind = match guest.kind {
         GuestKind::Lxc => tf!("Proxmox container {id}", id = guest.id()),
         GuestKind::Vm => tf!("Proxmox VM {id}", id = guest.id()),
+        GuestKind::Podman if guest.root => t("Podman container of root").into(),
+        GuestKind::Docker if guest.root => t("Docker container of root").into(),
         GuestKind::Podman => t("Podman container").into(),
         GuestKind::Docker => t("Docker container").into(),
     };
@@ -160,16 +165,66 @@ impl Window {
         panes.find(|(_, p)| is_it(p)).map(|(id, _)| *id)
     }
 
-    /// Attaches to a session in a new tab, or goes to the one that is.
-    pub fn open_mux_session(&mut self, id: &MuxId, tx: &mut Tx) {
-        if let Some(pane) = self.attached_to(id) {
-            return self.focus_pane(pane, tx);
-        }
-        let (Some(host), Some(session)) = (self.library.host(id.host), self.mux_session(id)) else {
-            return;
+    /// What a terminal for a line of the sidebar runs in. The error says why there is none, for the
+    /// user, and is empty for a line that has gone.
+    pub fn source_of(&self, one: &Selected) -> Result<Source, String> {
+        let host = |id: HostId| self.library.host(id).cloned().map(Box::new);
+        let source = match one {
+            Selected::Host(id) => host(*id).map(Source::Remote),
+            Selected::Guest(id) => match host(id.host).zip(self.guest(id)) {
+                Some((host, guest)) => {
+                    guest.command("")?;
+                    Some(Source::Guest(host, Box::new(guest.clone())))
+                }
+                None => None,
+            },
+            Selected::Mux(id) => {
+                let found = host(id.host).zip(self.mux_session(id));
+                found.map(|(host, session)| Source::Mux(host, Box::new(session.clone())))
+            }
+            Selected::Shell(name) => {
+                let shell = self.shells.iter().find(|s| s.name == *name);
+                shell.cloned().map(Source::Local)
+            }
+            Selected::Folder(_) | Selected::Shells | Selected::Part(_) => None,
         };
-        let source = Source::Mux(Box::new(host.clone()), Box::new(session.clone()));
-        self.open_tab(source, tx);
+        source.ok_or_else(String::new)
+    }
+
+    /// Opens a line of the sidebar in a new tab, or goes to the one that is attached to a session.
+    /// The error is as with [`Window::source_of`].
+    pub fn try_line(&mut self, one: &Selected, tx: &mut Tx) -> Result<(), String> {
+        match one {
+            Selected::Host(id) => self.open_host(*id, tx),
+            Selected::Mux(id) if let Some(pane) = self.attached_to(id) => {
+                self.focus_pane(pane, tx);
+            }
+            one => {
+                let source = self.source_of(one)?;
+                self.open_tab(source, tx);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn open_line(&mut self, one: &Selected, tx: &mut Tx) {
+        if let Err(reason) = self.try_line(one, tx) {
+            self.say_refused(vec![reason]);
+        }
+    }
+
+    /// Says why some of what was selected did not open, in one notice.
+    pub fn say_refused(&mut self, mut reasons: Vec<String>) {
+        reasons.retain(|reason| !reason.is_empty());
+        match reasons.as_slice() {
+            [] => {}
+            [reason] => self.say(reason),
+            [reason, ..] => self.say(tf!("{n} not opened. {reason}", n = reasons.len(), reason)),
+        }
+    }
+
+    pub fn open_mux_session(&mut self, id: &MuxId, tx: &mut Tx) {
+        self.open_line(&Selected::Mux(id.clone()), tx);
     }
 
     /// Guests with all the words in them, with their hosts.
@@ -188,16 +243,7 @@ impl Window {
     }
 
     pub fn open_guest(&mut self, id: &GuestId, tx: &mut Tx) {
-        let (Some(host), Some(guest)) = (self.library.host(id.host), self.guest(id)) else {
-            return;
-        };
-        match guest.command("") {
-            Ok(_) => {
-                let source = Source::Guest(Box::new(host.clone()), Box::new(guest.clone()));
-                self.open_tab(source, tx);
-            }
-            Err(reason) => self.say(reason),
-        }
+        self.open_line(&Selected::Guest(id.clone()), tx);
     }
 
     pub fn ask_container_start(&mut self, id: &GuestId, tx: &mut Tx) {
@@ -228,16 +274,16 @@ impl Window {
         self.save_finds();
     }
 
-    /// Looks because the user asked to. Without a connection it opens one first.
-    pub fn ask_look(&mut self, id: HostId, tx: &mut Tx) {
+    /// Looks because the user asked to. Without a connection it signs in for that.
+    pub fn ask_look(&mut self, id: HostId) {
         let Some(host) = self.library.host(id).cloned() else {
             return;
         };
-        self.look_loud = Some(id);
-        if self.shared_connection(&host).is_some() {
+        if self.shared_connection(&host).is_some() && !self.visits.is_at(id) {
+            self.look_loud = Some(id);
             self.look_now(id);
         } else {
-            self.open(host, tx);
+            self.visit_host(id, true);
         }
     }
 
@@ -252,9 +298,64 @@ impl Window {
         }
     }
 
-    fn look_now(&mut self, id: HostId) {
+    pub fn look_now(&mut self, id: HostId) {
         self.paces.entry(id).or_default().ask(Instant::now());
         self.look_when_due(id);
+    }
+
+    /// The files of a host that are root's in its tabs.
+    fn root_of_host(&self, host: &Host) -> impl Iterator<Item = &FilesPanel> {
+        let same = |h: &Host| h.id == host.id && h.target() == host.target();
+        let panes = self.panes.values().filter(|p| !p.is_guest());
+        let panes = panes.filter(move |p| p.host().is_some_and(same));
+        panes
+            .filter_map(|p| p.files.as_ref())
+            .filter(|p| p.is_root())
+    }
+
+    /// Whether it is known if `guest` runs, or just whether it did.
+    pub fn is_fresh(&self, host: &Host, found: &Found, guest: &Guest) -> bool {
+        let root = || found.fresh_root && self.root_of_host(host).next().is_some();
+        found.fresh && (!guest.root || root())
+    }
+
+    /// The files of a host were opened as root, which shows root's containers too.
+    pub fn look_with_root(&mut self, id: PaneId) {
+        let pane = self.panes.get(&id).filter(|p| !p.is_guest());
+        let Some(host) = pane.and_then(|p| p.host()).cloned() else {
+            return;
+        };
+        // What was seen before they were closed may be long ago.
+        self.finds.put_root(&host, None);
+        if self.settings.look_for_guests {
+            self.look_now(host.id);
+        }
+    }
+
+    /// Asks root too, where its files are open. Nobody waits for that.
+    fn look_at_root(&mut self, host: &Host) {
+        let files = self.root_of_host(host).filter_map(|p| p.root_files());
+        let Some(files) = files.into_iter().find(|f| f.can_look_as_root()) else {
+            // What is known was seen by one that can't look any more, or not at all.
+            self.finds.put_root(host, None);
+            return;
+        };
+        let (work, host) = (async move { files.look_as_root().await }, host.clone());
+        self.link.run(work, move |s, said, _| {
+            let said = match said {
+                Ok(None) => return,
+                Ok(said) => said,
+                Err(_) => None,
+            };
+            let news = s.finds.put_root(&host, said.as_deref());
+            if s.finds.of(&host).is_some_and(|f| f.fresh_root && f.listed) {
+                s.paces.entry(host.id).or_default().saw_root();
+            }
+            if news {
+                s.drop_gone_picks();
+                s.save_finds();
+            }
+        });
     }
 
     /// Looks again by itself at a host that is connected, not more often than [`Pace`] lets it.
@@ -351,6 +452,7 @@ impl Window {
     /// Asks a connected host what runs on it. This never opens a connection.
     fn look_at(&mut self, id: HostId, look: Look, skips: bool) {
         let kept = self.paces.get_mut(&id).and_then(|p| p.kept.take());
+        let visit = self.visits.connected_to(id);
         let host = self.library.host(id).cloned();
         let host = host.filter(|h| h.protocol == Protocol::Ssh);
         let connection = host.as_ref().and_then(|h| self.shared_connection(h));
@@ -358,7 +460,7 @@ impl Window {
             if let Some(pace) = self.paces.get_mut(&id) {
                 pace.give_up();
             }
-            return;
+            return self.end_visit(visit);
         };
         if look == Look::Sessions {
             let work = async move {
@@ -375,6 +477,7 @@ impl Window {
                         if s.library.host(id).is_some_and(same)
                             && s.finds.put_sessions(&host, sessions)
                         {
+                            s.drop_gone_picks();
                             s.save_finds();
                         }
                     }
@@ -387,8 +490,10 @@ impl Window {
         let refused = self.finds.of(&host).filter(|_| skips);
         let skipped = refused.map_or_else(Vec::new, |f| f.refused.clone());
         let script = look_without(&skipped);
+        let user = connection.user().to_owned();
         let work = async move { connection.script(&script).await };
         self.link.run(work, move |s, result, _| {
+            let host = s.signed_in_as(&host, &user);
             let loud = s.look_loud == Some(id);
             if loud {
                 s.look_loud = None;
@@ -408,7 +513,9 @@ impl Window {
                 Ok(Some(found)) => {
                     let news = summary(title, &found);
                     s.keep_found(&host, found, &skipped);
-                    news
+                    s.look_at_root(&host);
+                    // With root's, as far as they are known.
+                    s.finds.of(&host).map_or(news, |f| summary(title, f))
                 }
                 Ok(None) => tf!("{title}: no container or VM list", title),
                 Err(e) => tf!("Check of {title} failed. {e}", title, e),
@@ -416,6 +523,7 @@ impl Window {
             if loud {
                 s.say(news);
             }
+            s.end_visit(visit);
             s.look_when_due(id);
         });
     }
@@ -424,6 +532,7 @@ impl Window {
     pub fn keep_found(&mut self, host: &Host, found: Found, skipped: &[String]) {
         // It may have been deleted meanwhile. If it was changed, this shows with its old address.
         if self.library.host(host.id).is_some() && self.finds.put(host, found, skipped) {
+            self.drop_gone_picks();
             self.save_finds();
         }
     }
@@ -453,7 +562,7 @@ pub fn refusal(found: &Found) -> Option<String> {
 
 /// Against a real server, tmux and screen, and a `docker` made here that prints what it is told.
 #[cfg(all(test, unix, feature = "demo"))]
-mod tests {
+pub mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -469,7 +578,7 @@ mod tests {
     use crate::layout::Layout;
     use crate::state::Link;
 
-    struct Server(Child);
+    pub struct Server(Child);
 
     impl Drop for Server {
         fn drop(&mut self) {
@@ -478,7 +587,7 @@ mod tests {
         }
     }
 
-    fn has(program: &str, arg: &str) -> bool {
+    pub fn has(program: &str, arg: &str) -> bool {
         Command::new(program).arg(arg).output().is_ok()
     }
 
@@ -486,7 +595,7 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    fn serve(dir: &Path) -> (Server, Host) {
+    pub fn serve(dir: &Path) -> (Server, Host) {
         for key in ["host_key", "key"] {
             let mut keygen = Command::new("ssh-keygen");
             let keygen = keygen.args(["-qt", "ed25519", "-N", "", "-f"]);
@@ -538,7 +647,7 @@ mod tests {
         (server, host)
     }
 
-    fn until(run: &mut Runtime<Window>, what: &str, secs: u64, is: impl Fn(&Window) -> bool) {
+    pub fn until(run: &mut Runtime<Window>, what: &str, secs: u64, is: impl Fn(&Window) -> bool) {
         let begin = Instant::now();
         while !is(&run.state) {
             let found: Vec<_> = run.state.library.search("").into_iter().cloned().collect();

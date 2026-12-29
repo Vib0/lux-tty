@@ -9,6 +9,7 @@ use tty_lang::{t, tf};
 
 use rune::{AppHandle, MagnifyEvent, NativeView, TextEdit, Tx};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tty_core::{
     Appearance, Finds, Guest, Host, HostId, Library, MuxSession, NAME, Paths, Protocol, Settings,
@@ -23,7 +24,7 @@ use crate::actions::Action;
 use crate::background::Background;
 use crate::checks::Checks;
 use crate::desktop::Desktop;
-use crate::dialogs::{Dialog, Question};
+use crate::dialogs::Dialog;
 use crate::editor::Editor;
 use crate::files::FilesPanel;
 use crate::identity::Waiting;
@@ -35,11 +36,13 @@ use crate::place::Place;
 use crate::rdp::Remote;
 use crate::safe::Keeper;
 use crate::sidebar::Sidebar;
+use crate::signin::Question;
 use crate::term::{self, Rows};
 use crate::themes::{Themes, scheme};
 use crate::update::Updates;
 use crate::usage::Monitor;
 use crate::versions::Versions;
+use crate::visits::Visits;
 
 /// Runs work beside the window, and brings its result back.
 #[derive(Clone)]
@@ -189,6 +192,8 @@ pub struct Pane {
     /// There was no way to its host, as opposed to one that answered and said no.
     pub unreached: bool,
     connecting: Option<AbortHandle>,
+    /// Closed once its attempt to sign in is over. Others for the same host wait for that.
+    signs_in: Option<watch::Receiver<()>>,
     /// It was started by itself, and nobody has answered it a question since.
     pub unattended: bool,
     pub pointer: crate::pane::Pointer,
@@ -233,6 +238,7 @@ impl Pane {
             lost: false,
             unreached: false,
             connecting: None,
+            signs_in: None,
             unattended: false,
             pointer: Default::default(),
         }
@@ -346,10 +352,12 @@ impl Pane {
         matches!(self.source, Source::Guest(..))
     }
 
-    /// What goes before a command to run it in the container this is.
+    /// What goes before a command to run it in the container this is, or in the Linux
+    /// distribution under Windows.
     pub fn inside(&self) -> Option<String> {
         match &self.source {
             Source::Guest(_, guest) => guest.inside(),
+            Source::Local(shell) => shell.linux().map(|name| format!("wsl.exe -d {name} --")),
             _ => None,
         }
     }
@@ -362,12 +370,12 @@ impl Pane {
         }
     }
 
-    /// Whether it is of a kind that has files, rather than a virtual machine or this computer.
+    /// Whether it is of a kind that has files, rather than a virtual machine or a desktop.
     fn reaches_files(&self) -> bool {
         match &self.source {
-            Source::Remote(_) | Source::Mux(..) => true,
+            Source::Local(_) | Source::Remote(_) | Source::Mux(..) => true,
             Source::Guest(_, guest) => guest.inside().is_some(),
-            Source::Local(_) | Source::File(_) | Source::Desktop(_) => false,
+            Source::File(_) | Source::Desktop(_) => false,
         }
     }
 
@@ -375,7 +383,11 @@ impl Pane {
     pub fn has_files(&self) -> bool {
         // Example pictures have files and no connection.
         let shown = cfg!(feature = "demo") && self.files.is_some();
-        self.reaches_files() && (self.connection.is_some() || shown)
+        let reached = match self.is_local() {
+            true => self.is_live() || self.files.is_some(),
+            false => self.connection.is_some(),
+        };
+        self.reaches_files() && (reached || shown)
     }
 
     /// The same, or will be once it has connected.
@@ -413,6 +425,14 @@ impl Pane {
     }
 }
 
+/// Whether one connection does for both.
+fn is_same_way(a: &Host, b: &Host) -> bool {
+    let way = |h: &Host| (h.port(), h.outdated, h.x11);
+    way(a) == way(b)
+        && (&a.address, &a.user, &a.jump, &a.key_file)
+            == (&b.address, &b.user, &b.jump, &b.key_file)
+}
+
 impl Drop for Pane {
     fn drop(&mut self) {
         if let Some(task) = &self.connecting {
@@ -437,6 +457,10 @@ pub struct Window {
     pub paces: BTreeMap<HostId, Pace>,
     /// The host whose next look was asked for, so its result is said.
     pub look_loud: Option<HostId>,
+    /// Sign-ins for a look, without a pane.
+    pub visits: Visits,
+    /// Where known server keys are kept.
+    pub known_hosts_file: Option<PathBuf>,
     pub safe: Keeper,
     pub updates: Updates,
     pub settings: Settings,
@@ -455,7 +479,7 @@ pub struct Window {
     /// How wide the place for the tabs is. A guess until the first layout, as a picture has only one.
     pub tab_room: f32,
     /// Stays where it was until the window closes.
-    pub settings_page: crate::dialogs::Page,
+    pub settings_page: crate::settings::Page,
     /// A tab or pane that is being dragged.
     pub carry: Option<crate::arrange::Carry>,
     pub peek: crate::attached::Peek,
@@ -503,6 +527,8 @@ impl Window {
             checks: Checks::default(),
             paces: BTreeMap::new(),
             look_loud: None,
+            visits: Visits::default(),
+            known_hosts_file: std::env::home_dir().map(|h| h.join(".ssh").join("known_hosts")),
             safe: Keeper::at(safe),
             updates: Updates::at(login),
             settings: Settings::default(),
@@ -642,6 +668,7 @@ impl Window {
             Ok(Some(library)) => {
                 let before = std::mem::replace(&mut self.library, library);
                 self.library.repair();
+                self.stop_stray_visit();
                 let problems = self.library.problems();
                 let known = before.problems();
                 if let Some(new) = problems.iter().find(|p| !known.contains(p)) {
@@ -712,6 +739,7 @@ impl Window {
             sidebar_files: ours.sidebar_files,
             ..theirs
         };
+        self.settle_visits();
         self.settle_language();
         if keys_differ {
             self.hotkeys_changed(tx);
@@ -1127,30 +1155,14 @@ impl Window {
 
     /// An open connection to the same place, signed in the same way.
     pub fn shared_connection(&self, host: &Host) -> Option<Arc<Connection>> {
-        let same = |other: &Host| {
-            (
-                &other.address,
-                other.port(),
-                &other.user,
-                &other.jump,
-                &other.key_file,
-                other.outdated,
-                other.x11,
-            ) == (
-                &host.address,
-                host.port(),
-                &host.user,
-                &host.jump,
-                &host.key_file,
-                host.outdated,
-                host.x11,
-            )
-        };
+        let same = |other: &Host| is_same_way(other, host);
+        let visited = self.visits.connected().filter(|(h, _)| same(h));
         let mut panes = self
             .panes
             .values()
             .filter(|p| p.signed_in_to().is_some_and(same));
-        panes.find_map(|p| p.connection.clone().filter(|c| !c.is_closed()))
+        let own = panes.find_map(|p| p.connection.clone().filter(|c| !c.is_closed()));
+        own.or_else(|| visited.map(|(_, c)| c.clone()).filter(|c| !c.is_closed()))
     }
 
     /// Called with the size of a pane's terminal, in points, whenever it changes.
@@ -1197,8 +1209,10 @@ impl Window {
                 names
             ));
         }
+        let local = self.panes.get(&id).is_some_and(Pane::is_local);
         match self.panes.get(&id).map_or(0, Pane::copies) {
             0 => {}
+            _ if local => self.say(t("Copy interrupted")),
             1 => self.say(t("Copy interrupted: connection lost")),
             n => self.say(tf!("{n} copies interrupted: connection lost", n)),
         }
@@ -1206,6 +1220,9 @@ impl Window {
 
     /// Starts a pane's program, or starts it again.
     pub fn start(&mut self, id: PaneId, tx: &mut Tx) {
+        if self.visits.asks(id) {
+            return self.begin_visit(false);
+        }
         let Some(size) = self.panes.get(&id).and_then(|p| p.size) else {
             return;
         };
@@ -1230,7 +1247,16 @@ impl Window {
         self.close_unused();
         match source {
             Source::Local(shell) => match spawn_local(&shell, size) {
-                Ok(wire) => self.attach(id, wire),
+                Ok(wire) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.place.process = wire.process;
+                        if pane.kept.is_some() {
+                            pane.place.begin_anew();
+                        }
+                    }
+                    self.attach(id, wire);
+                    self.bring_files(id);
+                }
                 Err(e) => self.fail(
                     id,
                     tf!("{shell} did not start", shell = shell.name),
@@ -1259,8 +1285,8 @@ impl Window {
         self.refocus(tx);
     }
 
-    /// Where the graphical programs of a host show, if they may. Each connection gets its own X
-    /// server, so that no host sees the windows of another.
+    /// Where the graphical programs of a host show, if they may. Each connection gets a server of
+    /// its own, which keeps the windows of other hosts from them.
     pub fn display(&self, host: &Host) -> Option<Display> {
         if !host.x11 || !tty_x11::is_here() {
             return None;
@@ -1290,6 +1316,15 @@ impl Window {
             return;
         };
         let shared = self.shared_connection(&host);
+        if shared.is_none()
+            && let Some((first, over)) = self.signing_in_to(&host, id)
+        {
+            return self.connect_after(first, over, id, host, command);
+        }
+        let (turn, over) = watch::channel(());
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.signs_in = Some(over);
+        }
         let display = self.display(&host);
         let start = self.panes.get(&id).map_or(0, |p| p.start);
         let ask = self.asker(id, start);
@@ -1304,37 +1339,89 @@ impl Window {
             let (wire, number) = connection.terminal(command.as_deref(), size).await?;
             Ok::<_, Error>((connection, wire, number, true))
         };
-        self.run_connecting(id, work, move |s, result, _| match result {
-            Ok((connection, wire, number, new)) => {
-                if let Some(pane) = s.panes.get_mut(&id) {
-                    pane.place = Place::new(&pane.source, &connection, number, &mark(id));
-                    if pane.kept.is_some() {
-                        pane.place.begin_anew();
+        self.run_connecting(id, work, move |s, result, _| {
+            // The others go on after this.
+            let _turn = turn;
+            match result {
+                Ok((connection, wire, number, new)) => {
+                    if let Some(pane) = s.panes.get_mut(&id) {
+                        pane.place = Place::new(&pane.source, &connection, number, &mark(id));
+                        if pane.kept.is_some() {
+                            pane.place.begin_anew();
+                        }
+                        pane.connection = Some(connection.clone());
                     }
-                    pane.connection = Some(connection.clone());
-                }
-                s.heard_from(&host, Ok(()));
-                s.open_ports(host.id, &connection);
-                s.attach(id, wire);
-                if let Some(pane) = s.panes.get(&id) {
-                    if own {
-                        begin(pane, &host);
+                    s.heard_from(&host, Ok(()));
+                    s.open_ports(host.id, &connection);
+                    s.attach(id, wire);
+                    if let Some(pane) = s.panes.get(&id) {
+                        if own {
+                            begin(pane, &host);
+                        } else {
+                            s.begin_in_container(pane, &host);
+                        }
+                    }
+                    s.bring_files(id);
+                    s.clear_leftovers(id);
+                    s.watch_usage();
+                    if new || s.look_loud == Some(host.id) {
+                        s.look_after_sign_in(&host);
                     } else {
-                        s.begin_in_container(pane, &host);
+                        s.look_soon(host.id, Duration::ZERO);
                     }
                 }
-                s.bring_files(id);
-                s.clear_leftovers(id);
-                s.watch_usage();
-                if new || s.look_loud == Some(host.id) {
-                    s.look_after_sign_in(&host);
-                } else {
-                    s.look_soon(host.id, Duration::ZERO);
+                Err(e) => {
+                    s.heard_from(&host, Err(&e));
+                    s.refused(id, &e);
                 }
             }
-            Err(e) => {
-                s.heard_from(&host, Err(&e));
-                s.refused(id, &e);
+        });
+    }
+
+    /// Another pane or a visit that is signing in to `host` just now, and what closes when that is
+    /// over.
+    pub fn signing_in_to(&self, host: &Host, but: PaneId) -> Option<(PaneId, watch::Receiver<()>)> {
+        let mut panes = self.panes.iter().filter(|(id, _)| **id != but);
+        let pane = panes.find_map(|(id, p)| {
+            let over = p.signs_in.clone().filter(|o| o.has_changed().is_ok())?;
+            p.host().filter(|h| is_same_way(h, host))?;
+            Some((*id, over))
+        });
+        let visit = || self.visits.signing_in().filter(|(id, ..)| *id != but);
+        pane.or_else(|| {
+            let (id, _, over) = visit().filter(|(_, h, _)| is_same_way(h, host))?;
+            Some((id, over))
+        })
+    }
+
+    /// Connects a pane once `first` has signed in, so that several for one host ask only once. What
+    /// kept that one out holds for this one too.
+    fn connect_after(
+        &mut self,
+        first: PaneId,
+        mut over: watch::Receiver<()>,
+        id: PaneId,
+        host: Host,
+        command: Option<String>,
+    ) {
+        let work = async move {
+            let _ = over.changed().await;
+            Ok::<_, ()>(())
+        };
+        self.run_connecting(id, work, move |s, _, _| {
+            if s.fail_like_visit(first, id) {
+                return;
+            }
+            let first = s.panes.get(&first).filter(|p| !p.unattended);
+            if let Some((Run::Failed { title, detail }, unreached)) =
+                first.map(|p| (p.run.clone(), p.unreached))
+            {
+                s.fail(id, title, detail);
+                if unreached {
+                    s.not_reached(id);
+                }
+            } else if let Some(size) = s.panes.get(&id).and_then(|p| p.size) {
+                s.connect(id, host, command, size);
             }
         });
     }
@@ -1345,6 +1432,10 @@ impl Window {
         let (Source::Guest(_, guest), Some(session)) = (&pane.source, &pane.session) else {
             return;
         };
+        // For one of root, sudo may ask for a password first, and would take this for it.
+        if guest.root {
+            return;
+        }
         // As it is saved now, which may be newer than what the pane was opened with.
         let saved = self.library.host(host.id);
         let saved = saved.filter(|h| h.target() == host.target());
@@ -1383,15 +1474,13 @@ impl Window {
 
     /// Where known server keys are kept, or a pane that says why not.
     pub fn known_hosts(&mut self, id: PaneId) -> Option<PathBuf> {
-        let home = std::env::home_dir();
-        if home.is_none() {
-            let reason = t("Home folder not found (known_hosts)").to_string();
-            self.fail(id, t("Can't connect").into(), reason);
+        if self.known_hosts_file.is_none() {
+            self.fail(id, t("Can't connect").into(), no_home().to_string());
         }
-        home.map(|h| h.join(".ssh").join("known_hosts"))
+        self.known_hosts_file.clone()
     }
 
-    /// Brings the questions of a connection to the window, for as long as its pane waits.
+    /// Brings the questions of a connection to the window, for as long as its pane or visit waits.
     pub fn asker(
         &self,
         id: PaneId,
@@ -1401,12 +1490,12 @@ impl Window {
         move |ask: Ask| {
             app.update(move |s, tx| {
                 // Letting go of a question nobody waits for cancels it.
-                if s.panes.get(&id).is_some_and(|p| p.start == start) {
+                let pane = s.panes.get(&id);
+                let unattended = pane.is_some_and(|p| p.unattended);
+                if pane.is_some_and(|p| p.start == start) || s.visits.asks_in(id, start) {
                     let ask = match ask {
                         Ask::NoticeNow(said) => return s.renew_notice(id, said, tx),
-                        Ask::Notice { .. } | Ask::Secrets { said: Some(_), .. }
-                            if s.panes[&id].unattended =>
-                        {
+                        Ask::Notice { .. } | Ask::Secrets { said: Some(_), .. } if unattended => {
                             return s.leave_sign_in(id, tx);
                         }
                         ask => ask,
@@ -1417,7 +1506,11 @@ impl Window {
                     if !s.wants_account(&ask) {
                         return s.hand_over(ask);
                     }
-                    s.questions.push_back(Question::new(id, ask));
+                    let question = Question::new(id, ask);
+                    if s.visits.asks(id) {
+                        return s.visits.held.push_back(question);
+                    }
+                    s.questions.push_back(question);
                     if s.dialog.is_none() && s.questions.len() == 1 {
                         s.focus_dialog(tx);
                     }
@@ -1593,6 +1686,13 @@ impl Window {
             Event::Bell => self.ring(id),
             Event::Title(title) => {
                 pane.title = title.chars().filter(|c| !tty_core::hides(*c)).collect();
+                if pane.is_local() {
+                    self.titled_here(id, &title);
+                }
+                true
+            }
+            Event::Directory(url) if pane.is_local() => {
+                self.reported_here(id, &url, directory(&url));
                 true
             }
             Event::Directory(url) => {
@@ -1630,7 +1730,14 @@ impl Window {
             return false;
         };
         pane.rows.update(&screen, cell, paint(look));
+        let folder = match pane.is_local() {
+            true => crate::here::prompted(&screen),
+            false => None,
+        };
         pane.screen = Some(screen);
+        if folder.is_some() {
+            self.shows_folder(id, folder);
+        }
         true
     }
 
@@ -1747,6 +1854,10 @@ fn paint(look: &Look) -> term::Paint {
         found: found.bg,
         current: found.current_bg,
     }
+}
+
+pub fn no_home() -> Error {
+    Error::Files(t("Home folder not found (known_hosts)").into())
 }
 
 /// What went wrong, and what it means.

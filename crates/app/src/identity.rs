@@ -6,7 +6,8 @@ use tty_core::{Host, HostId, Protocol};
 use tty_lang::{later, t};
 use tty_safe::AccountId;
 
-use crate::dialogs::{Dialog, HostForm};
+use crate::dialogs::Dialog;
+use crate::hostform::HostForm;
 use crate::icons;
 use crate::look::Look;
 use crate::safe::place;
@@ -102,7 +103,7 @@ impl Window {
                 let Some(form) = self.host_form() else { return };
                 form.sign = sign;
                 if sign == SignIn::KeyFile && form.key_file.text.is_empty() {
-                    crate::dialogs::pick_key_file(tx);
+                    crate::hostform::pick_key_file(tx);
                 }
             }
             _ => {}

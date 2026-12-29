@@ -461,3 +461,114 @@ fn lists_the_sessions_of_a_real_screen() {
     assert_eq!(after.list.len(), 1);
     assert_eq!(after.list[0].name, "né 'q' ;$(x)");
 }
+
+const ROOTS: &str = "==podman\n0123456789ba|web|caddy|Up 6 days\n$(reboot)|evil|x|Up\n==end 0\n\
+                     ==docker\n0123456789ab|db|postgres|Up 3 days\n==end 0\n\
+                     ==guests\n[{\"type\":\"lxc\",\"vmid\":7,\"name\":\"x\",\"node\":\"\"}]\n==end 0";
+
+#[test]
+fn root_sees_more_and_what_the_user_sees_stays_theirs() {
+    let user = "==podman\n1123456789ba|web|nginx|Up 1 day\n==end 0\n";
+    let docker = "==docker\n0123456789ab|db|postgres|Up 3 days\n==end 0\n";
+    let list = |f: &tty_core::Found| {
+        let line = |g: &Guest| format!("{} {}", g.name, if g.root { "root" } else { "user" });
+        f.guests.iter().map(line).collect::<Vec<_>>().join(", ")
+    };
+    let host = Host::parse_target("me@one.example").unwrap();
+    let by = |finds: &mut Finds, user: &str, root: &str| {
+        finds.put(&host, read_look(&look(user)).unwrap(), &[]);
+        finds.put_root(&host, Some(&look(root)));
+        finds.of(&host).unwrap().clone()
+    };
+    let both = by(&mut Finds::default(), &format!("{user}{docker}"), ROOTS);
+    assert_eq!(list(&both), "web user, web root, db user");
+    let mut finds = Finds::default();
+    let refused = by(&mut finds, &format!("{user}==docker\n==end 1\n"), ROOTS);
+    assert_eq!(list(&refused), "web user, web root, db root");
+    assert!(refused.fresh_root);
+
+    let web = &refused.guests[1];
+    let command = web.command("7-1").unwrap();
+    assert!(command.starts_with("sudo podman exec -it "), "{command}");
+    assert!(command.contains(" 0123456789ba /bin/sh "), "{command}");
+    assert_eq!((web.inside(), web.inside_as_root()), (None, None));
+    assert!(refused.guests[0].inside().is_some());
+
+    // A look of the user leaves them alone. Without an answer they stay as they were last seen.
+    assert!(!finds.put(&host, read_look(&look(user)).unwrap(), &[]));
+    assert!(finds.of(&host).unwrap().fresh_root);
+    for text in [None, Some("==look 1\n==podman\n0123456789bc|half|x|Up")] {
+        assert!(!finds.put_root(&host, text));
+        let found = finds.of(&host).unwrap();
+        assert_eq!(list(found), "web user, web root, db root");
+        assert!(found.fresh && !found.fresh_root);
+    }
+    let saved: Finds = toml::from_str(&toml::to_string_pretty(&finds).unwrap()).unwrap();
+    assert_eq!(
+        list(saved.of(&host).unwrap()),
+        "web user, web root, db root"
+    );
+    // One program that takes too long is not one without containers.
+    let slow = "==podman\n==end 124\n==docker\n==end 0\n";
+    assert_eq!(list(&by(&mut finds, user, slow)), "web user, web root");
+    // Now the user may see them.
+    assert_eq!(
+        list(&by(&mut finds, &format!("{user}{docker}"), ROOTS)),
+        "web user, web root, db user"
+    );
+    let none = by(&mut finds, docker, "==podman\n==end 0\n");
+    assert_eq!(list(&none), "db user");
+}
+
+#[test]
+fn an_endless_list_of_root_takes_no_time() {
+    let line = |n: u32| format!("{n:012x}|c{n}|x|Up\n");
+    let many: String = (0..60_000).map(line).collect();
+    let text = look(&format!("==docker\n{many}==end 0\n"));
+    let begin = std::time::Instant::now();
+    let host = Host::parse_target("me@one.example").unwrap();
+    let mut finds = Finds::default();
+    finds.put(&host, read_look(&text).unwrap(), &[]);
+    finds.put_root(&host, Some(&text));
+    assert_eq!(finds.of(&host).unwrap().guests.len(), 500);
+    assert!(begin.elapsed().as_secs() < 5, "{:?}", begin.elapsed());
+}
+
+/// Through the real shell, as root's loop does it.
+#[cfg(unix)]
+#[test]
+fn the_look_of_root_only_lists() {
+    use std::io::{BufRead, Write};
+    let mut shell = std::process::Command::new("/bin/sh")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = shell.stdin.take().unwrap();
+    write!(pipe, "n=7\n{}", tty_core::LOOK_AS_ROOT).unwrap();
+    let mut said = String::new();
+    let mut lines = std::io::BufReader::new(shell.stdout.take().unwrap());
+    while !said.ends_with("==done 7\n") {
+        assert!(lines.read_line(&mut said).unwrap() > 0, "{said}");
+    }
+    drop(pipe);
+    assert!(shell.wait().is_ok());
+    let said = said.replace("==done 7", "==done");
+    let found = read_look(&said).unwrap();
+    assert!(
+        found.system.is_empty() && found.sessions.is_empty(),
+        "{said}"
+    );
+    let runs = |line: &str| line.trim_start().starts_with("part ");
+    let mut runs: Vec<_> = tty_core::LOOK_AS_ROOT.lines().filter(|l| runs(l)).collect();
+    runs.sort_unstable();
+    assert_eq!(
+        runs,
+        [
+            "  part docker $limit docker ps -a --format \"$list\"",
+            "  part podman $limit podman ps -a --format \"$list\"",
+        ]
+    );
+}

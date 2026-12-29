@@ -37,6 +37,14 @@ impl Shell {
         let name = Path::new(program).file_stem().unwrap_or_default();
         Shell::new(&name.to_string_lossy(), program, &[])
     }
+
+    /// The Linux distribution under Windows that it opens, by name.
+    pub fn linux(&self) -> Option<&str> {
+        let program = self.program.to_string_lossy().to_lowercase();
+        let at = self.args.iter().position(|a| a == "-d")?;
+        let name = self.args.get(at + 1)?;
+        program.ends_with("wsl.exe").then_some(name)
+    }
 }
 
 /// The shells this computer has, the usual one first.
@@ -151,6 +159,32 @@ fn pty_size(size: Size) -> PtySize {
     }
 }
 
+/// Has PowerShell say its folder (OSC 9;9) before each prompt, whatever the user's own prompt
+/// looks like. Windows doesn't know that folder. The own prompt comes first, because it may show
+/// how the last command ended.
+#[cfg_attr(not(windows), allow(dead_code))]
+const POWERSHELL: &str = "$global:LuxPrompt = $function:prompt; function global:prompt { \
+    & $global:LuxPrompt; $at = $executionContext.SessionState.Path.CurrentLocation; \
+    if ($at.Provider.Name -eq 'FileSystem') { \
+    Write-Host -NoNewline ([char]27 + ']9;9;' + $at.ProviderPath + [char]27 + '\\') } }";
+
+/// Lets a shell of Windows say where it is, for the files. Only one that starts as usual.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn say_folder(shell: &Shell, command: &mut CommandBuilder) {
+    let name = shell.program.file_stem().unwrap_or_default();
+    let usual = shell.args.is_empty() || shell.args == ["-NoLogo"];
+    match name.to_string_lossy().to_lowercase().as_str() {
+        "powershell" | "pwsh" if usual => {
+            command.args(["-NoExit", "-Command", POWERSHELL]);
+        }
+        "cmd" if usual => {
+            let own = std::env::var("PROMPT").unwrap_or("$P$G".into());
+            command.env("PROMPT", format!(r"$E]9;9;$P$E\{own}"));
+        }
+        _ => {}
+    }
+}
+
 /// Starts `shell` in the user's home folder.
 pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     let pair = native_pty_system()
@@ -158,12 +192,20 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
         .map_err(io::Error::other)?;
     let mut command = CommandBuilder::new(&shell.program);
     command.args(&shell.args);
+    #[cfg(windows)]
+    say_folder(shell, &mut command);
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     // A Mac tells programs from the Dock nothing about the language, and shells take text for ASCII.
     let says = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     if cfg!(target_os = "macos") && !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(says) {
         command.env("LC_CTYPE", "UTF-8");
+    }
+    // An AppImage sets these for its own program. With ARGV0, zsh starts others under a wrong name.
+    if cfg!(target_os = "linux") && says("APPIMAGE") {
+        for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            command.env_remove(name);
+        }
     }
     if let Some(home) = std::env::home_dir() {
         command.cwd(home);
@@ -177,6 +219,7 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
     let mut writer = pair.master.take_writer().map_err(io::Error::other)?;
     let mut killer = child.clone_killer();
+    let process = child.process_id();
 
     let (output, output_rx) = mpsc::channel(OUTPUT_QUEUE);
     let (input, mut input_rx) = mpsc::unbounded_channel();
@@ -244,6 +287,7 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     Ok(Wire {
         output: output_rx,
         input,
+        process,
     })
 }
 

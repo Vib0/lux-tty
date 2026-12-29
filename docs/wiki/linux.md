@@ -18,16 +18,22 @@ rm -r ~/.local/bin/lux-tty ~/.local/share/applications/lux-tty.desktop ~/.local/
 
 ## By hand
 
-Each [release](https://github.com/Vib0/lux-tty/releases) has a `.deb` (Ubuntu 22.04, Debian 12 and newer) and a `.tar.gz`.
+Each [release](https://github.com/Vib0/lux-tty/releases) has a `.deb` (Ubuntu 22.04, Debian 12 and newer), a `.tar.gz` and an `.AppImage`, which runs without installing.
 
 ```sh
 sudo apt install ./lux-tty_*_amd64.deb
 # or
 mkdir -p ~/.local && tar -xzf lux-tty-*-linux-x64.tar.gz -C ~/.local    # starts as ~/.local/bin/lux-tty
+# or
+chmod +x lux-tty-*.AppImage && ./lux-tty-*.AppImage
 ```
+
+The AppImage uses the libraries of your desktop, as the others do, and needs `fusermount3` (package `fuse3`). Without that, start it with `--appimage-extract-and-run`.
 
 To check a download: `sha256sum -c --ignore-missing SHA256SUMS`.
 
-Not on Linux: [Remote Desktop](remote-desktop.md), [X11](x11.md), in-app updates and "Import from PuTTY" (`.reg` exports still import).
+Not on Linux: [Remote Desktop](remote-desktop.md), in-app updates and "Import from PuTTY" (`.reg` exports still import).
+
+[X11 forwarding](x11.md) needs the package `xwayland` on a Wayland desktop. Ubuntu's desktop has it, and the `.deb` brings it along.
 
 Lux keeps its files in `~/.config/lux`.

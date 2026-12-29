@@ -2,7 +2,7 @@
 
 use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox};
-use tty_core::{Host, HostId, Protocol};
+use tty_core::{Host, Protocol};
 use tty_lang::{t, tf};
 
 use crate::actions::Action;
@@ -10,7 +10,8 @@ use crate::dialogs::Dialog;
 use crate::icons;
 use crate::layout::{Layout, PaneId};
 use crate::look::{GAP, Look, MEDIUM, SMALL};
-use crate::state::{Pane, Source, Tab, Window};
+use crate::picks::Selected;
+use crate::state::{Pane, Tab, Window};
 
 /// More than this in one tab leaves none of them room.
 pub const MOST: usize = 16;
@@ -20,6 +21,11 @@ impl Tab {
     pub fn takes_typing(&self, id: PaneId) -> bool {
         self.together.as_ref().is_some_and(|t| t.contains(&id))
     }
+}
+
+fn is_inside(host: &Host, folder: &str) -> bool {
+    let rest = host.folder.strip_prefix(folder);
+    rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
 }
 
 impl Window {
@@ -146,13 +152,8 @@ impl Window {
 
     /// The selected hosts, and all that are in the selected folders.
     pub fn picked_hosts(&self) -> Vec<Host> {
-        let batch = self.sidebar.picks.batch();
-        let inside = |host: &Host| {
-            batch.folders.iter().any(|folder| {
-                let rest = host.folder.strip_prefix(folder.as_str());
-                rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
-            })
-        };
+        let batch = self.picks().batch();
+        let inside = |host: &Host| batch.folders.iter().any(|folder| is_inside(host, folder));
         let hosts = self.library.hosts().iter();
         hosts
             .filter(|h| batch.hosts.contains(&h.id) || inside(h))
@@ -160,31 +161,52 @@ impl Window {
             .collect()
     }
 
-    /// Those of them that open a terminal.
-    pub fn picked_to_connect(&self) -> Vec<HostId> {
-        let hosts = self.picked_hosts().into_iter();
-        let ssh = hosts.filter(|h| h.protocol == Protocol::Ssh);
-        ssh.map(|h| h.id).collect()
+    /// All that is selected and opens a terminal, with the hosts in the selected folders.
+    pub fn picked_to_connect(&self) -> Vec<Selected> {
+        let mut picked = self.picked_to_open();
+        let in_folder = |host: &Host| {
+            let mut all = self.picks().all().iter();
+            all.any(|one| matches!(one, Selected::Folder(path) if is_inside(host, path)))
+        };
+        let hosts = self.library.hosts().iter();
+        let hosts = hosts.filter(|h| h.protocol == Protocol::Ssh && in_folder(h));
+        for one in hosts.map(|h| Selected::Host(h.id)) {
+            if !picked.contains(&one) {
+                picked.push(one);
+            }
+        }
+        picked
     }
 
+    /// Opens all that is selected in one new tab. A session that a tab is attached to already comes
+    /// over from there.
     pub fn open_picks_beside(&mut self, tx: &mut Tx) {
-        match self.picked_to_connect().as_slice() {
-            [] => self.say(t("No SSH hosts selected")),
-            hosts => self.open_beside(hosts, tx),
+        self.drop_gone_picks();
+        let picked = self.picked_to_connect();
+        match picked.len() {
+            0 => return self.say(t("No SSH hosts selected")),
+            n if n > MOST => return self.say(tf!("Maximum {MOST} panes per tab", MOST)),
+            _ => {}
         }
-    }
-
-    /// Opens hosts in one new tab.
-    fn open_beside(&mut self, hosts: &[HostId], tx: &mut Tx) {
-        if hosts.len() > MOST {
-            return self.say(tf!("Maximum {MOST} panes per tab", MOST));
+        let (mut panes, mut refused) = (Vec::new(), Vec::new());
+        for one in &picked {
+            let attached = match one {
+                Selected::Mux(id) => self.attached_to(id),
+                _ => None,
+            };
+            match (attached, self.source_of(one)) {
+                (Some(pane), _) => panes.push(pane),
+                (None, Ok(source)) => panes.push(self.add_pane(source)),
+                (None, Err(reason)) => refused.push(reason),
+            }
         }
-        let hosts = hosts.iter().filter_map(|id| self.library.host(*id));
-        let sources: Vec<Source> = hosts.map(|h| Source::Remote(Box::new(h.clone()))).collect();
-        let panes: Vec<PaneId> = sources.into_iter().map(|s| self.add_pane(s)).collect();
+        for id in &panes {
+            self.take_out(*id, None);
+        }
         if let Some(first) = panes.first() {
             self.add_tab(Layout::grid(&panes), *first, tx);
         }
+        self.say_refused(refused);
     }
 
     /// Brings the sessions of all tabs into one.

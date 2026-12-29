@@ -125,7 +125,7 @@ impl Action {
             Action::ImportPutty => later("Import from PuTTY"),
             Action::Export => later("Export hosts as a table…"),
             Action::ExportSetup => later("Export backup…"),
-            Action::Beside => later("Connect selected hosts side by side"),
+            Action::Beside => later("Connect selected side by side"),
             Action::Commands => later("Saved commands…"),
             Action::Versions => later("Earlier file versions…"),
             Action::Log => later("Start or stop session log"),
@@ -317,8 +317,11 @@ impl Window {
                 }
             }
             Action::SelectAll if session(self) => {
-                let session = self.focused_pane().and_then(|p| p.session.as_ref());
-                session.inspect(|s| s.select(tty_ghostty::Select::All));
+                if let Some(id) = focused {
+                    self.session(id)
+                        .inspect(|s| s.select(tty_ghostty::Select::All));
+                    self.select_only_in(id);
+                }
             }
             Action::Copy | Action::Paste if remote(self) => self.say_clipboard(),
             Action::Copy if desktop(self) => self.copy_from_desktop(tx),

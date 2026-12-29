@@ -69,7 +69,7 @@ product and the same version, `Lux-Setup.exe` too. Read the terms again before a
 
 ## Linux
 
-Every release builds both packages by itself (`linux-package` in `.github/workflows/release.yml`) and attaches them, with
+Every release builds the packages by itself (`linux-package` in `.github/workflows/release.yml`) and attaches them, with
 `SHA256SUMS`. By hand:
 
 ```sh
@@ -77,7 +77,7 @@ cargo build --release --locked -p tty-app
 scripts/linux-package.sh target/release/tty-app release
 ```
 
-It makes a `.deb` and a `.tar.gz`. Build on the oldest system that should run it: glibc is the limit.
+It makes a `.deb`, a `.tar.gz` and an AppImage, and needs `squashfs-tools`. Build on the oldest system that should run it: glibc is the limit.
 Remote Desktop works on Windows only. Updates inside Lux work on Windows and macOS.
 
 ## macOS

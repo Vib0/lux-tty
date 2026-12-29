@@ -2,7 +2,7 @@
 
 The terminal uses Ghostty's engine.
 
-- Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, `$SHELL`.
+- Local shells: PowerShell, Command Prompt, Git Bash and WSL, where installed. On Linux, `$SHELL`. Their [files](files.md#local-terminals) open with "Files" in the sidebar.
 - Font: any installed font, including Nerd Fonts. Choose it under Settings, Terminal, "Font".
 - Text size: Ctrl and plus, minus or the mouse wheel. Ctrl+0 resets.
 - Find: Ctrl+Shift+F searches the scrollback (24 MB per terminal, "Scrollback" in Settings). Enter goes to older matches, Shift+Enter to newer ones.
@@ -13,7 +13,7 @@ The terminal uses Ghostty's engine.
 
 ## Off by default
 
-You can turn these on in Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start and session logging.
+You can turn these on in Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start and session logging. With select to copy on, a right click set to copy and paste only pastes.
 
 Logs are plain text with everything the terminal showed, secrets included. Lux never deletes them.
 

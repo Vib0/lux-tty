@@ -11,6 +11,7 @@ mod below;
 mod boxes;
 mod cheatsheet;
 mod checks;
+mod confirms;
 #[cfg(feature = "demo")]
 mod demo;
 mod desktop;
@@ -20,9 +21,12 @@ mod files;
 mod find;
 mod fonts;
 mod guests;
+mod here;
+mod hostform;
 mod hotkeys;
 mod icons;
 mod identity;
+mod imports;
 mod keys;
 mod language;
 mod layout;
@@ -42,14 +46,17 @@ mod peek;
 mod picks;
 mod place;
 mod ports;
+mod prompts;
 mod rdp;
 mod replace;
 mod root;
 mod safe;
 mod sessions;
+mod settings;
 mod setup;
 mod shells;
 mod sidebar;
+mod signin;
 mod state;
 mod tags;
 mod term;
@@ -60,6 +67,7 @@ mod usage;
 mod versions;
 mod view;
 mod vim;
+mod visits;
 
 use rune::{App, AppSpec, CloseResponse, Titlebar};
 use tty_core::{NAME, Paths, Settings};
@@ -160,6 +168,14 @@ fn main() {
         tty_lang::set_from_parent();
         return tty_rdp::run();
     }
+    // The same for each connection whose graphical programs get an X server of their own.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == tty_x11::ARGUMENT)
+    {
+        return tty_x11::run();
+    }
     // An update on a Mac asks the new version before it takes the place of this one.
     #[cfg(target_os = "macos")]
     if std::env::args_os().skip(1).eq(["--version"]) {
@@ -172,4 +188,6 @@ fn main() {
         .build()
         .expect("the system can start threads");
     app(runtime.handle().clone(), Paths::user()).run();
+    // A disk in the network that is gone may never answer.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 }

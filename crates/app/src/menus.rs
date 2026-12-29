@@ -10,6 +10,7 @@ use crate::dialogs::Dialog;
 use crate::guests::{GuestId, MuxId};
 use crate::icons;
 use crate::layout::PaneId;
+use crate::picks::Selected;
 use crate::state::Window;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,7 +19,7 @@ pub enum About {
     Guest(GuestId),
     Mux(MuxId),
     Folder(String),
-    /// Everything selected in the list of hosts.
+    /// Everything selected in the list in sight.
     Picks,
     /// A shell of this computer, by name.
     Shell(String),
@@ -154,10 +155,8 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                         .icon(&icons::COPY),
                 );
                 menu = menu.item(
-                    then(t("Detect containers and VMs"), move |s, tx| {
-                        s.ask_look(id, tx)
-                    })
-                    .icon(&icons::REFRESH),
+                    then(t("Detect containers and VMs"), move |s, _| s.ask_look(id))
+                        .icon(&icons::REFRESH),
                 );
                 let by_itself = then(t("Detect at every start"), move |s, _| s.toggle_look(id));
                 menu = menu.item(by_itself.icon(&icons::MONITOR).checked(host.look_at_start));
@@ -187,8 +186,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let Some(guest) = s.guest(id) else {
                 return;
             };
-            // A VM's terminal asks for a name and password first, so nothing is typed there.
-            let (name, types) = (guest.name.clone(), guest.kind != GuestKind::Vm);
+            // A VM's terminal asks for a name and password first, and sudo may do so for a container
+            // of root, so nothing is typed there.
+            let types = guest.kind != GuestKind::Vm && !guest.root;
+            let name = guest.name.clone();
             let start = id.clone();
             let (host, id) = (id.host, id.clone());
             menu = menu
@@ -203,7 +204,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             }
             menu = menu
                 .separator()
-                .item(then(t("Refresh"), move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+                .item(then(t("Refresh"), move |s, _| s.ask_look(host)).icon(&icons::REFRESH));
         }
         About::Mux(id) => {
             let Some(session) = s.mux_session(id) else {
@@ -219,7 +220,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .item(then(open, move |s, tx| s.open_mux_session(&id, tx)).icon(&icons::TERMINAL))
                 .item(then(t("Copy name"), move |_, tx| tx.copy(name.clone())).icon(&icons::COPY))
                 .separator()
-                .item(then(t("Refresh"), move |s, tx| s.ask_look(host, tx)).icon(&icons::REFRESH));
+                .item(then(t("Refresh"), move |s, _| s.ask_look(host)).icon(&icons::REFRESH));
         }
         About::Folder(path) => {
             let of = || path.clone();
@@ -259,9 +260,14 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 );
         }
         About::Picks => {
-            let hosts = s.picked_to_open().len();
-            if hosts > 0 {
-                let name = tf!("Connect to {hosts}", hosts);
+            let picked = s.picked_to_open();
+            let count = picked.len();
+            if count > 0 {
+                let only_hosts = picked.iter().all(|one| matches!(one, Selected::Host(_)));
+                let name = match only_hosts {
+                    true => tf!("Connect to {hosts}", hosts = count),
+                    false => tf!("Open {count}", count),
+                };
                 menu = menu.item(then(&name, Window::open_picks).icon(&icons::PLAY));
             }
             if s.picked_to_connect().len() > 1 {
@@ -270,18 +276,21 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             if !s.picked_hosts().is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
-            let hosts = s.sidebar.picks.batch().hosts;
-            if !hosts.is_empty() {
-                menu = menu.item(pin(s, &hosts)).item(tags(s, &hosts));
+            let batch = s.picks().batch();
+            if !batch.hosts.is_empty() {
+                menu = menu.item(pin(s, &batch.hosts)).item(tags(s, &batch.hosts));
             }
-            menu = menu
-                .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
-                .separator()
-                .item(
-                    then(t("Delete…"), Window::ask_delete_picks)
-                        .icon(&icons::TRASH)
-                        .danger(true),
-                );
+            // What runs on a host is neither moved nor deleted.
+            if batch.len() > 0 {
+                menu = menu
+                    .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
+                    .separator()
+                    .item(
+                        then(t("Delete…"), Window::ask_delete_picks)
+                            .icon(&icons::TRASH)
+                            .danger(true),
+                    );
+            }
         }
         About::Shell(name) => {
             let Some(shell) = s.shells.iter().find(|shell| shell.name == *name) else {
@@ -351,10 +360,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 let on = s.tab().is_some_and(|t| t.together.is_some());
                 menu = menu.item(item(s, Action::Together).icon(&icons::KEYBOARD).checked(on));
             }
+            if s.panes.get(&id).is_some_and(|p| p.gets_files()) {
+                menu = menu.item(item(s, Action::Files).icon(&icons::FOLDER));
+            }
             if let Some(host) = host {
-                if s.panes.get(&id).is_some_and(|p| p.gets_files()) {
-                    menu = menu.item(item(s, Action::Files).icon(&icons::FOLDER));
-                }
                 if s.panes.get(&id).is_some_and(|p| p.connection.is_some()) {
                     menu = menu.item(item(s, Action::Ports).icon(&icons::PORTS));
                 }

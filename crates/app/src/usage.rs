@@ -24,6 +24,8 @@ const SOON: Duration = Duration::from_millis(700);
 const DISKS: Duration = Duration::from_secs(30);
 /// After this long without a look, the figures start over.
 const PAUSE: Duration = Duration::from_secs(12);
+/// Until the next try where the server had no room for the question.
+const FULL_WAIT: Duration = Duration::from_secs(60);
 const BAR: f32 = 26.0;
 
 /// What is known about the machine a pane is on.
@@ -39,10 +41,20 @@ pub struct Monitor {
     disks: Option<Instant>,
     /// Questions in a row that got no good answer.
     failed: u32,
+    /// The server lets no more run over this connection for now.
+    no_room: bool,
 }
 
 #[cfg(feature = "demo")]
 impl Monitor {
+    #[cfg(test)]
+    pub fn full() -> Monitor {
+        Monitor {
+            no_room: true,
+            ..Monitor::default()
+        }
+    }
+
     pub fn picture(usage: Usage) -> Monitor {
         Monitor {
             usage,
@@ -137,6 +149,7 @@ impl Window {
             }
             let monitor = &mut pane.monitor;
             monitor.busy = false;
+            monitor.no_room = matches!(&result, Err(e) if e.is_no_room());
             match result {
                 Ok((watch, answer, at)) if monitor.usage.read(&answer, at) => {
                     monitor.watch = Some(watch);
@@ -146,10 +159,15 @@ impl Window {
                         monitor.disks = Some(at);
                     }
                 }
+                _ if monitor.no_room => {}
                 _ => monitor.failed += 1,
             }
-            let first = monitor.usage.net.is_none();
-            s.ask_usage(id, if first { SOON } else { PACE });
+            let wait = match monitor.usage.net {
+                _ if monitor.no_room => FULL_WAIT,
+                None => SOON,
+                Some(_) => PACE,
+            };
+            s.ask_usage(id, wait);
         });
     }
 
@@ -229,9 +247,15 @@ pub fn bar(s: &Window, l: &'static Look) -> Option<El> {
         return Some(base);
     };
     let monitor = &pane.monitor;
-    if monitor.is_silent() && pane.is_live() {
-        let words = text(t("Monitoring not supported on this host"));
-        return Some(base.child(words.font(SMALL).color(l.faint)));
+    let words = if monitor.no_room {
+        Some(t("No monitoring: too many sessions on this connection"))
+    } else if monitor.is_silent() {
+        Some(t("Monitoring not supported on this host"))
+    } else {
+        None
+    };
+    if let Some(words) = words.filter(|_| pane.is_live()) {
+        return Some(base.child(text(words).font(SMALL).color(l.faint)));
     }
     if monitor.seen.is_none() || !pane.is_live() {
         return Some(base);

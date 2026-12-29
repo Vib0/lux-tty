@@ -336,7 +336,7 @@ impl Window {
     }
 
     /// Takes a pane out of its tab, unless that is `but`. Someone else has to show it then.
-    fn take_out(&mut self, id: PaneId, but: Option<u64>) {
+    pub fn take_out(&mut self, id: PaneId, but: Option<u64>) {
         let shown = self.tab().map(|t| t.id);
         self.tabs.retain_mut(|tab| {
             Some(tab.id) == but || !tab.layout.panes().contains(&id) || tab.lose(id)

@@ -1,4 +1,4 @@
-//! Files on the server, or in a container on it.
+//! Files on the server, in a container on it, or on this computer.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -15,12 +15,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::disk::{self, Disk};
 use crate::way::{Meta, Open, Rest, Way};
 use crate::{Connection, Error};
 
 const CHUNK: usize = 256 * 1024;
 
-/// An absolute path on the server. It need not be UTF-8.
+/// An absolute path, mostly on a server. It need not be UTF-8.
+///
+/// It begins with `/`, unless it is one of Windows on this computer: `C:\Users`, or
+/// `\\server\share`. There `/` is what holds the drives.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct RemotePath(pub(crate) Vec<u8>);
 
@@ -34,15 +38,99 @@ impl RemotePath {
 
     pub fn join(&self, name: &[u8]) -> RemotePath {
         let mut path = self.0.clone();
-        if !path.ends_with(b"/") {
-            path.push(b'/');
+        let between = if path.starts_with(b"/") { b'/' } else { b'\\' };
+        if path.last() != Some(&between) {
+            path.push(between);
         }
         path.extend_from_slice(name);
         RemotePath(path)
     }
 
+    /// The same for a path of Windows, in all the ways it is written: `C:\Users`, `C:/Users`,
+    /// `/C:/Users` in an address, `/c/Users` in Git Bash.
+    pub fn windows(text: &str) -> Option<RemotePath> {
+        let text = text.trim().replace('/', "\\");
+        if text == "\\" {
+            return Some(RemotePath(b"/".to_vec()));
+        }
+        if let Some(share) = text.strip_prefix(r"\\") {
+            let mut parts = share.split('\\');
+            // `.` and `?` stand for devices.
+            let mut name = || {
+                parts
+                    .next()
+                    .filter(|s| !matches!(*s, "" | "." | ".." | "?"))
+            };
+            let mut whole = vec![name()?, name()?];
+            whole.extend(plain(parts));
+            return Some(RemotePath(format!(r"\\{}", whole.join("\\")).into_bytes()));
+        }
+        let (led, text) = match text.strip_prefix('\\') {
+            Some(rest) => (true, rest),
+            None => (false, text.as_str()),
+        };
+        let letter = text.chars().next().filter(char::is_ascii_alphabetic)?;
+        let rest = match text[1..].strip_prefix(':') {
+            Some(rest) => rest,
+            None if led => &text[1..],
+            None => return None,
+        };
+        if !(rest.is_empty() || rest.starts_with('\\')) {
+            return None;
+        }
+        let letter = letter.to_ascii_uppercase();
+        let rest = plain(rest.split('\\')).join("\\");
+        Some(RemotePath(format!(r"{letter}:\{rest}").into_bytes()))
+    }
+
+    /// A path of this computer.
+    pub fn here(path: &Path) -> Option<RemotePath> {
+        let path = disk::bytes(path.as_os_str());
+        match cfg!(windows) {
+            true => RemotePath::windows(&String::from_utf8_lossy(&path)),
+            false => path.starts_with(b"/").then_some(RemotePath(path)),
+        }
+    }
+
+    /// Whether it is a whole drive or share of Windows.
+    pub fn is_drive(&self) -> bool {
+        !self.0.starts_with(b"/") && self.0.len() <= self.drive()
+    }
+
+    /// Whether it is on another computer that Windows would sign in to.
+    pub fn is_share(&self) -> bool {
+        self.0.starts_with(br"\\")
+    }
+
+    /// Whether it is `folder` or in it, as this computer takes names.
+    pub(crate) fn is_in(&self, folder: &RemotePath) -> bool {
+        let one = |path: &RemotePath| match cfg!(any(windows, target_os = "macos")) {
+            true => path.join(b"").to_string().to_lowercase().into_bytes(),
+            false => path.join(b"").0,
+        };
+        one(self).starts_with(&one(folder))
+    }
+
+    /// How much of a path of Windows is its drive or share.
+    fn drive(&self) -> usize {
+        if !self.0.starts_with(br"\\") {
+            return r"C:\".len();
+        }
+        let ends = self.0.iter().enumerate().skip(2);
+        let mut ends = ends.filter(|(_, b)| **b == b'\\').map(|(at, _)| at);
+        ends.nth(1).unwrap_or(self.0.len())
+    }
+
     /// The folder this is in. `None` at the top.
     pub fn parent(&self) -> Option<RemotePath> {
+        if !self.0.starts_with(b"/") {
+            let drive = self.drive();
+            if self.0.len() <= drive {
+                return Some(RemotePath(b"/".to_vec()));
+            }
+            let at = self.0.iter().rposition(|&b| b == b'\\')?;
+            return Some(RemotePath(self.0[..at.max(drive)].to_vec()));
+        }
         let at = self.0.iter().rposition(|&b| b == b'/')?;
         match &self.0[..at] {
             _ if self.0.len() == 1 => None,
@@ -54,6 +142,14 @@ impl RemotePath {
     pub fn name(&self) -> String {
         if self.0 == b"/" {
             return "/".into();
+        }
+        if !self.0.starts_with(b"/") {
+            let drive = self.drive();
+            let name = match self.0.len() <= drive {
+                true => self.0.strip_suffix(b"\\").unwrap_or(&self.0),
+                false => self.0.rsplit(|&b| b == b'\\').next().unwrap_or_default(),
+            };
+            return String::from_utf8_lossy(name).into_owned();
         }
         let name = self.0.rsplit(|&b| b == b'/').next().unwrap_or_default();
         String::from_utf8_lossy(name).into_owned()
@@ -71,6 +167,20 @@ impl RemotePath {
     pub fn local_name(&self) -> String {
         local_name(&self.name())
     }
+}
+
+/// The parts of a path without `.` and `..`. Windows is given paths as they are, and would look for
+/// folders of that name.
+pub(crate) fn plain<'a>(parts: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for part in parts {
+        match part {
+            "" | "." => {}
+            ".." => _ = out.pop(),
+            name => out.push(name),
+        }
+    }
+    out
 }
 
 impl fmt::Display for RemotePath {
@@ -236,10 +346,24 @@ pub enum Replace {
 }
 
 /// A file as it was when it was read, to notice a change by someone else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Stamp {
     size: u64,
     modified: Option<u32>,
+    nanos: u32,
+}
+
+/// Right after a change the system can tell the time finer than the disk keeps it. So two times are
+/// the same if the coarser one is what is left of the other.
+impl PartialEq for Stamp {
+    fn eq(&self, other: &Stamp) -> bool {
+        // Seconds, and the steps of file systems and servers: 10 ms to 100 ns.
+        let steps = [1_000_000_000, 10_000_000, 1_000_000, 1000, 100, 1];
+        let kept = |s: &u32| self.nanos.is_multiple_of(*s) || other.nanos.is_multiple_of(*s);
+        let step = steps.into_iter().find(kept).unwrap_or(1);
+        (self.size, self.modified) == (other.size, other.modified)
+            && self.nanos / step == other.nanos / step
+    }
 }
 
 impl From<Meta> for Stamp {
@@ -247,6 +371,7 @@ impl From<Meta> for Stamp {
         Stamp {
             size: meta.size,
             modified: meta.modified,
+            nanos: meta.nanos,
         }
     }
 }
@@ -259,23 +384,45 @@ pub struct Leftover {
     from: PathBuf,
 }
 
-/// The files of a server or a container, as one user sees them.
+/// The files of a server, a container or this computer, as one user sees them.
 #[derive(Clone)]
 pub struct Files {
     way: Arc<Way>,
     home: RemotePath,
     /// The unfinished files of uploads, until they have their name or are removed.
     left: Arc<Mutex<Vec<Leftover>>>,
-    _connection: Arc<Connection>,
+    /// `None` for this computer.
+    connection: Option<Arc<Connection>>,
 }
 
 impl Files {
+    /// Those of this computer.
+    pub fn local() -> Files {
+        let home = std::env::home_dir().and_then(|home| RemotePath::here(&home));
+        Files::on(Disk::default(), home)
+    }
+
+    /// Those of a Linux distribution under Windows.
+    pub fn of_linux(name: &str, home: Option<&str>) -> Files {
+        let linux = Some(name.to_owned());
+        Files::on(Disk { linux }, home.and_then(RemotePath::absolute))
+    }
+
+    fn on(disk: Disk, home: Option<RemotePath>) -> Files {
+        Files {
+            way: Arc::new(Way::Local(disk)),
+            home: home.unwrap_or_else(|| RemotePath(b"/".to_vec())),
+            left: Arc::default(),
+            connection: None,
+        }
+    }
+
     pub(crate) fn new(connection: Arc<Connection>, way: Way, home: RemotePath) -> Files {
         Files {
             way: Arc::new(way),
             home,
             left: Arc::default(),
-            _connection: connection,
+            connection: Some(connection),
         }
     }
 
@@ -284,6 +431,19 @@ impl Files {
         Files {
             left: Arc::default(),
             ..self.clone()
+        }
+    }
+
+    pub fn can_look_as_root(&self) -> bool {
+        matches!(&*self.way, Way::Sftp(sftp) if sftp.can_look_as_root())
+    }
+
+    /// Looks what runs on the server as root, if these are root's files through sudo. Nothing is
+    /// asked for that again. `None` while it is looking already. The answer is for [`tty_core::read_look`].
+    pub async fn look_as_root(&self) -> Result<Option<String>, Error> {
+        match &*self.way {
+            Way::Sftp(sftp) => sftp.look_as_root().await,
+            Way::Shell(_) | Way::Local(_) => Ok(None),
         }
     }
 
@@ -300,8 +460,15 @@ impl Files {
             if name.contains(&b'/') || matches!(&name[..], b"" | b"." | b"..") {
                 continue;
             }
+            let path = match &*self.way {
+                Way::Local(disk) if disk.is_top(folder) => {
+                    RemotePath::windows(&String::from_utf8_lossy(&name))
+                }
+                _ => Some(folder.join(&name)),
+            };
+            let Some(path) = path else { continue };
             entries.push(Entry {
-                path: folder.join(&name),
+                path,
                 name: shown(&name),
                 kind: meta.kind,
                 link: meta.link,
@@ -332,20 +499,33 @@ impl Files {
     pub async fn create(&self, path: &RemotePath, content: &[u8]) -> Result<Stamp, Error> {
         self.free(path).await?;
         let mut to = self.way.write(path, Open::New).await?;
-        for bytes in content.chunks(CHUNK) {
-            to.push(bytes).await?;
+        let fill = async {
+            for bytes in content.chunks(CHUNK) {
+                to.push(bytes).await?;
+            }
+            to.finish().await
+        };
+        if let Err(e) = fill.await {
+            // Made here just now. A server is left as it is, as it may not be reached any more.
+            if let Way::Local(disk) = &*self.way {
+                let _ = disk.remove_file(path).await;
+            }
+            return Err(e);
         }
-        to.finish().await?;
         Ok(self.way.look(path, true).await?.into())
     }
 
     pub async fn create_folder(&self, path: &RemotePath) -> Result<(), Error> {
         self.free(path).await?;
-        self.way.create_folder(path).await
+        self.way.create_folder(path, None).await
     }
 
     /// Renames or moves. Never replaces anything.
     pub async fn rename(&self, from: &RemotePath, to: &RemotePath) -> Result<(), Error> {
+        if let Way::Local(disk) = &*self.way {
+            disk.guard(from, &self.home).await?;
+            return disk.rename(from, to).await;
+        }
         self.free(to).await?;
         self.way.rename(from, to).await
     }
@@ -406,7 +586,16 @@ impl Files {
         Ok(())
     }
 
+    /// Refuses what must stay on this computer.
+    async fn guard(&self, path: &RemotePath) -> Result<(), Error> {
+        match &*self.way {
+            Way::Local(disk) => disk.guard(path, &self.home).await,
+            _ => Ok(()),
+        }
+    }
+
     async fn remove_one(&self, path: &RemotePath, ledger: &Ledger) -> Result<(), Error> {
+        self.guard(path).await?;
         if self.way.look(path, false).await?.kind != Kind::Folder {
             return self.remove_file(path, ledger).await;
         }
@@ -420,7 +609,11 @@ impl Files {
             let below = Mutex::new(Vec::new());
             let empty = async |folder: RemotePath| {
                 let mut files = Vec::new();
-                let inside = match self.way.list(&folder).await {
+                let inside = async {
+                    self.guard(&folder).await?;
+                    self.way.list(&folder).await
+                };
+                let inside = match inside.await {
                     Ok(inside) => inside,
                     Err(e) => return ledger.note(&folder, e).map(|()| Vec::new()),
                 };
@@ -448,12 +641,16 @@ impl Files {
         for level in levels.into_iter().rev() {
             each(level, at_once, async |folder: RemotePath| {
                 // Something in it is still there, which was said already.
-                let within = format!("{folder}/");
+                let within = folder.join(b"").to_string();
                 let holds = |(what, _): &(String, Error)| what.starts_with(&within);
                 if ledger.failed().iter().any(holds) {
                     return Ok(Vec::new());
                 }
-                match self.way.remove_folder(&folder).await {
+                let remove = async {
+                    self.guard(&folder).await?;
+                    self.way.remove_folder(&folder).await
+                };
+                match remove.await {
                     Ok(()) => ledger.did(),
                     // That it could not be read was said, and is why it is not empty.
                     Err(_)
@@ -592,12 +789,8 @@ impl Files {
         let gone = self.way.remove_file(&copy).await.is_ok();
         Error::Unsaved {
             why: match gone {
-                true => tf!("{e}. Server file unchanged", e),
-                false => tf!(
-                    "{e}. Server file unchanged, copy: {copy}",
-                    e,
-                    copy = copy.name()
-                ),
+                true => tf!("{e}. File unchanged", e),
+                false => tf!("{e}. File unchanged, copy: {copy}", e, copy = copy.name()),
             },
             now: Some(now.into()),
             left: (!gone).then_some(copy),
@@ -643,7 +836,7 @@ impl Files {
 
     /// Whether the connection to them is gone, so nothing more will come of them.
     pub fn is_closed(&self) -> bool {
-        self._connection.is_closed()
+        self.connection.as_ref().is_some_and(|c| c.is_closed())
     }
 
     /// The unfinished files of uploads that are under way, or that broke off and could not be
@@ -788,11 +981,17 @@ impl Files {
     ) -> Result<(), Error> {
         let named = items.iter().filter_map(|item| {
             let name = item.file_name()?;
-            let to = folder.join(name.to_string_lossy().as_bytes());
+            let to = folder.join(&disk::bytes(name));
             Some((item.clone(), to))
         });
         let named: Vec<_> = named.collect();
         let at_once = self.way.at_once();
+        if let Way::Local(disk) = &*self.way {
+            for (item, _) in &named {
+                disk.holds(item, folder).await?;
+                disk.has(folder, item).await?;
+            }
+        }
         if replace == Replace::Never {
             let free = async |(_, to): &(PathBuf, RemotePath)| match self.free(to).await {
                 Ok(()) => None,
@@ -834,13 +1033,22 @@ impl Files {
     ) -> Result<Vec<(PathBuf, RemotePath)>, Error> {
         let mut inside = Vec::new();
         let meta = fs::metadata(item).await.map_err(|e| local(item, &e))?;
+        if !meta.is_dir() && !meta.is_file() {
+            // Reading a pipe could wait for ever.
+            return Err(Error::Files(t("it is not a file or a folder").into()));
+        }
         if !meta.is_dir() {
             self.upload_file(item, to, replace, tally).await?;
             ledger.did();
             return Ok(inside);
         }
-        if self.free(to).await.is_ok() {
-            self.way.create_folder(to).await?;
+        match &*self.way {
+            _ if self.free(to).await.is_ok() => {
+                self.way.create_folder(to, Meta::from(&meta).mode).await?;
+            }
+            // It can be a link into what is copied, which would never end.
+            Way::Local(disk) => disk.holds(item, to).await?,
+            _ => {}
         }
         let mut size = 0;
         let mut inner = fs::read_dir(item).await.map_err(|e| local(item, &e))?;
@@ -860,7 +1068,7 @@ impl Files {
             if meta.is_file() {
                 size += meta.len();
             }
-            let to = to.join(found.file_name().to_string_lossy().as_bytes());
+            let to = to.join(&disk::bytes(&found.file_name()));
             inside.push((found.path(), to));
         }
         tally.change(|p| p.total += size);
@@ -885,16 +1093,23 @@ impl Files {
         if let Some(meta) = there {
             if meta.kind != Kind::File {
                 let name = to.name();
-                return Err(Error::Files(tf!(
-                    "{name} is not a file on the server",
-                    name
-                )));
+                return Err(Error::Files(tf!("{name} is not a file", name)));
             }
+            let size = file.metadata().await.map_err(|e| local(from, &e))?.len();
             let refill = self.refill(to, meta, replace == Replace::Keep);
             let mut buf = vec![0; CHUNK];
+            let mut read = 0;
             loop {
                 let n = file.read(&mut buf).await.map_err(|e| local(from, &e))?;
+                read += n as u64;
                 if n == 0 {
+                    // On this computer both can be the same file under two names, which filling
+                    // it has just emptied.
+                    if read < size {
+                        refill.stop().await;
+                        let why = t("it became shorter while it was read");
+                        return Err(Error::Files(why.into()));
+                    }
                     break;
                 }
                 if !refill.push(&buf[..n]).await {
@@ -911,16 +1126,29 @@ impl Files {
             };
         }
         // A new file gets its name once it is whole, so a broken transfer leaves no half file under
-        // it. What fits into one message is there or not, and many such files should go fast.
-        let long = file.metadata().await.is_ok_and(|m| m.len() > CHUNK as u64);
+        // it. What fits into one message is there or not, and many such files should go fast. On
+        // this computer that is no matter.
+        let meta = file.metadata().await.map_err(|e| local(from, &e))?;
+        let disk = match &*self.way {
+            Way::Local(disk) => Some(disk),
+            _ => None,
+        };
+        let long = disk.is_some() || meta.len() > CHUNK as u64;
         let part = match long {
             true => self.part_of(to).await,
             false => None,
         };
-        let into = part.as_ref().unwrap_or(to);
-        let mut remote = self.way.write(into, Open::New).await?;
+        let into = part.clone().unwrap_or(to.clone());
+        // Never open to more people than the one it is copied from.
+        let open = match (disk, Meta::from(&meta).mode) {
+            (Some(_), Some(mode)) => Open::Like(mode),
+            _ => Open::New,
+        };
+        let mut remote = self.way.write(&into, open).await?;
         // From here on, the unfinished file is this upload's own.
-        if let Some(path) = &part {
+        if let Some(path) = &part
+            && self.connection.is_some()
+        {
             let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
             left.push(Leftover {
                 path: path.clone(),
@@ -944,7 +1172,12 @@ impl Files {
             }
         };
         let filled = fill.await;
-        let Some(mut part) = part else { return filled };
+        let Some(mut part) = part else {
+            if let (Some(disk), Err(_)) = (disk, &filled) {
+                let _ = disk.remove_file(&into).await;
+            }
+            return filled;
+        };
         filled?;
         // `mv -n` may leave it where it is without a word, when the name was taken just now.
         self.rename(&part.path, to).await?;
@@ -990,6 +1223,12 @@ impl Refill {
     /// False when it has failed, which `finish` explains.
     async fn push(&self, bytes: &[u8]) -> bool {
         self.pieces.send(Some(bytes.to_vec())).await.is_ok()
+    }
+
+    /// Gives it up, and waits until the old content is back.
+    async fn stop(self) {
+        drop(self.pieces);
+        let _ = self.task.await;
     }
 
     async fn finish(self) -> Result<(Stamp, Option<RemotePath>), Error> {
@@ -1115,9 +1354,18 @@ fn shown(name: &[u8]) -> String {
 
 /// A server's file name as one this computer accepts, which can't lead out of its folder.
 fn local_name(name: &str) -> String {
-    let bad = |c: char| turns(c) || c == '/' || (cfg!(windows) && r#"<>:"\|?*"#.contains(c));
+    name_on(cfg!(windows), name)
+}
+
+/// Whether this computer accepts it as the name of a file, and all its programs can use that.
+pub fn is_name_here(name: &str) -> bool {
+    local_name(name) == name
+}
+
+fn name_on(windows: bool, name: &str) -> String {
+    let bad = |c: char| turns(c) || c == '/' || (windows && r#"<>:"\|?*"#.contains(c));
     let mut out: String = name.chars().map(|c| if bad(c) { '_' } else { c }).collect();
-    if cfg!(windows) {
+    if windows {
         out.truncate(out.trim_end_matches(['.', ' ']).len());
         let stem = out
             .split('.')
@@ -1165,6 +1413,65 @@ mod tests {
             (None, "/x")
         );
         assert!(RemotePath::absolute("srv").is_none());
+    }
+
+    #[test]
+    fn paths_of_windows_go_up_and_down_too() {
+        let at = |text: &str| RemotePath::windows(text).map(|p| p.to_string());
+        for text in [
+            r"C:\Users\me",
+            r"c:\Users\me\",
+            "C:/Users/me",
+            "/C:/Users/me",
+            "/c/Users/me",
+        ] {
+            assert_eq!(at(text).as_deref(), Some(r"C:\Users\me"), "{text}");
+        }
+        for text in ["C:", r"C:\", "/c", "/c/"] {
+            assert_eq!(at(text).as_deref(), Some(r"C:\"), "{text}");
+        }
+        assert_eq!(at("//nas/data/x/").as_deref(), Some(r"\\nas\data\x"));
+        for text in [
+            "C:x",
+            "c",
+            "Users",
+            "/home/me",
+            "/etc",
+            r"\\nas",
+            r"\\?\C:\x",
+            r"\\.\COM1",
+            "",
+        ] {
+            assert_eq!(at(text), None, "{text}");
+        }
+        let ups = |text: &str| {
+            let first = RemotePath::windows(text).unwrap();
+            let ups = std::iter::successors(Some(first), RemotePath::parent);
+            ups.map(|p| (p.to_string(), p.name())).collect::<Vec<_>>()
+        };
+        let pair = |path: &str, name: &str| (path.to_owned(), name.to_owned());
+        let folders = [pair(r"C:\Users\me", "me"), pair(r"C:\Users", "Users")];
+        assert_eq!(ups("C:/Users/me")[..2], folders);
+        assert_eq!(
+            ups("C:/Users/me")[2..],
+            [pair(r"C:\", "C:"), pair("/", "/")]
+        );
+        let share = [
+            pair(r"\\nas\data\x", "x"),
+            pair(r"\\nas\data", r"\\nas\data"),
+        ];
+        assert_eq!(ups(r"\\nas\data\x")[..2], share);
+        assert_eq!(ups(r"\\nas\data\x")[2..], [pair("/", "/")]);
+        // Windows gets paths as they are, so nothing in them may lead elsewhere.
+        assert_eq!(at(r"C:\a\.\b\..\..\..\c").as_deref(), Some(r"C:\c"));
+        assert_eq!(at(r"\\nas\data\..\..\x").as_deref(), Some(r"\\nas\data\x"));
+        assert_eq!(at(r"\\nas\.."), None);
+        assert_eq!(at(r"C:\foo.").as_deref(), Some(r"C:\foo."));
+        let is_drive = |text: &str| RemotePath::windows(text).unwrap().is_drive();
+        assert!(is_drive("C:") && is_drive(r"\\nas\data") && !is_drive(r"C:\a"));
+        assert!(!is_drive(r"\\nas\data\x") && !is_drive("/"));
+        let drive = RemotePath::windows("C:").unwrap();
+        assert_eq!(drive.join(b"a").join(b"b").to_string(), r"C:\a\b");
     }
 
     #[test]
@@ -1216,6 +1523,22 @@ mod tests {
         assert_eq!(path.shown(), failed[0].0);
     }
 
+    /// With a home made for the test.
+    #[tokio::test]
+    async fn a_home_folder_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = RemotePath::here(&disk::tests::real(dir.path())).unwrap();
+        let home = top.join(b"home");
+        let files = Files::on(Disk::default(), Some(home.clone()));
+        files.create_folder(&home).await.unwrap();
+        files.create(&home.join(b"x"), b"x").await.unwrap();
+        files.remove(vec![home.clone()]).await.unwrap_err();
+        files.rename(&home, &top.join(b"new")).await.unwrap_err();
+        assert_eq!(files.list(&home).await.unwrap().len(), 1);
+        files.remove(vec![home.join(b"x")]).await.unwrap();
+        assert!(files.list(&home).await.unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn a_download_leaves_a_file_of_the_same_name_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -1249,12 +1572,33 @@ mod tests {
         let turned = "invoice_\u{202e}fdp.exe";
         assert_eq!(local_name(turned), "invoice__fdp.exe");
         assert_eq!(shown(turned.as_bytes()), "invoice_\u{fffd}fdp.exe");
-        if cfg!(windows) {
-            assert_eq!(local_name(r"..\x:y"), ".._x_y");
-            assert_eq!(local_name("nul.txt"), "_nul.txt");
-            assert_eq!(local_name("com¹ .txt"), "_com¹ .txt");
-            assert_eq!(local_name("common.txt"), "common.txt");
-            assert_eq!(local_name("a. ."), "a");
+        let windows = |name| name_on(true, name);
+        assert_eq!(windows(r"..\x:y"), ".._x_y");
+        assert_eq!(windows("nul.txt"), "_nul.txt");
+        assert_eq!(windows("com¹ .txt"), "_com¹ .txt");
+        assert_eq!(windows("common.txt"), "common.txt");
+        assert_eq!(windows("a. ."), "a");
+        assert_eq!(windows("con"), "_con");
+    }
+
+    #[test]
+    fn a_time_that_the_disk_keeps_coarser_is_no_change() {
+        let at = |nanos| Stamp {
+            size: 1,
+            modified: Some(7),
+            nanos,
+        };
+        for kept in [0, 120_000_000, 123_000_000, 123_456_000, 123_456_700] {
+            assert_eq!(at(123_456_789), at(kept));
+            assert_eq!(at(kept), at(123_456_789));
         }
+        for other in [123_456_788, 123_457_000, 124_000_000, 130_000_000] {
+            assert_ne!(at(123_456_789), at(other));
+        }
+        let later = Stamp {
+            modified: Some(8),
+            ..at(0)
+        };
+        assert_ne!(at(0), later);
     }
 }

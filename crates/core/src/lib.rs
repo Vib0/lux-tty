@@ -15,8 +15,8 @@ include!("name.rs");
 
 use found::clean;
 pub use found::{
-    Finds, Found, Guest, GuestKind, LOOK, LOOK_AT_SESSIONS, Mux, MuxSession, Sessions, hides,
-    hides_at_sign_in, look_without, read_look, read_sessions,
+    Finds, Found, Guest, GuestKind, LOOK, LOOK_AS_ROOT, LOOK_AT_SESSIONS, Mux, MuxSession,
+    Sessions, hides, hides_at_sign_in, look_without, read_look, read_sessions,
 };
 pub use hosts::{
     ContainerStart, Forward, Host, HostId, Library, Protocol, TreeRow, Tunnel, is_here,

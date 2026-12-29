@@ -20,23 +20,50 @@ The app's name is in `crates/core/src/name.rs` and in the documents, nowhere els
 | RDP | Windows' own control (`mstscax.dll`) in a tab, in a process of its own. `mstsc` as a choice for each host | Windows keeps it up to date, and it knows every way to sign in. What a server sends is read outside of Lux, so a crash there ends one tab |
 | VNC | `vnc-rs`, pinned to 0.6.1, in a tab. Only through SSH, except on this PC | Plain VNC can be read by anyone on the way. The library is on crates.io since 2022, runs over any stream and checks sizes. Its Tight encoding is not used, as it gives JPEG pictures to decode |
 | Secrets | A password safe in one encrypted file: Argon2id and XChaCha20-Poly1305 from RustCrypto, own plain format | KeePass's format would be nicer to share, but the Rust library calls writing it experimental. DPAPI alone opens to every program of the user, and ties the file to one PC. `SECURITY.md` has the rest |
-| X11 | X.Org's XWin, own small build for Cygwin, inside `Lux.exe` | VcXsrv had its last release in March 2025 and lacks the security fixes since. X410 costs money. yserver (Rust) is months old and lets programs watch each other. Cygwin's own package was a security release behind in December 2026 |
+| X11 on Windows | X.Org's XWin, own small build for Cygwin, inside `Lux.exe` | VcXsrv had its last release in March 2025 and lacks the security fixes since. X410 costs money. yserver (Rust) is months old and lets programs watch each other. Cygwin's own package was a security release behind in December 2026 |
+| X11 on Linux | The desktop's own display if it has the SECURITY extension. Else the system's Xwayland, one for each connection, with xwayland-satellite as a library, pinned to a commit | Windows like any other on both. GNOME's Xwayland lacks the extension. Xwayland alone shows all in one window, without a window manager |
+
+## Where to change what
+
+Paths are under `crates/`.
+
+| To change | Open |
+| --- | --- |
+| A setting | `core/src/settings.rs` (the value), `app/src/settings.rs` (its line in the dialog) |
+| A field of a host | `core/src/hosts.rs` (the value), `app/src/hostform.rs` (the dialog) |
+| A yes or no question, such as before deleting | `app/src/confirms.rs` |
+| The dialog for a name or the sudo password | `app/src/prompts.rs` |
+| What a connection asks: new server key, password | `app/src/signin.rs`, `app/src/offer.rs` (the password dialog) |
+| How signing in works | `ssh/src/auth.rs`, `app/src/identity.rs` (the choice for a host) |
+| A command and its name | `app/src/actions.rs` |
+| A hotkey | `app/src/hotkeys.rs` |
+| A right-click menu | `app/src/menus.rs` |
+| The host list | `app/src/sidebar.rs` |
+| The file browser | `app/src/files.rs`, `app/src/here.rs` (local terminals), `ssh/src/files.rs` (what the server is asked) |
+| The editor | `app/src/editor.rs`, `app/src/vim.rs`, `app/src/nano.rs` |
+| A terminal pane: header, keys, mouse | `app/src/pane.rs`, `app/src/term.rs` |
+| Colours, type and sizes | `app/src/look.rs`; built-in themes in `core/src/theme.rs` |
+| Importing hosts | `core/src/import/`, `app/src/imports.rs` |
+| A translation | `lang/src/zh.toml` |
+| An example picture | `app/src/demo.rs` |
 
 ## The crates
 
 - `ghostty`: safe wrapper around the engine. Its `unsafe` lives here.
 - `core`: `written.rs` reads `hosts.toml` and leaves out only the host with a wrong value, which stays in the file; `tags.rs` has the tags hosts can have; what runs on a host (`found.rs`: the script it is asked with, and reading the answer), what a machine says about its load and disks (`usage.rs`), hosts in folders, jump host routes, settings, search, atomic saves, imports (`import/`: `any` tells the formats apart, one file for each family), the whole setup as one text (`setup.rs`: what it has, how it compares, what is not taken over).
 - `lang`: the languages of the interface: `t`, `tf!` for texts with values, and the Chinese table `zh.toml`.
-- `session`: a terminal on its own thread with a local or remote program. `admin.rs` (with `unsafe`) opens a shell
+- `session`: a terminal on its own thread with a local or remote program. `folder.rs` (with `unsafe` for macOS) asks the system for the folder a local shell is in. `admin.rs` (with `unsafe`) opens a shell
   as administrator through UAC, in a window of its own and never in a tab: a tab would need a helper that other
   programs could drive, which is also Microsoft's warning about `sudo` in its inline mode. The window takes a screen
   when it is ready for one, so a flood of output can't pile up.
 - `safe`: the password safe. `guard.rs` has `unsafe` for memory and the session, `lend.rs` for Windows' credential
   store, where Remote Desktop gets a password from. `parcel.rs` has the encrypted file for another computer.
-- `ssh`: host key check, signing in, jump hosts, shells and files over one connection. `way.rs` has the two
-  ways to files: SFTP (also the server's own `sftp-server` under sudo), and shell commands for containers.
+- `ssh`: host key check, signing in, jump hosts, shells and files over one connection. `way.rs` has the three
+  ways to files: SFTP (also the server's own `sftp-server` under sudo), shell commands for containers, and
+  `disk.rs` for the files of this computer, those of WSL included.
   `sftp.rs` speaks SFTP over russh-sftp's raw session, with many questions on their way at once: a folder takes
   2 or 3 trips to the server instead of one for every 100 names.
+  `root.rs` has root's files, and the look for root's containers beside them.
   `talk.rs` keeps a shell open there, so that not every folder or small file starts one. `place.rs` finds the folder of a
   terminal from outside. `forward.rs` has the forwarded ports. russh never closes a channel whose opening was given
   up, so that runs as a task of its own.
@@ -46,15 +73,16 @@ The app's name is in `crates/core/src/name.rs` and in the documents, nowhere els
   `control.rs` (both with `unsafe`) the other one, `wire.rs` what they tell each other. `tests/windows.rs` tries
   Windows' control without a server. After an update without a restart, the old Lux starts the new file as the other
   process, so a change in `wire.rs` breaks desktops until Lux is restarted.
-- `x11`: the X server that comes with Lux. `bundle.rs` unpacks it, `place.rs` makes a folder for each
-  server, `start.rs` (with `unsafe`) starts it with few rights, `socket.rs` speaks to Cygwin's kind of Unix socket. One server for each connection. The gate that checks what a
+- `x11`: where graphical programs show. On Linux, `private.rs` starts an X server for a connection: Lux starts itself again, as for RDP, and that process is the server's window manager. `tests/wayland.rs` needs `Xwayland` and `weston` and is skipped without. On a display that can keep programs apart, `desktop.rs` asks the desktop's display for a password whose programs are not trusted, `sieve.rs` closes what that leaves open, `talk.rs` has the few requests Lux makes itself, and `address.rs` reads `DISPLAY` and `.Xauthority`. On Windows it is the X server that comes with Lux: `bundle.rs` unpacks it, `place.rs` makes a folder for each
+  server, `start.rs` (with `unsafe`) starts it with few rights, `socket.rs` speaks to Cygwin's kind of Unix socket. One server for each connection there. The gate that checks what a
   host's programs show is `x11.rs` in `ssh`.
+- `cursor`: takes the place of the crate `xcb-util-cursor` for xwayland-satellite, so that Lux needs no `libxcb-cursor`.
 - `update`: finding a newer release on GitHub, checking its signature, changing over. `keep.rs` has
   `unsafe` for Windows' data protection. Tested against a stand-in; `cargo test -p tty-update -- --ignored
   github` asks the real GitHub.
 - `release`: the tool that makes `update.toml`, and signs on the owner's PC if GitHub can't. Not part of the app.
 - `app`: the window. `state.rs` has the state and what happens, `view.rs`, `sidebar.rs` (with `picks.rs`: what is selected, and `shells.rs`: local shells), `pane.rs`,
-  `files.rs`, `editor.rs`, `guests.rs`, `below.rs` (what runs on a host, below its files), `pace.rs` (when a host is asked again), `usage.rs`, `checks.rs` (which hosts answer, and looking at the chosen ones at the start), `safe.rs`, `identity.rs` (how a host signs in), `offer.rs` (who signs in to a host without an identity, and the offer to save what worked), `place.rs` (files that follow the terminal, and `lux name`), `root.rs` (files that follow the shell to root and back), `vim.rs` and `nano.rs` (their keys, tested without a window), `arrange.rs` (dragging tabs and panes; only layouts change, never the panes), `attached.rs` (the open files of a server, in a line under the tabs; which server a tab with files belongs to is worked out from where the file came from, never stored), `together.rs` (typing into several sessions, "Broadcast"), `find.rs` (searching a terminal), `replace.rs` (searching the editor, and replacing), `versions.rs` (what saves in the editor replaced, only in memory), `links.rs` (what counts as a link, and what a click may open), `ports.rs` (forwarded ports), `tags.rs` (the dialog for tags), `setup.rs` (exporting and importing the whole setup), `sessions.rs` (reopening tabs, connecting again, logs, replacing a changed key), `desktop.rs` (VNC), `rdp.rs` (Remote Desktop), `mark.rs` (the logo, and how it comes in at the start; `assets/icon.svg` has the same shape), `dialogs.rs`, `menus.rs`, `palette.rs` and `themes.rs` show it. `look.rs` mixes the window's colours from a theme. `background.rs` prepares the background image, and `most_image` in `look.rs` keeps text readable on it. All systems have the same shapes (tabs, choices and the switch between hosts and files in capsules, folders and buttons as pills; the kit's part is set in `look.rs`, `kit`). Behind them a Mac has a blur of the app's own, Windows has its Acrylic while the window is in front, and Linux nothing. `peek.rs` is the card with more about a host beside the list. `demo.rs` has example pictures.
+  `files.rs`, `editor.rs`, `guests.rs`, `below.rs` (what runs on a host, below its files), `pace.rs` (when a host is asked again), `usage.rs`, `checks.rs` (which hosts answer, and looking at the chosen ones at the start), `safe.rs`, `identity.rs` (how a host signs in), `offer.rs` (who signs in to a host without an identity, and the offer to save what worked), `place.rs` (files that follow the terminal, and `lux name`), `here.rs` (the files of local terminals, and what a shell on Windows shows of its folder), `root.rs` (files that follow the shell to root and back), `vim.rs` and `nano.rs` (their keys, tested without a window), `arrange.rs` (dragging tabs and panes; only layouts change, never the panes), `attached.rs` (the open files of a server, in a line under the tabs; which server a tab with files belongs to is worked out from where the file came from, never stored), `together.rs` (typing into several sessions, "Broadcast"), `find.rs` (searching a terminal), `replace.rs` (searching the editor, and replacing), `versions.rs` (what saves in the editor replaced, only in memory), `links.rs` (what counts as a link, and what a click may open), `ports.rs` (forwarded ports), `tags.rs` (the dialog for tags), `setup.rs` (exporting and importing the whole setup), `sessions.rs` (reopening tabs, connecting again, logs, replacing a changed key), `desktop.rs` (VNC), `rdp.rs` (Remote Desktop), `mark.rs` (the logo, and how it comes in at the start; `assets/icon.svg` has the same shape), `dialogs.rs` (which dialogs there are and what they share; `settings.rs`, `hostform.rs`, `signin.rs`, `confirms.rs`, `prompts.rs` and `imports.rs` have the dialogs and what they do), `menus.rs`, `palette.rs` and `themes.rs` show it. `look.rs` mixes the window's colours from a theme. `background.rs` prepares the background image, and `most_image` in `look.rs` keeps text readable on it. All systems have the same shapes (tabs, choices and the switch between hosts and files in capsules, folders and buttons as pills; the kit's part is set in `look.rs`, `kit`). Behind them a Mac has a blur of the app's own, Windows has its Acrylic while the window is in front, and Linux nothing. `peek.rs` is the card with more about a host beside the list. `demo.rs` has example pictures.
 
 ## Checking a change
 
@@ -67,7 +95,7 @@ cargo run -p tty-app --features demo -- --scene work --snap work.png --size 1180
 
 The password tests need a local account with that name and password, and run as root. With
 `TTY_TEST_SUDO=1` they also open files with sudo, which that account must be allowed to use. With `TTY_TEST_SUDO=free`
-it must need no password for that. `cargo test -p tty-app --features demo` has more of these.
+it must need no password for that. `TTY_TEST_ROOT_CONTAINER` names a running container that only root sees. `cargo test -p tty-app --features demo` has more of these.
 
 `cargo test -p tty-ssh -- --ignored how_long --nocapture` prints how long files take over a slow line. Without
 a delay every way is fast, so measure with it before and after a change. `sleep 0.6` stands in for `pct exec`.

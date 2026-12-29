@@ -11,12 +11,13 @@ use tty_core::{Host, HostId};
 use tty_safe::{AccountId, Error, Memory, Place, Safe};
 use tty_ssh::{Ask, Saved, Zeroizing};
 
-use crate::dialogs::{Act, Dialog, Question, buttons, cancel, labelled, paragraph, primary, quote};
+use crate::dialogs::{Act, Dialog, buttons, cancel, labelled, paragraph, primary, quote};
 use crate::icons;
 use crate::identity::{Waiting, Want};
 use crate::layout::PaneId;
 use crate::look::{BODY, Look};
 use crate::offer::{Given, Offer, TAKEN, person, pressable};
+use crate::signin::Question;
 use crate::state::{Window, field};
 
 /// How long a copied password stays in the clipboard.
@@ -566,6 +567,9 @@ impl Window {
         self.safe.touch();
         self.watch_safe();
         // Connections that waited for it.
+        for question in self.visits.take_accounts() {
+            self.hand_over(question.ask);
+        }
         for question in std::mem::take(&mut self.questions) {
             if question.is_account() {
                 self.hand_over(question.ask);
@@ -848,6 +852,7 @@ impl Window {
         let panes: Vec<PaneId> = self
             .questions
             .iter()
+            .chain(&self.visits.held)
             .filter(|q| waits(q))
             .map(|q| q.pane)
             .collect();
@@ -1287,6 +1292,7 @@ pub fn ask_unlock(
         .w_full()
         .gap(14.0)
         .child(paragraph(l, &words))
+        .children(crate::visits::reason(s, l, question))
         .child(labelled(l, t("Master password"), input))
         .children(once(s, l));
     if !question.error.is_empty() {

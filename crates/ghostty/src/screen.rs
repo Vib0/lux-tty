@@ -135,6 +135,9 @@ pub struct Screen {
     pub rows: Vec<Arc<Row>>,
     /// `None` while the program hides the cursor or the view is scrolled away from it.
     pub cursor: Option<Cursor>,
+    /// Column and row where the program writes, also while it hides the cursor. `None` while the
+    /// view is scrolled away from it.
+    pub writes_at: Option<(u16, u16)>,
     pub scrollbar: Scrollbar,
     /// `None` while nothing is looked for.
     pub found: Option<Found>,

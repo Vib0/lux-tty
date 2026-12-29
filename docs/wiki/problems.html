@@ -59,9 +59,10 @@
 <p><strong>The server refuses my keys.</strong> At most five are offered. Set the key file in the host's settings.</p>
 <p><strong>An old switch or appliance does not connect.</strong> Turn on "Allow outdated encryption" under "More…" for that host.</p>
 <p><strong>I forgot the master password.</strong> It can't be recovered. "Forgotten?" starts an empty safe.</p>
+<p><strong>"No monitoring: too many sessions on this connection."</strong> The server limits what runs over one connection (<code>MaxSessions</code> in <code>sshd_config</code>, 10 by default). Lux tries again every minute.</p>
 <p><strong>The file list does not follow <code>cd</code>.</strong> Check "Files follow terminal folder" in Settings. It does not work inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code>, open the files with sudo.</p>
-<p><strong>No containers under my host.</strong> Your user needs the right to run <code>pvesh</code>, <code>podman ps</code> or <code>docker ps</code>. Lux does not use sudo.</p>
-<p><strong>An X11 program does not open.</strong> The server needs <code>xauth</code> and <code>X11Forwarding yes</code>, and "X11 forwarding" must be on for the host. Reconnect after changing it.</p>
+<p><strong>No containers under my host.</strong> Your user needs the right to run <code>pvesh</code>, <code>podman ps</code> or <code>docker ps</code>. For <a href="containers.html#containers-of-root">containers of root</a>, open the files as root.</p>
+<p><strong>An X11 program does not open.</strong> The server needs <code>xauth</code> and <code>X11Forwarding yes</code>, and "X11 forwarding" must be on for the host. Reconnect after changing it. On a Linux desktop with Wayland, the package <code>xwayland</code> must be installed. <a href="x11.html">More about Linux</a>.</p>
 <p><strong>A host shows a ring but works.</strong> The last connection failed (the next successful one clears it), or "Reachability check" is on. It only tries the port directly, and a firewall may answer differently.</p>
 <p><strong>The host list is empty after I edited <code>hosts.toml</code>.</strong> The file can't be parsed. Lux names the line if it can and does not overwrite the file.</p>
 <p><strong>Settings are lost after a crash or a manual edit.</strong> An unreadable settings file is renamed with <code>.bad</code> at the end.</p>

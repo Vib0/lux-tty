@@ -1,6 +1,6 @@
 [package]
 name = "tty-x11"
-description = "The X server that comes with Lux: unpacking, starting and reaching it. No UI, no network"
+description = "Where graphical programs show: the X server that comes with Lux, or the desktop's display. No UI, no network"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,14 +12,22 @@ tty-lang = { path = "../lang" }
 flate2 = "1"
 getrandom = "0.4"
 tar = { version = "0.4", default-features = false }
-tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+# Not on crates.io. Kept as it is: its licence, MPL-2.0, asks for the source of changed files.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["process", "thread"] }
+xwayland-satellite = { git = "https://github.com/Supreeeme/xwayland-satellite", rev = "b83eab900644e4c7c77982ce3d44cb490f0c5e1d" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_JobObjects", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[[test]]
+name = "wayland"
+harness = false

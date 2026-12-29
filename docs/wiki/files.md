@@ -4,11 +4,13 @@
 
 After connecting, the sidebar shows the files of the host or container. "Hosts" and "Files" above the list switch between them (Ctrl+Shift+O). "Show files on connect" in Settings turns this off.
 
+For a local terminal, press "Files". See [Local terminals](#local-terminals).
+
 - Upload: drop files on the list or a folder, or right click, "Upload…".
 - Right click a file for "Download…", "Copy path", "Rename…", "Permissions…" and "Delete…".
 - Sort by name, date or size.
 - Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.
-- The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. Use it after `sudo -i` or `su`.
+- The list follows `cd`, but not inside `tmux` or `screen`. The shield button opens the files as root through `sudo`. Use it after `sudo -i` or `su`. While they are open, [containers of root](containers.md#containers-of-root) are listed too.
 
 Below the files are the host's [sessions and containers](containers.md).
 
@@ -28,6 +30,20 @@ A replaced file keeps its owner and permissions. During the upload the old conte
 
 A new file over 256 KB is named `name.part` until complete. If the connection breaks, Lux tells you what was left and removes it when the terminal reconnects, provided the file is still the start of your upload.
 
+## Local terminals
+
+The files of PowerShell, Command Prompt, Git Bash, WSL and the shells on Mac and Linux open with "Files" above the list. They never open by themselves: each new local terminal starts with the hosts, whatever "Show files on connect" says.
+
+Listing, sorting, filter, editing, renaming and deleting work as for a host. Dropped files are copied. Deleted files do not go to the recycle bin or trash. Drives, your home folder and the folders other disks are mounted in can't be deleted or renamed, and deleting a folder leaves them as they are. There is no upload, download or `sudo`, and the `lux` command is not available. On Windows there are no "Permissions…" either.
+
+- Linux and Mac: the list follows `cd` in any shell.
+- PowerShell and Command Prompt: followed, also with a prompt of your own. Lux starts them so that they report their folder with each prompt. Your profile is not changed.
+- Git Bash and WSL: followed through the window title that Git Bash, Ubuntu and Debian set in Bash, or through OSC 7 or OSC 9;9.
+- Network folders (`\\server\share`) are not followed on Windows, and nothing is while `ssh` runs in PowerShell, Command Prompt or Git Bash.
+- In every other case the list stays where it is. Any folder can be typed above it.
+
+On Windows, "Up one folder" from a drive shows all drives. A WSL terminal shows the files of its distribution with their Linux paths. Lux reaches them through `\\wsl.localhost`.
+
 ## `lux` on the server
 
 `lux name` in a terminal opens the file in Lux's editor. `lux` alone shows the current folder. With "Files follow sudo" on, it opens files as root only from a root shell.
@@ -36,7 +52,7 @@ A new file over 256 KB is named `name.part` until complete. If the connection br
 
 Double click a text file of up to 2 MB. Open files are listed under the tabs of their server, and its tab shows a dot when something is unsaved. They stay open if the connection drops, and closing the server asks before unsaved changes are lost.
 
-Editor keys can be normal, [Vim or nano](shortcuts.md). Find and replace is included. Lux warns if the file changed on the server since you opened it.
+Editor keys can be normal, [Vim or nano](shortcuts.md). Find and replace is included. Lux warns if the file changed since you opened it.
 
 ### Earlier versions
 

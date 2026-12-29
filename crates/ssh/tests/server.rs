@@ -346,6 +346,8 @@ async fn a_short_script_gives_its_channel_back() {
     // With all channels in use it is refused, and what is open goes on.
     let _second = terminal().await.unwrap().0;
     assert!(connection.short_script("echo a\n", time).await.is_err());
+    let watch = connection.watch(None, "read -r x").await;
+    assert!(watch.is_err_and(|e| e.is_no_room()));
     say(&wire, "echo still$((40 + 2))\r");
     until(&mut wire, "still42").await;
 }
@@ -1189,7 +1191,7 @@ async fn a_failed_save_puts_the_old_file_back() {
         let Err(Error::Unsaved { why, now, left }) = save.await else {
             panic!("there is no room for it");
         };
-        assert!(why.ends_with("Server file unchanged"), "{why}");
+        assert!(why.ends_with("File unchanged"), "{why}");
         assert_eq!(left, None);
         assert_eq!(fs::read(disk.join("file")).unwrap(), old);
         assert_eq!(fs::read_dir(&disk).unwrap().count(), 1);
@@ -1360,6 +1362,31 @@ async fn sudo_opens_files_as_root() {
             .is_err()
     );
     assert!(files.read(&shadow, 1 << 20).await.is_ok());
+
+    // The same sudo looks for containers, again and again, and also while files are copied.
+    for _ in 0..3 {
+        let (said, read) = tokio::join!(files.look_as_root(), files.read(&shadow, 1 << 20));
+        let said = said.unwrap().unwrap();
+        assert!(tty_core::read_look(&said).is_some(), "{said}");
+        assert!(read.is_ok());
+    }
+    // Some given up halfway are not mixed up with the next.
+    for _ in 0..2 {
+        let halfway = tokio::time::timeout(Duration::from_millis(1), files.look_as_root());
+        assert!(halfway.await.is_err());
+    }
+    assert!(files.can_look_as_root());
+    let said = files.look_as_root().await.unwrap().unwrap();
+    assert!(tty_core::read_look(&said).is_some(), "{said}");
+    // After some more in a row there is no other, and the files stay.
+    for _ in 0..3 {
+        let halfway = tokio::time::timeout(Duration::from_millis(1), files.look_as_root());
+        assert!(halfway.await.is_err());
+    }
+    assert!(!files.can_look_as_root() && files.look_as_root().await.is_err());
+    assert!(files.read(&shadow, 1 << 20).await.is_ok());
+    let own = connection.files().await.unwrap();
+    assert_eq!(own.look_as_root().await.unwrap(), None);
 }
 
 fn account() -> Option<(String, &'static str)> {
@@ -1776,7 +1803,7 @@ impl Screen {
             .args(["add", "localhost/unix:0", "MIT-MAGIC-COOKIE-1", &hex])
             .status();
         let child = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-nolisten", "tcp", "-auth"])
+            .args(["-displayfd", "1", "-nolisten", "tcp", "-noreset", "-auth"])
             .arg(&auth)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1857,6 +1884,100 @@ async fn graphical_programs_reach_the_display_with_the_right_password_only() {
     let mut wire = connection.shell(SIZE).await.unwrap();
     say(&wire, "echo at=$DISPLAY=\r");
     until(&mut wire, "at==").await;
+}
+
+/// On a desktop's own display, which its other programs share.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn graphical_programs_stay_apart_on_a_shared_display() {
+    let Some(server) = Server::start("X11Forwarding yes\nX11DisplayOffset 60\nX11UseLocalhost yes")
+    else {
+        return;
+    };
+    let Some(screen) = Screen::start(server.dir.path()) else {
+        return;
+    };
+    let number = screen.socket.to_str().unwrap().rsplit('X').next().unwrap();
+    let number = format!(":{number}");
+    // For every address and every number.
+    let auth = server.at("desktop-auth");
+    let mut entry = b"\xff\xff\0\0\0\0\0\x12MIT-MAGIC-COOKIE-1\0\x10".to_vec();
+    entry.extend_from_slice(&COOKIE);
+    std::fs::write(&auth, entry).unwrap();
+    let desktop = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args).stderr(Stdio::null());
+        command.env("DISPLAY", &number).env("XAUTHORITY", &auth);
+        command
+    };
+    let mut own = desktop("xeyes", &["-title", "own-secret"]).spawn().unwrap();
+    let list = || {
+        let out = desktop("xwininfo", &["-root", "-tree"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let wait = async |title: &str, there: bool| {
+        for _ in 0..100 {
+            if list().contains(title) == there {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{title}: {}", list());
+    };
+    wait("own-secret", true).await;
+
+    let open = async || {
+        let shown = tty_x11::Server::at(&number, auth.clone(), server.at("x11"));
+        let display = Display::new(move || {
+            let shown = shown.clone();
+            async move {
+                let (stream, cookie) = shown.open().await?;
+                Ok((Box::new(stream) as Box<dyn Pipe>, cookie))
+            }
+        });
+        let route = vec![server.host("key")];
+        let ask = Person::default().ask();
+        let connection = Connection::open(route, server.at("known_hosts"), Some(display), ask);
+        let connection = Arc::new(connection.await.unwrap());
+        let wire = connection.shell(SIZE).await.unwrap();
+        (connection, wire)
+    };
+    let (one, mut first) = open().await;
+    let (_two, mut second) = open().await;
+
+    say(&first, "xeyes -title of-one & sleep 1; echo up=$?\r");
+    until(&mut first, "up=0").await;
+    wait("of-one", true).await;
+    // Its own window has a title there, and that of the desktop has none.
+    say(
+        &first,
+        "xwininfo -root -tree | grep -c of-one; echo own=$?\r",
+    );
+    until(&mut first, "1\r\nown=0").await;
+    say(
+        &first,
+        "xwininfo -root -tree | grep -c own-secret; echo other=$?\r",
+    );
+    until(&mut first, "0\r\nother=1").await;
+
+    // Another connection has to wait for the last program of this one.
+    say(&second, "xset q > /dev/null; echo tried=$?\r");
+    until(&mut second, "tried=1").await;
+    say(&first, "kill %1; wait; echo down=$?\r");
+    until(&mut first, "down=0").await;
+    say(
+        &second,
+        "xeyes -title of-two & sleep 1; xset q > /dev/null; echo tried=$?\r",
+    );
+    until(&mut second, "tried=0").await;
+    wait("of-two", true).await;
+    wait("of-one", false).await;
+    say(&first, "xset q > /dev/null; echo again=$?\r");
+    until(&mut first, "again=1").await;
+    drop((first, one));
+    assert!(list().contains("own-secret"));
+    let _ = own.kill();
+    let _ = own.wait();
 }
 
 #[tokio::test]

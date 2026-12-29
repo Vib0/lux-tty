@@ -40,13 +40,13 @@ Lux is an SSH terminal and session manager, built as a faster and simpler altern
 
 Free and MIT licensed. No paid edition, no account, no telemetry.
 
-\* Windows only for now
+\* RDP is Windows only, X11 Windows and Linux.
 
 ## Files
 
-The sidebar shows the server's files and follows `cd`. Drop files on it to upload, double click one to edit it. The
-shield opens the folder as root, through `sudo`. With "Files follow sudo" on, the list opens as root while the
-shell is root. `lux nginx.conf` in the terminal opens that file in Lux's editor.
+The sidebar shows the server's files, or those of a local shell, and follows `cd`. Drop files on it to upload,
+double click one to edit it. The shield opens the folder as root, through `sudo`. With "Files follow sudo" on, the
+list opens as root while the shell is root. `lux nginx.conf` in the terminal opens that file in Lux's editor.
 
 ![Two Lux windows: the files of a server beside its terminal, and a config file of that server in the editor](docs/shots/files.png)
 
@@ -85,12 +85,12 @@ Support for many customizable themes, transparency, custom background images, bl
 ## Also
 
 - RDP\* and VNC in tabs. VNC only through SSH.
-- X11\* programs from Linux servers, with an X server for each connection.
+- X11\* programs from Linux servers, kept apart from those of other servers.
 - Jump hosts, SSH certificates, port forwarding, SOCKS.
 - Signed updates inside the app on Windows and macOS.
 - Interface in English and [简体中文](README.zh-CN.md).
 
-\* RDP and X11 are Windows only for now.
+\* RDP is Windows only, X11 Windows and Linux.
 
 ## Coming from MobaXterm
 
@@ -132,7 +132,7 @@ Paste into a terminal ([read the script](https://github.com/Vib0/lux-tty/blob/ma
 curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-linux.sh | bash
 ```
 
-Or take the [`.deb` or `.tar.gz`](https://github.com/Vib0/lux-tty/releases/latest) and see [how](docs/wiki/linux.md). x86-64 only.
+Or take the [`.deb`, `.tar.gz` or AppImage](https://github.com/Vib0/lux-tty/releases/latest) and see [how](docs/wiki/linux.md). x86-64 only.
 
 [Keyboard shortcuts](docs/wiki/shortcuts.md) &nbsp;·&nbsp; [Not supported](docs/wiki/limits.md)
 

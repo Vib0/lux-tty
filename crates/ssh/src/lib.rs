@@ -1,15 +1,19 @@
 //! SSH connections: host keys, sign-in, shells and files.
 //!
+//! The files of this computer are here too, as [`Files::local`].
+//!
 //! One [`Connection`] signs in once and then carries any number of shells and [`Files`]. It
 //! stores no secret. Whatever it needs from the user it asks through [`Ask`].
 
 mod auth;
 mod connection;
+mod disk;
 mod files;
 mod forward;
 mod knock;
 mod known_hosts;
 mod place;
+mod root;
 mod sftp;
 mod talk;
 mod watch;
@@ -29,7 +33,7 @@ pub use zeroize::Zeroizing;
 
 pub use auth::SAVED_WRONG;
 pub use connection::{Connection, Passage};
-pub use files::{Entry, Files, Kind, Leftover, Progress, RemotePath, Replace, Stamp};
+pub use files::{Entry, Files, Kind, Leftover, Progress, RemotePath, Replace, Stamp, is_name_here};
 pub use forward::Tunnel;
 pub use knock::{Knock, knock};
 pub use known_hosts::forget;
@@ -186,6 +190,14 @@ pub enum Error {
     Ssh(russh::Error),
 }
 
+impl Error {
+    /// The server lets no more run over this connection, as with `MaxSessions` of sshd. Later there
+    /// may be room again.
+    pub fn is_no_room(&self) -> bool {
+        matches!(self, Error::Ssh(russh::Error::ChannelOpenFailure(_)))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -222,7 +234,7 @@ impl fmt::Display for Error {
             Error::Exists(names) => {
                 f.write_str(&tf!("Already there: {names}", names = names.join(", ")))
             }
-            Error::Changed => f.write_str(t("File changed on the server")),
+            Error::Changed => f.write_str(t("File changed on disk")),
             Error::Password => f.write_str(t("The password was not accepted")),
             Error::Files(reason) => f.write_str(t(reason)),
             Error::Partly { failed, .. } => match failed.as_slice() {

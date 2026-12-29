@@ -56,12 +56,13 @@
 <h1 id="files-and-editor">Files and editor</h1>
 <h2 id="files">Files</h2>
 <p>After connecting, the sidebar shows the files of the host or container. "Hosts" and "Files" above the list switch between them (Ctrl+Shift+O). "Show files on connect" in Settings turns this off.</p>
+<p>For a local terminal, press "Files". See <a href="#local-terminals">Local terminals</a>.</p>
 <ul>
 <li>Upload: drop files on the list or a folder, or right click, "Upload…".</li>
 <li>Right click a file for "Download…", "Copy path", "Rename…", "Permissions…" and "Delete…".</li>
 <li>Sort by name, date or size.</li>
 <li>Filter with the magnifier or Ctrl+F. Actions apply only to visible files. Escape clears the filter.</li>
-<li>The list follows <code>cd</code>, but not inside <code>tmux</code> or <code>screen</code>. The shield button opens the files as root through <code>sudo</code>. Use it after <code>sudo -i</code> or <code>su</code>.</li>
+<li>The list follows <code>cd</code>, but not inside <code>tmux</code> or <code>screen</code>. The shield button opens the files as root through <code>sudo</code>. Use it after <code>sudo -i</code> or <code>su</code>. While they are open, <a href="containers.html#containers-of-root">containers of root</a> are listed too.</li>
 </ul>
 <p>Below the files are the host's <a href="containers.html">sessions and containers</a>.</p>
 <h3 id="files-follow-sudo">Files follow sudo</h3>
@@ -77,11 +78,22 @@
 </ul>
 <p>A replaced file keeps its owner and permissions. During the upload the old content is kept as <code>name.bak</code> and restored if the upload fails.</p>
 <p>A new file over 256 KB is named <code>name.part</code> until complete. If the connection breaks, Lux tells you what was left and removes it when the terminal reconnects, provided the file is still the start of your upload.</p>
+<h2 id="local-terminals">Local terminals</h2>
+<p>The files of PowerShell, Command Prompt, Git Bash, WSL and the shells on Mac and Linux open with "Files" above the list. They never open by themselves: each new local terminal starts with the hosts, whatever "Show files on connect" says.</p>
+<p>Listing, sorting, filter, editing, renaming and deleting work as for a host. Dropped files are copied. Deleted files do not go to the recycle bin or trash. Drives, your home folder and the folders other disks are mounted in can't be deleted or renamed, and deleting a folder leaves them as they are. There is no upload, download or <code>sudo</code>, and the <code>lux</code> command is not available. On Windows there are no "Permissions…" either.</p>
+<ul>
+<li>Linux and Mac: the list follows <code>cd</code> in any shell.</li>
+<li>PowerShell and Command Prompt: followed, also with a prompt of your own. Lux starts them so that they report their folder with each prompt. Your profile is not changed.</li>
+<li>Git Bash and WSL: followed through the window title that Git Bash, Ubuntu and Debian set in Bash, or through OSC 7 or OSC 9;9.</li>
+<li>Network folders (<code>\\server\share</code>) are not followed on Windows, and nothing is while <code>ssh</code> runs in PowerShell, Command Prompt or Git Bash.</li>
+<li>In every other case the list stays where it is. Any folder can be typed above it.</li>
+</ul>
+<p>On Windows, "Up one folder" from a drive shows all drives. A WSL terminal shows the files of its distribution with their Linux paths. Lux reaches them through <code>\\wsl.localhost</code>.</p>
 <h2 id="lux-on-the-server"><code>lux</code> on the server</h2>
 <p><code>lux name</code> in a terminal opens the file in Lux's editor. <code>lux</code> alone shows the current folder. With "Files follow sudo" on, it opens files as root only from a root shell.</p>
 <h2 id="editor">Editor</h2>
 <p>Double click a text file of up to 2 MB. Open files are listed under the tabs of their server, and its tab shows a dot when something is unsaved. They stay open if the connection drops, and closing the server asks before unsaved changes are lost.</p>
-<p>Editor keys can be normal, <a href="shortcuts.html">Vim or nano</a>. Find and replace is included. Lux warns if the file changed on the server since you opened it.</p>
+<p>Editor keys can be normal, <a href="shortcuts.html">Vim or nano</a>. Find and replace is included. Lux warns if the file changed since you opened it.</p>
 <h3 id="earlier-versions">Earlier versions</h3>
 <p>The clock above the text lists the versions your saves replaced. Restore one or save it to your PC. "Earlier file versions…" (Ctrl+Shift+P) lists all files.</p>
 <p>Versions are kept in memory only (20 per file, 32 MB in total) and are gone when Lux closes. To keep <code>name.bak</code> on the server, turn on "Keep .bak on save" in Settings.</p>

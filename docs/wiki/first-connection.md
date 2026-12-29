@@ -8,6 +8,8 @@ Type `me@server` or `me@server:2222` into the search above the host list and pre
 
 Press Ctrl+Shift+N, or right click the host list and choose "New host…". Only the address is required. Kind is SSH, Remote Desktop or VNC. Double click the host to connect.
 
+After you save an SSH host, Lux signs in once without a terminal to list its [containers and VMs](containers.md). If it has a question, a card at the bottom right says so. Press "Continue" to answer. "Detect when a host is added" in Settings turns this off.
+
 ## The server's key
 
 Lux shows the key of an unknown server before anything is sent. Verify it if you can. Keys are stored in `~/.ssh/known_hosts`, shared with OpenSSH.

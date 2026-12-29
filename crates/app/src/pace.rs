@@ -160,6 +160,11 @@ impl Pace {
         self.lists = lists;
     }
 
+    /// Root has a list, beside the user's.
+    pub fn saw_root(&mut self) {
+        self.lists = Lists::Some;
+    }
+
     fn worked(&mut self) {
         (self.busy, self.alone_until, self.fails) = (false, None, 0);
     }

@@ -6,7 +6,7 @@
 //! before it goes into the only other commands there are, [`Guest::command`] and
 //! [`MuxSession::command`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,9 +48,27 @@ PATH="$PATH:$HOME/.local/bin"
 if have herdr; then
   part herdr $limit herdr session list --json
 fi
-echo "==done"
-} </dev/null 2>/dev/null
 "#
+    };
+}
+
+/// Needs `store`, where Podman keeps the containers of whoever asks.
+macro_rules! containers {
+    () => {
+        r#"list="{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}"
+if have podman && may Podman && [ -d "$store" ]; then
+  part podman $limit podman ps -a --format "$list"
+fi
+if have docker && may Docker && ! $limit docker --version 2>/dev/null | grep -qi podman; then
+  part docker $limit docker ps -a --format "$list"
+fi
+"#
+    };
+}
+
+macro_rules! end {
+    () => {
+        "echo \"==done\"\n} </dev/null 2>/dev/null\n"
     };
 }
 
@@ -73,19 +91,43 @@ if have pvesh && have pct && may Proxmox; then
 fi
 store="${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage"
 [ "$(id -u)" = 0 ] && store=/var/lib/containers
-list='{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}'
-if have podman && may Podman && [ -d "$store" ]; then
-  part podman $limit podman ps -a --format "$list"
-fi
-if have docker && may Docker && ! docker --version 2>/dev/null | grep -qi podman; then
-  part docker $limit docker ps -a --format "$list"
-fi"#,
-    sessions!()
+"#,
+    containers!(),
+    sessions!(),
+    end!()
 );
 
 /// Only the part of [`LOOK`] that lists sessions. It costs the host little, so it can run often.
 /// For [`read_sessions`].
-pub const LOOK_AT_SESSIONS: &str = concat!(begin!("3"), sessions!());
+pub const LOOK_AT_SESSIONS: &str = concat!(begin!("3"), sessions!(), end!());
+
+/// The containers of [`LOOK`] alone, for a shell of root that reads it from a pipe, in
+/// surroundings that are root's own. For [`Finds::put_root`].
+///
+/// It runs beside that shell, which goes on reading. So when the pipe ends, or another look
+/// begins, the shell can end what still runs, but only its own child, and not another program that
+/// got its number. Podman is left alone without containers, as it would set up its storage. `n`
+/// is a number that the answer begins with.
+pub const LOOK_AS_ROOT: &str = concat!(
+    r#"stop() { grep -qsx "PPid:.$$" "/proc/$job/status" && kill "$job"; }
+trap stop EXIT
+stop; wait
+"#,
+    begin!("10"),
+    r#"trap '[ "$p" ] && { kill -- "-$p" "$p"; sleep 1; kill -KILL -- "-$p" "$p"; }; exit' TERM
+part() { echo; echo "==$1"; shift; "$@" & p=$!; wait "$p"; code=$?; p=; echo; echo "==end $code"; }
+if have timeout; then
+  limit="timeout -s KILL 10"
+  timeout -k 2 8 true && limit="timeout -k 2 8"
+fi
+cd /
+may() { :; }
+store=
+for f in /var/lib/containers/storage/*-containers/containers.json; do [ -e "$f" ] && store=${f%/*}; done
+"#,
+    containers!(),
+    "echo \"==done $n\"\n} </dev/null 2>/dev/null &\njob=$!\n"
+);
 
 /// [`LOOK`] without the programs in `skip`, by the names in [`Found::refused`].
 pub fn look_without(skip: &[String]) -> String {
@@ -222,7 +264,7 @@ fn herdr_sessions(json: &str) -> Option<Vec<MuxSession>> {
     Some(list?.iter().filter_map(session).collect())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GuestKind {
     /// A Proxmox container.
@@ -243,6 +285,9 @@ pub struct Guest {
     pub about: String,
     #[serde(default)]
     pub running: bool,
+    /// Only root sees it, so its host is told with sudo what to do with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub root: bool,
     /// The cluster node it is on, when that is not the host that was asked.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node: String,
@@ -268,9 +313,11 @@ impl Guest {
         self.reach()?;
         let name = &self.name;
         let id = &self.id;
+        // If sudo wants a password, it asks in that terminal.
+        let sudo = if self.root { "sudo " } else { "" };
         let inside = |program: &str| {
             format!(
-                "{program} exec -it -e TERM=xterm-256color -e {MARK}={mark} {id} \
+                "{sudo}{program} exec -it -e TERM=xterm-256color -e {MARK}={mark} {id} \
                  /bin/sh -c 'command -v bash >/dev/null 2>&1 && exec bash; exec sh'"
             )
         };
@@ -291,9 +338,10 @@ impl Guest {
     }
 
     /// What goes before a command so that it runs in here, for its files. `None` for a virtual
-    /// machine, which its host can't look into.
+    /// machine, which its host can't look into, and for a container of root: each command would
+    /// need a sudo of its own.
     pub fn inside(&self) -> Option<String> {
-        self.reach().ok()?;
+        self.reach().ok().filter(|()| !self.root)?;
         let id = &self.id;
         match self.kind {
             // Its input is not a terminal, so the bytes go through as they are.
@@ -307,7 +355,7 @@ impl Guest {
     /// The same as the container's root, where its commands may run as someone else. In a Proxmox
     /// container they are root's already.
     pub fn inside_as_root(&self) -> Option<String> {
-        self.reach().ok()?;
+        self.reach().ok().filter(|()| !self.root)?;
         let id = &self.id;
         match self.kind {
             GuestKind::Lxc | GuestKind::Vm => None,
@@ -357,12 +405,27 @@ pub struct Found {
     silent: Vec<GuestKind>,
     #[serde(skip)]
     silent_sessions: Vec<Mux>,
+    /// Root was asked since its files were opened, so what runs there is known.
+    #[serde(skip)]
+    pub fresh_root: bool,
     /// Looked up since the app started, so what is running is known.
     #[serde(skip)]
     pub fresh: bool,
     /// The same for the sessions, which are looked at more often.
     #[serde(skip)]
     pub fresh_sessions: bool,
+}
+
+impl Found {
+    /// What the user sees too stays the user's, as that takes no sudo.
+    fn settle(&mut self) {
+        let users = self.guests.iter().filter(|g| !g.root);
+        let users: HashSet<_> = users.map(|g| (g.kind, g.id.clone())).collect();
+        self.guests
+            .retain(|g| !g.root || !users.contains(&(g.kind, g.id.clone())));
+        self.guests.sort_by_key(order);
+        self.guests.truncate(MOST);
+    }
 }
 
 /// What [`LOOK_AT_SESSIONS`] brought.
@@ -456,11 +519,12 @@ impl Finds {
         let before = self.of(host).cloned();
         if let Some(before) = &before {
             found.closed = before.closed;
+            found.fresh_root = before.fresh_root;
             let kept = before.guests.iter();
-            let kept = kept.filter(|g| found.silent.contains(&g.kind));
+            let kept = kept.filter(|g| g.root || found.silent.contains(&g.kind));
             let kept: Vec<_> = kept.cloned().collect();
             found.guests.extend(kept);
-            found.guests.sort_by_key(order);
+            found.settle();
             let mut sessions = Sessions {
                 list: std::mem::take(&mut found.sessions),
                 has_program: true,
@@ -486,6 +550,28 @@ impl Finds {
         self.forget(host.id);
         self.hosts.push(found);
         news
+    }
+
+    /// Keeps what an answer to [`LOOK_AS_ROOT`] says of `host`, beside what its user sees. Without
+    /// one, it is only no longer known what of that runs. True when that is news worth saving.
+    pub fn put_root(&mut self, host: &Host, text: Option<&str>) -> bool {
+        let target = host.target();
+        let mut hosts = self.hosts.iter_mut();
+        let Some(found) = hosts.find(|f| f.host == host.id && f.target == target) else {
+            return false;
+        };
+        let root = text.and_then(read_look);
+        found.fresh_root = root.is_some();
+        let Some(root) = root else { return false };
+        let before = found.guests.clone();
+        let silent = root.silent;
+        found.guests.retain(|g| !g.root || silent.contains(&g.kind));
+        let containers = root.guests.into_iter().filter(|g| !g.is_proxmox());
+        let containers = containers.map(|g| Guest { root: true, ..g });
+        found.guests.extend(containers);
+        found.listed |= root.listed;
+        found.settle();
+        found.guests != before
     }
 
     /// Keeps the sessions found on `host`, and leaves all else as it is. True when that is news
@@ -515,6 +601,14 @@ impl Finds {
     pub fn toggle(&mut self, id: HostId) {
         for found in self.hosts.iter_mut().filter(|f| f.host == id) {
             found.closed = !found.closed;
+        }
+    }
+
+    /// Keeps what was found when it turns out who has signed in to a host.
+    pub fn follow(&mut self, from: &Host, to: &Host) {
+        let mut hosts = self.hosts.iter_mut();
+        if let Some(found) = hosts.find(|f| f.host == from.id && f.target == from.target()) {
+            found.target = to.target();
         }
     }
 
@@ -636,8 +730,7 @@ pub fn read_look(text: &str) -> Option<Found> {
         found.system_name = format!("Proxmox VE {proxmox} on {}", found.system_name);
         found.system = format!("Proxmox {proxmox}");
     }
-    found.guests.sort_by_key(order);
-    found.guests.truncate(MOST);
+    found.settle();
     sessions.settle();
     found.sessions = sessions.list;
     found.silent_sessions = sessions.silent;
@@ -646,13 +739,13 @@ pub fn read_look(text: &str) -> Option<Found> {
 }
 
 /// Proxmox guests by number, as Proxmox lists them, then containers by name.
-fn order(guest: &Guest) -> (bool, u64, GuestKind, String) {
+fn order(guest: &Guest) -> (bool, u64, GuestKind, bool, String) {
     let number = match guest.is_proxmox() {
         true => guest.id.parse().unwrap_or(u64::MAX),
         false => 0,
     };
     let name = guest.name.to_lowercase();
-    (!guest.is_proxmox(), number, guest.kind, name)
+    (!guest.is_proxmox(), number, guest.kind, guest.root, name)
 }
 
 /// The short and the full name of a system, from its `os-release`.
@@ -700,6 +793,7 @@ fn proxmox_guests(json: &str, here: &str) -> Vec<Guest> {
             kind,
             name: named(word("name"), &id),
             about: String::new(),
+            root: false,
             running: word("status") == "running",
             node: if node == here { String::new() } else { node },
             serial: false,
@@ -754,6 +848,7 @@ fn containers(kind: GuestKind, lines: &[&str]) -> Vec<Guest> {
             kind,
             name: named(names.split(',').next().unwrap_or(""), id),
             about: clean(image),
+            root: false,
             running: status.starts_with("Up") && !status.contains("Paused"),
             node: String::new(),
             serial: false,

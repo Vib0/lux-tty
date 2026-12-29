@@ -39,6 +39,9 @@ const ADD_ROOM: f32 = 28.0 + 24.0 + 2.0 * TAB_GAP;
 
 pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     cx.press_on_return();
+    let size = s.settings.interface_scale();
+    cx.zoom(size);
+    cx.titlebar_height(crate::look::BAR * size);
     let dark = match s.settings.appearance {
         Appearance::System => cx.system_dark(),
         Appearance::Light => false,
@@ -118,6 +121,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     crate::peek::view(s, &mut layer);
     menus::view(s, &mut layer);
     palette::view(s, &mut layer);
+    layer.extend(crate::visits::card(s, l));
     dialogs::view(s, &mut layer);
     layer.extend(s.notice.as_deref().map(|n| notice(l, n)));
     let behind = (MAC && s.themes.glass).then(|| {

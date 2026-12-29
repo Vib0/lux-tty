@@ -314,7 +314,8 @@ impl Window {
             let (bytes, stamp) = match result {
                 Ok((bytes, stamp)) => (bytes, Some(stamp)),
                 Err(e) => {
-                    let rights = !root && e.is_denied();
+                    let local = s.panes.get(&from).is_some_and(Pane::is_local);
+                    let rights = !root && !local && e.is_denied();
                     let hint = if rights {
                         t(". Use the shield button to open as root")
                     } else {
@@ -324,7 +325,11 @@ impl Window {
                 }
             };
             let Some((form, content)) = Form::read(bytes) else {
-                return s.say(tf!("{name} is not a text file. Download it instead", name));
+                let local = s.panes.get(&from).is_some_and(Pane::is_local);
+                return s.say(match local {
+                    true => tf!("{name} is not a text file", name),
+                    false => tf!("{name} is not a text file. Download it instead", name),
+                });
             };
             // Asked for twice before it was there.
             if let Some(id) = s.open_in(from, &path, root) {
@@ -373,7 +378,7 @@ impl Window {
             editor.search();
             let name = editor.path.name();
             s.versions.keep(place, host, old.0, &old.1);
-            s.say(tf!("{name} changed on the server. Reloaded", name));
+            s.say(tf!("{name} changed on disk. Reloaded", name));
         });
     }
 

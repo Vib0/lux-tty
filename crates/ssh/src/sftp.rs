@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::runtime::Handle as Runtime;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::root::Looks;
 use crate::way::Meta;
 use crate::{Error, RemotePath};
 
@@ -51,9 +52,39 @@ pub struct Sftp {
     can_sync: bool,
     reads: Arc<Semaphore>,
     writes: Arc<Semaphore>,
+    /// Only beside root's files.
+    looks: Option<Looks>,
 }
 
 impl Sftp {
+    pub fn with(self, looks: Looks) -> Sftp {
+        let looks = Some(looks);
+        Sftp { looks, ..self }
+    }
+
+    pub fn can_look_as_root(&self) -> bool {
+        self.looks.as_ref().is_some_and(Looks::can_look)
+    }
+
+    /// What [`tty_core::LOOK_AS_ROOT`] prints now, if these are root's files.
+    pub async fn look_as_root(&self) -> Result<Option<String>, Error> {
+        match &self.looks {
+            Some(looks) => looks.look(self).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Writes a short text, in one piece, to something that is there and takes them one after another.
+    pub async fn append(&self, path: &RemotePath, bytes: &[u8]) -> Result<(), Error> {
+        let how = OpenFlags::WRITE | OpenFlags::APPEND;
+        let opened = self.raw.open(&path.0, how, FileAttributes::empty()).await?;
+        let open = Open::new(self, opened.handle);
+        self.raw
+            .write(open.handle.clone(), 0, bytes.to_vec())
+            .await?;
+        Ok(())
+    }
+
     /// Also returns the folder it starts in.
     pub async fn new<S>(stream: S) -> Result<(Sftp, RemotePath), Error>
     where
@@ -82,6 +113,7 @@ impl Sftp {
             can_sync: can(FSYNC),
             reads: Arc::new(Semaphore::new(READS)),
             writes: Arc::new(Semaphore::new(WRITES)),
+            looks: None,
         };
         Ok((sftp, home))
     }

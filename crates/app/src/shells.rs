@@ -78,6 +78,7 @@ impl Window {
         // Those two name shells by their place in the list. Example pictures have shells of their own.
         if !cfg!(feature = "demo") && self.menu.is_none() && self.palette.is_none() {
             self.shells = local_shells();
+            self.drop_gone_picks();
         }
     }
 

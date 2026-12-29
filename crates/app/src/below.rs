@@ -62,7 +62,7 @@ fn rows(s: &Window, host: &Host) -> Vec<Row> {
     let guests = guests.into_iter().map(|guest| Row::Guest {
         id: GuestId::new(host.id, guest),
         guest: guest.clone(),
-        fresh: found.fresh,
+        fresh: s.is_fresh(host, found, guest),
         depth: 1,
     });
     let mut out = Vec::new();
@@ -84,6 +84,13 @@ fn rows(s: &Window, host: &Host) -> Vec<Row> {
     let closed = s.settings.containers_closed;
     group(Part::Containers, name, closed, guests.collect());
     out
+}
+
+/// The lines in sight, or that would be with more room.
+pub fn lines(s: &Window) -> Vec<Row> {
+    let pane = s.files_pane().and_then(|id| s.panes.get(&id));
+    pane.and_then(|p| p.host())
+        .map_or_else(Vec::new, |host| rows(s, host))
 }
 
 /// Those that run, and then the others if there is room for that.
@@ -138,16 +145,18 @@ impl Window {
         };
         *closed = !*closed;
         self.save_settings();
+        self.drop_gone_picks();
     }
 
     pub fn below_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        let host = self.files_pane().and_then(|id| self.panes.get(&id)?.host());
-        let rows = host.map_or_else(Vec::new, |host| rows(self, host));
-        let cursor = self.sidebar.picks.cursor();
+        self.drop_gone_picks();
+        let rows = lines(self);
+        let cursor = self.sidebar.below.cursor();
         let at = rows.iter().position(|row| Some(&row.selects()) == cursor);
-        let step = match event.key {
-            Key::Up => at.map_or(0, |at| at.saturating_sub(1)),
-            Key::Down => at.map_or(0, |at| (at + 1).min(rows.len().saturating_sub(1))),
+        if self.step_key(&rows, at, event, tx) {
+            return true;
+        }
+        match event.key {
             Key::Enter | Key::Left | Key::Right => {
                 match (at.map(|at| &rows[at]), &event.key) {
                     (Some(Row::Part { part, open, .. }), key)
@@ -155,24 +164,20 @@ impl Window {
                     {
                         self.fold_part(*part);
                     }
-                    (Some(Row::Mux { id, .. }), Key::Enter) => self.open_mux_session(id, tx),
-                    (Some(Row::Guest { id, .. }), Key::Enter) => self.open_guest(id, tx),
+                    (Some(row), Key::Enter) if row.selects().opens() => {
+                        self.open_line(&row.selects(), tx);
+                    }
                     (Some(Row::Mux { .. }), Key::Left) => {
-                        self.sidebar.picks.only(Selected::Part(Part::Sessions));
+                        self.sidebar.below.only(Selected::Part(Part::Sessions));
                     }
                     (Some(Row::Guest { .. }), Key::Left) => {
-                        self.sidebar.picks.only(Selected::Part(Part::Containers));
+                        self.sidebar.below.only(Selected::Part(Part::Containers));
                     }
                     _ => {}
                 }
-                return true;
+                true
             }
-            _ => return false,
-        };
-        if let Some(row) = rows.get(step) {
-            self.sidebar.picks.only(row.selects());
-            tx.scroll_into_view(row.key());
+            _ => false,
         }
-        true
     }
 }
