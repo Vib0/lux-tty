@@ -159,6 +159,32 @@ fn pty_size(size: Size) -> PtySize {
     }
 }
 
+/// Has PowerShell say its folder (OSC 9;9) before each prompt, whatever the user's own prompt
+/// looks like. Windows doesn't know that folder. The own prompt comes first, because it may show
+/// how the last command ended.
+#[cfg_attr(not(windows), allow(dead_code))]
+const POWERSHELL: &str = "$global:LuxPrompt = $function:prompt; function global:prompt { \
+    & $global:LuxPrompt; $at = $executionContext.SessionState.Path.CurrentLocation; \
+    if ($at.Provider.Name -eq 'FileSystem') { \
+    Write-Host -NoNewline ([char]27 + ']9;9;' + $at.ProviderPath + [char]27 + '\\') } }";
+
+/// Lets a shell of Windows say where it is, for the files. Only one that starts as usual.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn say_folder(shell: &Shell, command: &mut CommandBuilder) {
+    let name = shell.program.file_stem().unwrap_or_default();
+    let usual = shell.args.is_empty() || shell.args == ["-NoLogo"];
+    match name.to_string_lossy().to_lowercase().as_str() {
+        "powershell" | "pwsh" if usual => {
+            command.args(["-NoExit", "-Command", POWERSHELL]);
+        }
+        "cmd" if usual => {
+            let own = std::env::var("PROMPT").unwrap_or("$P$G".into());
+            command.env("PROMPT", format!(r"$E]9;9;$P$E\{own}"));
+        }
+        _ => {}
+    }
+}
+
 /// Starts `shell` in the user's home folder.
 pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     let pair = native_pty_system()
@@ -166,6 +192,8 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
         .map_err(io::Error::other)?;
     let mut command = CommandBuilder::new(&shell.program);
     command.args(&shell.args);
+    #[cfg(windows)]
+    say_folder(shell, &mut command);
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     // A Mac tells programs from the Dock nothing about the language, and shells take text for ASCII.

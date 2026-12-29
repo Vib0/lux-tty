@@ -83,7 +83,7 @@
 <p>Listing, sorting, filter, editing, renaming and deleting work as for a host. Dropped files are copied. Deleted files do not go to the recycle bin or trash. Drives, your home folder and the folders other disks are mounted in can't be deleted or renamed, and deleting a folder leaves them as they are. There is no upload, download or <code>sudo</code>, and the <code>lux</code> command is not available. On Windows there are no "Permissions…" either.</p>
 <ul>
 <li>Linux and Mac: the list follows <code>cd</code> in any shell.</li>
-<li>PowerShell and Command Prompt: followed while the prompt is the usual one, such as <code>PS C:\Users&gt;</code>. With a prompt of your own, let it report the folder with OSC 7 or OSC 9;9, as for Windows Terminal.</li>
+<li>PowerShell and Command Prompt: followed, also with a prompt of your own. Lux starts them so that they report their folder with each prompt. Your profile is not changed.</li>
 <li>Git Bash and WSL: followed through the window title that Git Bash, Ubuntu and Debian set in Bash, or through OSC 7 or OSC 9;9.</li>
 <li>Network folders (<code>\\server\share</code>) are not followed on Windows, and nothing is while <code>ssh</code> runs in PowerShell, Command Prompt or Git Bash.</li>
 <li>In every other case the list stays where it is. Any folder can be typed above it.</li>

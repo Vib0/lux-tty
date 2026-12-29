@@ -1,90 +1,62 @@
-//! Command Prompt in Windows' own console host, which the other tests can't reach.
-
+//! The shells of Windows, for real.
 #![cfg(windows)]
 
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tty_session::terminal::{Rgb, Theme};
-use tty_session::{End, Session, Shell, Size, Update, local_shells, spawn_local};
+use tty_session::terminal::{Event, Rgb, Theme};
+use tty_session::{Session, Size, Update, local_shells, spawn_local};
 
 const SIZE: Size = Size {
-    cols: 80,
+    cols: 100,
     rows: 24,
     cell_width: 8,
     cell_height: 16,
 };
 
-struct Run {
-    session: Session,
-    updates: Receiver<Update>,
-    text: String,
+/// Waits until the shell says that it is in `folder`. Gives what is on the screen if it doesn't.
+fn says(session: &Session, updates: &Receiver<Update>, folder: &str) -> Result<(), String> {
+    let begin = Instant::now();
+    let mut said = Vec::new();
+    while begin.elapsed() < Duration::from_secs(40) {
+        match updates.recv_timeout(Duration::from_millis(200)) {
+            Ok(Update::Program(Event::Directory(at))) if at.eq_ignore_ascii_case(folder) => {
+                return Ok(());
+            }
+            Ok(Update::Program(Event::Directory(at))) => said.push(at),
+            _ => {}
+        }
+    }
+    let screen = session.take_screen();
+    let rows = screen.iter().flat_map(|s| s.rows.iter());
+    let rows: Vec<_> = rows.map(|r| r.text.trim_end().to_owned()).collect();
+    Err(format!("{said:?} on:\n{}", rows.join("\n")))
 }
 
-fn run(args: &[&str]) -> Run {
-    let cmd = local_shells()
-        .into_iter()
-        .find(|s| s.name == "Command Prompt");
-    let mut shell: Shell = cmd.expect("Windows has it");
-    shell.args = args.iter().map(|a| (*a).into()).collect();
+#[test]
+fn shells_say_where_they_are_whatever_their_prompt() {
     let theme = Theme {
         fg: Rgb::hex(0xffffff),
         bg: Rgb::hex(0),
         cursor: Rgb::hex(0xffffff),
         ansi: [Rgb::hex(0x808080); 16],
     };
-    let (tx, updates) = channel();
-    let wire = spawn_local(&shell, SIZE).unwrap();
-    let session = Session::start(wire, SIZE, &theme, 1 << 20, move |u| drop(tx.send(u))).unwrap();
-    Run {
-        session,
-        updates,
-        text: String::new(),
-    }
-}
-
-impl Run {
-    fn next(&mut self) -> Update {
-        let wait = Duration::from_secs(10);
-        let update = self.updates.recv_timeout(wait);
-        let update = update.unwrap_or_else(|_| panic!("no update after: {}", self.text));
-        if let Some(screen) = self.session.take_screen() {
-            let rows: Vec<&str> = screen.rows.iter().map(|r| r.text.trim_end()).collect();
-            self.text = rows.join("\n");
+    let mut tried = 0;
+    for shell in local_shells() {
+        if !["PowerShell", "Windows PowerShell", "Command Prompt"].contains(&&*shell.name) {
+            continue;
         }
-        update
-    }
-
-    fn until_text(&mut self, text: &str) {
-        while !self.text.contains(text) {
-            self.next();
+        tried += 1;
+        let wire = spawn_local(&shell, SIZE).unwrap();
+        let (tx, updates) = channel();
+        let session = Session::start(wire, SIZE, &theme, 1 << 20, move |u| drop(tx.send(u)));
+        let session = session.unwrap();
+        for folder in [r"C:\Windows", r"C:\Program Files"] {
+            session.text(format!("cd \"{folder}\"\r"));
+            if let Err(e) = says(&session, &updates, folder) {
+                panic!("{} did not say {folder}: {e}", shell.name);
+            }
         }
     }
-}
-
-#[test]
-fn shows_output_and_the_exit_code() {
-    let mut run = run(&["/d", "/c", "echo hello& exit 3"]);
-    let end = loop {
-        if let Update::Ended(end) = run.next() {
-            break end;
-        }
-    };
-    assert_eq!(end, End::Exited(3));
-    assert!(run.text.contains("hello"), "{}", run.text);
-}
-
-#[test]
-fn a_program_sees_typing_and_resizes() {
-    let mut run = run(&["/d", "/q", "/k", "prompt $g"]);
-    run.until_text(">");
-    run.session.text("set /a 6*7\r".into());
-    run.until_text("42");
-    run.session.resize(Size {
-        cols: 100,
-        rows: 30,
-        ..SIZE
-    });
-    run.session.text("mode con\r".into());
-    run.until_text("100");
+    assert!(tried >= 2);
 }

@@ -37,7 +37,7 @@ The files of PowerShell, Command Prompt, Git Bash, WSL and the shells on Mac and
 Listing, sorting, filter, editing, renaming and deleting work as for a host. Dropped files are copied. Deleted files do not go to the recycle bin or trash. Drives, your home folder and the folders other disks are mounted in can't be deleted or renamed, and deleting a folder leaves them as they are. There is no upload, download or `sudo`, and the `lux` command is not available. On Windows there are no "Permissions…" either.
 
 - Linux and Mac: the list follows `cd` in any shell.
-- PowerShell and Command Prompt: followed while the prompt is the usual one, such as `PS C:\Users>`. With a prompt of your own, let it report the folder with OSC 7 or OSC 9;9, as for Windows Terminal.
+- PowerShell and Command Prompt: followed, also with a prompt of your own. Lux starts them so that they report their folder with each prompt. Your profile is not changed.
 - Git Bash and WSL: followed through the window title that Git Bash, Ubuntu and Debian set in Bash, or through OSC 7 or OSC 9;9.
 - Network folders (`\\server\share`) are not followed on Windows, and nothing is while `ssh` runs in PowerShell, Command Prompt or Git Bash.
 - In every other case the list stays where it is. Any folder can be typed above it.
