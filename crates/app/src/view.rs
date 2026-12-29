@@ -1,6 +1,9 @@
 //! The window: hosts on the left, tabs along the top, the tab's panes below.
 
-use rune::{Cursor, Curve, Cx, Easing, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{
+    Cursor, Curve, Cx, Easing, El, Icon, PointerButton, PressActivation, TextStyle, Tx, col, el,
+    icon, row, text,
+};
 use rune_kit::{ScrollBar as _, ScrollBarStyle};
 use tty_core::{Appearance, NAME};
 use tty_lang::{t, tf};
@@ -145,12 +148,26 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         false => window,
     };
     // Only the outermost element hears of it.
-    rune_kit::root(window, layer).on_window_focus(|s: &mut Window, front, tx| {
-        if front {
-            s.look_at_files(tx);
-            s.look_in_sight();
-        }
-    })
+    rune_kit::root(window, layer)
+        .on_window_focus(|s: &mut Window, front, tx| {
+            s.left |= !front;
+            if front {
+                s.look_at_files(tx);
+                s.look_in_sight();
+                s.back_to_pane(tx);
+            }
+        })
+        // The click that brings the window back lands after that, and may take the keyboard again.
+        .on_any_press(|s: &mut Window, button, _, tx| {
+            // The first press since the window was left, unless it is known not to be what brought
+            // it back.
+            let back = std::mem::take(&mut s.left)
+                && tx.press_activation() != Some(PressActivation::Ordinary);
+            if back && button == PointerButton::Primary {
+                // Once the press has moved the keyboard, to see where it went.
+                s.link.app.update(|s: &mut Window, tx| s.back_to_pane(tx));
+            }
+        })
 }
 
 pub fn icon_button(l: &Look, key: impl Into<String>, symbol: &'static Icon, help: &str) -> El {

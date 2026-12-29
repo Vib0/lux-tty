@@ -791,6 +791,24 @@ mod tests {
             self.run.frame(0.02);
         }
 
+        /// Whether the terminal in front has the keyboard.
+        fn in_terminal(&self) -> bool {
+            let s = &self.run.state;
+            s.typing.is_some() && s.typing == s.focused()
+        }
+
+        /// Low in the list of hosts, where there is no line.
+        fn click_in_the_list(&mut self) {
+            let all = self.run.elements();
+            let list = all
+                .iter()
+                .find(|e| e.key.as_deref() == Some(crate::sidebar::LIST));
+            let [x, y, w, h] = list.unwrap().rect;
+            self.run.pointer_down(x + w / 2.0, y + h - 20.0);
+            self.run.pointer_up(x + w / 2.0, y + h - 20.0);
+            self.wait(100);
+        }
+
         /// One with a terminal on the first host, which has the keyboard.
         fn with_terminal() -> Option<Desk> {
             let mut desk = Desk::new()?;
@@ -874,6 +892,39 @@ mod tests {
             let screen = s.panes.values().find_map(|p| p.screen.as_ref());
             screen.is_some_and(|s| s.rows.iter().any(|r| r.text.contains("typed")))
         });
+    }
+
+    #[test]
+    fn coming_back_to_the_window_gives_the_terminal_the_keyboard() {
+        let Some(mut desk) = Desk::with_terminal() else {
+            return;
+        };
+        desk.run.window_focus(true);
+        // Left with the keyboard in the list of hosts.
+        desk.run.click("show-Hosts");
+        desk.wait(100);
+        desk.act(|_, tx| tx.focus(crate::sidebar::LIST, false));
+        desk.wait(100);
+        assert!(!desk.in_terminal());
+        desk.run.window_focus(false);
+        desk.run.window_focus(true);
+        desk.wait(100);
+        assert!(desk.in_terminal());
+        // And by a click beside the lines of that list.
+        desk.run.window_focus(false);
+        desk.run.window_focus(true);
+        desk.click_in_the_list();
+        assert!(desk.in_terminal());
+        // In a window that was in front already, the list takes it.
+        desk.click_in_the_list();
+        assert!(!desk.in_terminal());
+        // A text field keeps it.
+        desk.act(|_, tx| tx.focus(crate::sidebar::FIELD, false));
+        desk.wait(100);
+        desk.run.window_focus(false);
+        desk.run.window_focus(true);
+        desk.wait(100);
+        assert!(!desk.in_terminal());
     }
 
     #[test]

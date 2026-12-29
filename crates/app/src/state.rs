@@ -539,6 +539,8 @@ pub struct Window {
     pub sidebar: Sidebar,
     /// The terminal that has the keyboard.
     pub typing: Option<PaneId>,
+    /// Whether the window was left, and not yet clicked since.
+    pub left: bool,
     pub dialog: Option<Dialog>,
     /// Shown once the one that is open is closed.
     pub later: VecDeque<Dialog>,
@@ -597,6 +599,7 @@ impl Window {
             font_epoch: 0,
             sidebar: Sidebar::default(),
             typing: None,
+            left: false,
             dialog: None,
             later: VecDeque::new(),
             waiting: None,
@@ -885,6 +888,26 @@ impl Window {
             tx.focus_when_shown(key, false);
         } else if self.dialog.is_none() && !self.questions.is_empty() {
             tx.focus_when_shown(self.first(), false);
+        }
+    }
+
+    /// Gives the pane last used the keyboard, unless a pane, a text field or something open has it.
+    pub fn back_to_pane(&self, tx: &mut Tx) {
+        let in_pane = tx.focused().is_some_and(|at| {
+            self.tab().is_some_and(|tab| {
+                let keys = |id| {
+                    let term = crate::pane::term_key(id);
+                    [term, crate::editor::key(id), crate::rdp::key(id)]
+                };
+                tab.layout
+                    .panes()
+                    .into_iter()
+                    .any(|id| keys(id).iter().any(|k| k == at))
+            })
+        });
+        let over = self.menu.is_some() || self.themes.editor.is_some();
+        if !in_pane && !over && !tx.text_focused() {
+            self.refocus(tx);
         }
     }
 
