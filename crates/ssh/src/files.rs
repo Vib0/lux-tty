@@ -1527,7 +1527,7 @@ mod tests {
     #[tokio::test]
     async fn a_home_folder_stays() {
         let dir = tempfile::tempdir().unwrap();
-        let top = RemotePath::here(&dir.path().canonicalize().unwrap()).unwrap();
+        let top = RemotePath::here(&disk::tests::real(dir.path())).unwrap();
         let home = top.join(b"home");
         let files = Files::on(Disk::default(), Some(home.clone()));
         files.create_folder(&home).await.unwrap();

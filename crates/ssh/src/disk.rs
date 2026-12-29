@@ -500,7 +500,7 @@ fn under_windows(name: &str, path: &RemotePath) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -522,11 +522,19 @@ mod tests {
         assert_eq!(at(r"/srv/..\..\x"), None);
     }
 
+    /// A Mac's temporary folder is behind a link. Windows would answer with `\\?\`.
+    pub fn real(folder: &Path) -> PathBuf {
+        match cfg!(windows) {
+            true => folder.into(),
+            false => folder.canonicalize().unwrap(),
+        }
+    }
+
     /// Only the check is asked here. It changes nothing.
     #[tokio::test]
     async fn drives_and_home_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap().join("home");
+        let home = real(dir.path()).join("home");
         fs::create_dir_all(home.join("docs")).unwrap();
         let (disk, home) = (Disk::default(), RemotePath::here(&home).unwrap());
         let above = home.parent().unwrap();
