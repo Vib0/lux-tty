@@ -317,8 +317,11 @@ impl Window {
                 }
             }
             Action::SelectAll if session(self) => {
-                let session = self.focused_pane().and_then(|p| p.session.as_ref());
-                session.inspect(|s| s.select(tty_ghostty::Select::All));
+                if let Some(id) = focused {
+                    self.session(id)
+                        .inspect(|s| s.select(tty_ghostty::Select::All));
+                    self.select_only_in(id);
+                }
             }
             Action::Copy | Action::Paste if remote(self) => self.say_clipboard(),
             Action::Copy if desktop(self) => self.copy_from_desktop(tx),

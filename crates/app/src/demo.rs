@@ -1959,6 +1959,75 @@ mod tests {
         assert_eq!(s.panes[&id].kept, Some(folder("/srv/app")));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_new_selection_ends_the_one_in_another_terminal() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut s = Window::new(link, None);
+        let script = "stty -echo; echo ready; exec cat";
+        let panes = [(); 2].map(|()| {
+            s.add_pane(Source::Local(Shell {
+                args: vec!["-c".into(), script.into()],
+                ..Shell::at("/bin/sh")
+            }))
+        });
+        let tab = s.new_tab(Layout::grid(&panes), panes[0]);
+        s.tabs.push(tab);
+        let mut run = Runtime::new(s, crate::view::view, size, Env::default());
+        let first_row = |run: &mut Runtime<Window>, id| {
+            run.state.take_screen(id);
+            let screen = run.state.panes[&id].screen.as_ref()?;
+            Some(screen.rows[0].clone())
+        };
+        let until = |run: &mut Runtime<Window>, selected: [bool; 2]| {
+            for _ in 0..500 {
+                run.frame(0.016);
+                let rows = panes.map(|id| first_row(run, id));
+                if rows.iter().zip(selected).all(|(row, selected)| {
+                    row.as_ref().is_some_and(|r| {
+                        r.text.starts_with("ready") && r.selection.is_some() == selected
+                    })
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("not selected as {selected:?}");
+        };
+        until(&mut run, [false, false]);
+        let drag = |run: &mut Runtime<Window>, id| {
+            let ([left, top, ..], _) = run.presented(&crate::pane::term_key(id)).unwrap();
+            let (x, y) = (
+                left + crate::look::TERM_PAD,
+                top + crate::look::TERM_PAD + 5.0,
+            );
+            run.pointer_down(x, y);
+            run.pointer_move(x + 3.0 * run.state.cell().w, y);
+            run.frame(0.016);
+            run.pointer_up(x + 3.0 * run.state.cell().w, y);
+        };
+        drag(&mut run, panes[0]);
+        until(&mut run, [true, false]);
+        drag(&mut run, panes[1]);
+        until(&mut run, [false, true]);
+        // A press alone leaves the other one as it is.
+        let ([left, top, _, height], _) = run.presented(&crate::pane::term_key(panes[0])).unwrap();
+        run.pointer_down(left + 40.0, top + height / 2.0);
+        run.pointer_up(left + 40.0, top + height / 2.0);
+        until(&mut run, [false, true]);
+        run.update(move |s, tx| {
+            s.focus_pane(panes[0], tx);
+            s.act(crate::actions::Action::SelectAll, tx);
+        });
+        until(&mut run, [true, false]);
+    }
+
     /// A real program that asks for the mouse, and prints what it is sent.
     #[cfg(unix)]
     #[test]

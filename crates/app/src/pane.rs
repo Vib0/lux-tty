@@ -616,7 +616,7 @@ fn mouse_event(
 }
 
 impl Window {
-    fn session(&self, id: PaneId) -> Option<&Session> {
+    pub fn session(&self, id: PaneId) -> Option<&Session> {
         self.panes.get(&id)?.session.as_ref()
     }
 
@@ -710,8 +710,21 @@ impl Window {
         true
     }
 
+    /// Ends what is selected in all terminals but `id`, so that only what was selected last can
+    /// be copied.
+    pub fn select_only_in(&self, id: PaneId) {
+        let others = self.panes.iter().filter(|(other, _)| **other != id);
+        for session in others.filter_map(|(_, p)| p.session.as_ref()) {
+            session.select(Select::Clear);
+        }
+    }
+
     /// What a right click does, if it is not for the menu.
     fn copy_or_paste(&mut self, id: PaneId, tx: &mut Tx) {
+        if self.settings.copy_on_select {
+            // It was copied as it was selected, maybe long ago.
+            return self.paste(id, tx);
+        }
         let sure = !self.settings.confirm_multiline_paste;
         tx.read_clipboard(move |s: &mut Window, content, _| {
             let panes = s.typed_into(id);
@@ -969,8 +982,10 @@ impl Window {
             _ if !left => return,
             _ => {}
         }
+        let mut begins = false;
         match drag.phase {
             Phase::Down => {
+                begins = drag.clicks > 1;
                 pointer.from = None;
                 match drag.clicks {
                     2 => session.select(Select::Word(at)),
@@ -987,6 +1002,7 @@ impl Window {
                     && (pointer.last != Some(at) && (here != (col, row) || pointer.last.is_some()))
                 {
                     session.select(Select::From { col, row, to: at });
+                    begins = pointer.last.is_none();
                     pointer.last = Some(at);
                 }
                 // Faster the farther it is out.
@@ -1007,6 +1023,9 @@ impl Window {
                 pointer.last = None;
                 pointer.pull = 0;
             }
+        }
+        if begins {
+            self.select_only_in(id);
         }
     }
 
