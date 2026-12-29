@@ -130,6 +130,7 @@ fn look_page(s: &Window, l: &'static Look) -> Vec<El> {
     );
     let mut rows: Vec<El> = vec![
         line(t("Mode"), "", appearance),
+        line(t("Interface size"), "", interface_size(s, l)),
         line(t("Theme"), "", theme),
         line(t("Accent colour"), "", crate::themes::accents(s, l)),
     ];
@@ -219,7 +220,34 @@ fn terminal_page(s: &Window, l: &'static Look) -> Vec<El> {
 }
 
 fn font_size(s: &Window, l: &Look) -> El {
-    let step = |key: &'static str, label: &str, by: f32| {
+    let shown = format!("{:.0}", s.settings.font_size);
+    stepper(l, ["smaller", "larger"], shown, |s, by| {
+        s.set_font_size(s.settings.font_size + f32::from(by));
+    })
+}
+
+fn interface_size(s: &Window, l: &Look) -> El {
+    let shown = format!("{:.0} %", s.settings.interface_scale() * 100.0);
+    stepper(
+        l,
+        ["interface-smaller", "interface-larger"],
+        shown,
+        |s, by| {
+            let now = (s.settings.interface_scale() * 10.0).round() as i16;
+            s.settings.interface_size = (now + i16::from(by)).clamp(8, 15) as u16 * 10;
+            s.save_settings();
+        },
+    )
+}
+
+/// Two buttons, for less and more, with what is set between them.
+fn stepper(
+    l: &Look,
+    [less, more]: [&'static str; 2],
+    shown: String,
+    change: fn(&mut Window, i8),
+) -> El {
+    let step = |key: &'static str, label: &str, by: i8| {
         el().key(key)
             .size(26.0, 26.0)
             .center()
@@ -227,22 +255,16 @@ fn font_size(s: &Window, l: &Look) -> El {
             .fill(l.hover)
             .hover_fill(l.active)
             .role("button")
-            .label(if by > 0.0 { t("Larger") } else { t("Smaller") })
+            .label(if by > 0 { t("Larger") } else { t("Smaller") })
             .child(text(label).font(STRONG).color(l.text))
-            .on_press(move |s: &mut Window| s.set_font_size(s.settings.font_size + by))
+            .on_press(move |s: &mut Window| change(s, by))
     };
     row()
         .gap(8.0)
         .items_center()
-        .child(step("smaller", "−", -1.0))
-        .child(
-            text(format!("{:.0}", s.settings.font_size))
-                .font(BODY)
-                .color(l.text)
-                .w(22.0)
-                .center(),
-        )
-        .child(step("larger", "+", 1.0))
+        .child(step(less, "−", -1))
+        .child(text(shown).font(BODY).color(l.text).min_w(22.0).center())
+        .child(step(more, "+", 1))
 }
 
 fn font_choice(s: &Window, l: &Look) -> El {

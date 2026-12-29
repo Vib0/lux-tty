@@ -228,6 +228,8 @@ pub struct Settings {
     pub background_opacity: u32,
     pub background_blur: Blur,
     pub background_fit: ImageFit,
+    /// The size of everything in the window, in percent, on top of what the system does.
+    pub interface_size: u16,
     /// Terminal font size in points.
     pub font_size: f32,
     /// The terminal's font, by family name. Empty: the one that comes with the app.
@@ -316,6 +318,7 @@ impl Default for Settings {
             background_opacity: 100,
             background_blur: Blur::Off,
             background_fit: ImageFit::Fill,
+            interface_size: 100,
             font_size: 14.0,
             font: String::new(),
             scrollback: 24,
@@ -356,6 +359,11 @@ impl Default for Settings {
 
 impl Settings {
     /// A number written by hand is kept to what a computer has room for.
+    /// 1.0 for the usual size. No size leaves the settings out of reach.
+    pub fn interface_scale(&self) -> f32 {
+        f32::from(self.interface_size.clamp(80, 150)) / 100.0
+    }
+
     pub fn scrollback_bytes(&self) -> usize {
         (self.scrollback.clamp(1, 1024) as usize) << 20
     }

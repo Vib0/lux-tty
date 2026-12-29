@@ -3022,6 +3022,24 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_interface_can_be_larger() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            s.dialog = Some(Dialog::Settings);
+            s.settings_page = crate::settings::Page::Look;
+        });
+        for size in [110, 120, 130, 140, 150, 150] {
+            run.click("interface-larger");
+            run.frame(0.016);
+            assert_eq!(run.state.settings.interface_size, size);
+        }
+        assert_eq!(run.zoom(), 1.5);
+        // A file with nonsense in it leaves the window usable.
+        run.state.settings.interface_size = 9000;
+        assert_eq!(run.state.settings.interface_scale(), 1.5);
+    }
+
+    #[test]
     fn ctrl_and_the_wheel_change_the_text_size() {
         for name in ["work", "split"] {
             let threads = tokio::runtime::Runtime::new().unwrap();

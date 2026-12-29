@@ -248,6 +248,7 @@
 "Files follow terminal folder" = "文件跟随终端文件夹"
 "Folder" = "文件夹"
 "Font" = "字体"
+"Interface size" = "界面大小"
 "Font size" = "字体大小"
 "Force Ctrl+C copy" = "强制用 Ctrl+C 复制"
 "From the server. Opens {url}" = "来自服务器。将打开 {url}"

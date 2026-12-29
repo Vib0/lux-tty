@@ -6,6 +6,7 @@ These are under Settings, Display:
 - Theme: 18 included, with a live preview. Dark and light each have their own. The pencil opens an editor based on the current theme.
 - Accent colour: the colour of what is selected or active.
 - Tone: neutral (default), green, cool or warm, for the default theme.
+- Interface size: 80 to 150 %, on top of the scaling of your system. The text size of terminals is set on its own.
 - Transparency: off, light or strong. Uses blur on Windows 11 (while the window is in front) and on a Mac.
 - Coloured system icons: the logo of a host's system in its brand colour, on by default. Where it would be hard to see, it is lighter or darker.
 - Background image: off by default, see below.

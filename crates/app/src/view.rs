@@ -39,6 +39,9 @@ const ADD_ROOM: f32 = 28.0 + 24.0 + 2.0 * TAB_GAP;
 
 pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     cx.press_on_return();
+    let size = s.settings.interface_scale();
+    cx.zoom(size);
+    cx.titlebar_height(crate::look::BAR * size);
     let dark = match s.settings.appearance {
         Appearance::System => cx.system_dark(),
         Appearance::Light => false,
