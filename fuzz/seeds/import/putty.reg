@@ -1,0 +1,11 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\B%FCro%20web]
+"HostName"="ops@web.example"
+"Protocol"="ssh"
+"PortNumber"=dword:000008ae
+"PublicKeyFile"="C:\\keys\\web.ppk"
+"ProxyMethod"=dword:00000006
+"ProxyHost"="gate.example"
+"ProxyPort"=dword:00000016
+"ProxyUsername"="me"

@@ -1,0 +1,15 @@
+Host a b
+ User one
+Host gate
+ HostName gate.example
+Host *.lab
+ HostName %h.example
+ ProxyJump gate
+Host x.lab
+ LocalForward 8080 localhost:80
+ DynamicForward 1080
+Host old
+ ProxyCommand ssh -q -p 2200 me@gate -W %h:%p
+Host !a *
+ IdentityFile ~/.ssh/id
+ Port 2022

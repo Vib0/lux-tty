@@ -1,0 +1,21 @@
+setup = 1
+
+[settings]
+commands = ["uptime", "df -h"]
+
+[[theme]]
+name = "Mine"
+colors = """
+background = #101010
+foreground = #dddddd
+palette = 1=#ff0000
+"""
+
+[hosts]
+folders = ["Work"]
+
+[[hosts.host]]
+id = 1
+name = "web"
+address = "web.example"
+folder = "Work"

@@ -1,0 +1,22 @@
+folders = ["Work", "Work/Old"]
+closed = ["Work/Old"]
+
+[[tag]]
+name = "prod"
+color = "red"
+production = true
+
+[[host]]
+name = "web"
+address = "web2.example"
+folder = "Work"
+user = "ops"
+port = 2222
+jump = "gate, me@edge.example:2200"
+tag = ["prod", "eu"]
+ports = [{ here = 8080, to = "localhost", port = 80 }]
+
+[[host]]
+name = "pc"
+address = "pc.example"
+protocol = "rdp"

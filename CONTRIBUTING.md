@@ -100,6 +100,9 @@ it must need no password for that. `TTY_TEST_ROOT_CONTAINER` names a running con
 `cargo test -p tty-ssh -- --ignored how_long --nocapture` prints how long files take over a slow line. Without
 a delay every way is fast, so measure with it before and after a change. `sleep 0.6` stands in for `pct exec`.
 
+`fuzz/README.md` has how to feed broken input to the terminal and the imports. After a change to
+`scripts/engine.sh`, `scripts/engine-same.sh` compares what it built with what was there.
+
 ## Translations
 
 The English text in the code is the key: write `t("Close tab")`, or `tf!("Delete {name}?", name)` with a value. To

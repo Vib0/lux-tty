@@ -1,0 +1,1 @@
+<mrng:Connections xmlns:mrng="http://mremoteng.org" FullFileEncryption="false"><Node Name="Web/DMZ" Type="Container"><Node Name="w" Type="Connection" Hostname="w.example" Protocol="SSH2" Port="22" Username="me"/><Node Name="d" Type="Connection" Hostname="d.example" Protocol="RDP" Port="3389" Username="me" Domain="CORP"/></Node></mrng:Connections>

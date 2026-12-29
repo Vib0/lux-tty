@@ -1,0 +1,1 @@
+<VanDyke version="3.0"><key name="Sessions"><key name="Work"><key name="web"><dword name="Is Session">1</dword><string name="Protocol Name">SSH2</string><string name="Hostname">web.example</string><string name="Username">ops</string><dword name="[SSH2] Port">2222</dword><string name="Firewall Name">Session:Work/gate</string></key></key></key></VanDyke>
