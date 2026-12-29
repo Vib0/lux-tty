@@ -44,9 +44,9 @@ Free and MIT licensed. No paid edition, no account, no telemetry.
 
 ## Files
 
-The sidebar shows the server's files and follows `cd`. Drop files on it to upload, double click one to edit it. The
-shield opens the folder as root, through `sudo`. With "Files follow sudo" on, the list opens as root while the
-shell is root. `lux nginx.conf` in the terminal opens that file in Lux's editor.
+The sidebar shows the server's files, or those of a local shell, and follows `cd`. Drop files on it to upload,
+double click one to edit it. The shield opens the folder as root, through `sudo`. With "Files follow sudo" on, the
+list opens as root while the shell is root. `lux nginx.conf` in the terminal opens that file in Lux's editor.
 
 ![Two Lux windows: the files of a server beside its terminal, and a config file of that server in the editor](docs/shots/files.png)
 

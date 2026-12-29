@@ -37,6 +37,14 @@ impl Shell {
         let name = Path::new(program).file_stem().unwrap_or_default();
         Shell::new(&name.to_string_lossy(), program, &[])
     }
+
+    /// The Linux distribution under Windows that it opens, by name.
+    pub fn linux(&self) -> Option<&str> {
+        let program = self.program.to_string_lossy().to_lowercase();
+        let at = self.args.iter().position(|a| a == "-d")?;
+        let name = self.args.get(at + 1)?;
+        program.ends_with("wsl.exe").then_some(name)
+    }
 }
 
 /// The shells this computer has, the usual one first.
@@ -183,6 +191,7 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
     let mut writer = pair.master.take_writer().map_err(io::Error::other)?;
     let mut killer = child.clone_killer();
+    let process = child.process_id();
 
     let (output, output_rx) = mpsc::channel(OUTPUT_QUEUE);
     let (input, mut input_rx) = mpsc::unbounded_channel();
@@ -250,6 +259,7 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     Ok(Wire {
         output: output_rx,
         input,
+        process,
     })
 }
 

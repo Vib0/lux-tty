@@ -362,10 +362,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 let on = s.tab().is_some_and(|t| t.together.is_some());
                 menu = menu.item(item(s, Action::Together).icon(&icons::KEYBOARD).checked(on));
             }
+            if s.panes.get(&id).is_some_and(|p| p.gets_files()) {
+                menu = menu.item(item(s, Action::Files).icon(&icons::FOLDER));
+            }
             if let Some(host) = host {
-                if s.panes.get(&id).is_some_and(|p| p.gets_files()) {
-                    menu = menu.item(item(s, Action::Files).icon(&icons::FOLDER));
-                }
                 if s.panes.get(&id).is_some_and(|p| p.connection.is_some()) {
                     menu = menu.item(item(s, Action::Ports).icon(&icons::PORTS));
                 }

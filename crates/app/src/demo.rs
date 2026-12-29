@@ -144,6 +144,7 @@ pub const SCENES: &[Scene] = &[
     ("theme-latte", |s| themed(s, "Catppuccin Latte")),
     ("theme-gruvbox-light", |s| themed(s, "Gruvbox Light")),
     ("files", with_files),
+    ("files-local", files_local),
     ("files-root", |s| as_root(s, true)),
     ("files-root-shell", |s| as_root(s, false)),
     ("files-root-light", |s| {
@@ -1673,6 +1674,43 @@ fn guests(s: &mut Window) {
     if let (Some(host), Some(mut found)) = (host, tty_core::read_look(&look)) {
         found.fresh = true;
         s.finds.put(&host, found, &[]);
+    }
+}
+
+/// The files of a shell on this computer.
+fn files_local(s: &mut Window) {
+    hosts(s);
+    s.tab_room = 700.0;
+    s.settings.sidebar_files = true;
+    let printed = "\x1b[32mme@desk\x1b[0m:\x1b[34m~\x1b[0m$ cd projects/shop\r\n\
+        \x1b[32mme@desk\x1b[0m:\x1b[34m~/projects/shop\x1b[0m$ git status --short\r\n \
+        \x1b[31mM\x1b[0m app.toml\r\n\x1b[31m??\x1b[0m public/banner.svg\r\n\
+        \x1b[32mme@desk\x1b[0m:\x1b[34m~/projects/shop\x1b[0m$ ";
+    let shown = screen(s, 90, 40, printed, None);
+    let id = s.open_picture(Source::Local(Shell::at("bash")), shown, None);
+    let folder = "/home/me/projects/shop";
+    let entry = |name: &str, kind, size| Entry {
+        path: RemotePath::absolute(&format!("{folder}/{name}")).expect("an absolute path"),
+        name: name.into(),
+        kind,
+        link: false,
+        size,
+        modified: None,
+        mode: None,
+    };
+    let entries = vec![
+        entry(".git", Kind::Folder, 0),
+        entry("config", Kind::Folder, 0),
+        entry("public", Kind::Folder, 0),
+        entry("src", Kind::Folder, 0),
+        entry(".env", Kind::File, 412),
+        entry("app.toml", Kind::File, 2_310),
+        entry("CHANGELOG.md", Kind::File, 48_200),
+        entry("README.md", Kind::File, 6_120),
+    ];
+    if let Some(pane) = s.panes.get_mut(&id) {
+        pane.files = Some(FilesPanel::picture(folder, entries));
+        pane.title = "me@desk: ~/projects/shop".into();
     }
 }
 

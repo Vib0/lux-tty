@@ -5,11 +5,13 @@
 //! [`Screen`] when ready, so a program that floods its output costs frames, never memory.
 
 mod admin;
+mod folder;
 mod local;
 mod log;
 mod session;
 
 pub use admin::{can_be_admin, open_as_admin};
+pub use folder::{folder_of, is_elsewhere, linux_home};
 pub use local::{Shell, local_shells, spawn_local};
 pub use log::Log;
 pub use session::{Session, Update};
@@ -56,4 +58,6 @@ pub const OUTPUT_QUEUE: usize = 32;
 pub struct Wire {
     pub output: mpsc::Receiver<FromProgram>,
     pub input: mpsc::UnboundedSender<ToProgram>,
+    /// Its number, if it runs on this computer.
+    pub process: Option<u32>,
 }

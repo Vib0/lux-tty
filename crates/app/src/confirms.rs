@@ -176,14 +176,14 @@ impl Dialog {
 
     pub fn changed(id: PaneId, name: &str, keeps: bool) -> Dialog {
         let mut dialog = Dialog::confirm(
-            tf!("{name} changed on the server", name),
+            tf!("{name} changed on disk", name),
             t("Modified after it was opened. Saving overwrites those changes."),
             t("Save anyway"),
             true,
             Sure::Overwrite(id),
         );
         if let Dialog::Confirm(confirm) = &mut dialog {
-            confirm.choice = Some((t("Keep server version as name.bak"), keeps));
+            confirm.choice = Some((t("Keep version on disk as name.bak"), keeps));
         }
         dialog
     }
@@ -311,6 +311,7 @@ impl Dialog {
     }
 
     /// `place` is the folder and the host they are on.
+    /// `place` says where they are, as a part of a sentence.
     pub fn delete_files(id: PaneId, items: Vec<Entry>, place: &str, prod: bool) -> Dialog {
         let title = match items.as_slice() {
             [one] => tf!("Delete {one}?", one = one.name),
@@ -324,7 +325,7 @@ impl Dialog {
             ""
         };
         let words = tf!(
-            "From {place}{prod}{inside}. This cannot be undone.",
+            "{place}{prod}{inside}. This cannot be undone.",
             place,
             prod,
             inside

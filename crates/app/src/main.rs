@@ -21,6 +21,7 @@ mod files;
 mod find;
 mod fonts;
 mod guests;
+mod here;
 mod hostform;
 mod hotkeys;
 mod icons;
@@ -186,4 +187,6 @@ fn main() {
         .build()
         .expect("the system can start threads");
     app(runtime.handle().clone(), Paths::user()).run();
+    // A disk in the network that is gone may never answer.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 }

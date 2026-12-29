@@ -92,6 +92,15 @@ fn answers_a_cursor_report() {
 }
 
 #[test]
+fn reports_a_folder_as_windows_terminal_wants_it() {
+    let mut t = terminal(10, 3);
+    for (said, told) in [("D:\\x", "D:\\x"), ("\"C:\\a b\"", "\"C:\\a b\"")] {
+        t.write(format!("\x1b]9;9;{said}\x1b\\").as_bytes());
+        assert!(t.take_events().contains(&Event::Directory(told.into())));
+    }
+}
+
+#[test]
 fn reports_title_directory_bell_and_clipboard() {
     let mut t = terminal(10, 3);
     t.write(b"\x1b]2;hello\x07\x1b]7;file://web/srv\x07\x07\x1b]52;c;aGk=\x07");

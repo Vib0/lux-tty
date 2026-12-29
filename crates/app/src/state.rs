@@ -351,10 +351,12 @@ impl Pane {
         matches!(self.source, Source::Guest(..))
     }
 
-    /// What goes before a command to run it in the container this is.
+    /// What goes before a command to run it in the container this is, or in the Linux
+    /// distribution under Windows.
     pub fn inside(&self) -> Option<String> {
         match &self.source {
             Source::Guest(_, guest) => guest.inside(),
+            Source::Local(shell) => shell.linux().map(|name| format!("wsl.exe -d {name} --")),
             _ => None,
         }
     }
@@ -367,12 +369,12 @@ impl Pane {
         }
     }
 
-    /// Whether it is of a kind that has files, rather than a virtual machine or this computer.
+    /// Whether it is of a kind that has files, rather than a virtual machine or a desktop.
     fn reaches_files(&self) -> bool {
         match &self.source {
-            Source::Remote(_) | Source::Mux(..) => true,
+            Source::Local(_) | Source::Remote(_) | Source::Mux(..) => true,
             Source::Guest(_, guest) => guest.inside().is_some(),
-            Source::Local(_) | Source::File(_) | Source::Desktop(_) => false,
+            Source::File(_) | Source::Desktop(_) => false,
         }
     }
 
@@ -380,7 +382,11 @@ impl Pane {
     pub fn has_files(&self) -> bool {
         // Example pictures have files and no connection.
         let shown = cfg!(feature = "demo") && self.files.is_some();
-        self.reaches_files() && (self.connection.is_some() || shown)
+        let reached = match self.is_local() {
+            true => self.is_live() || self.files.is_some(),
+            false => self.connection.is_some(),
+        };
+        self.reaches_files() && (reached || shown)
     }
 
     /// The same, or will be once it has connected.
@@ -1192,8 +1198,10 @@ impl Window {
                 names
             ));
         }
+        let local = self.panes.get(&id).is_some_and(Pane::is_local);
         match self.panes.get(&id).map_or(0, Pane::copies) {
             0 => {}
+            _ if local => self.say(t("Copy interrupted")),
             1 => self.say(t("Copy interrupted: connection lost")),
             n => self.say(tf!("{n} copies interrupted: connection lost", n)),
         }
@@ -1225,7 +1233,16 @@ impl Window {
         self.close_unused();
         match source {
             Source::Local(shell) => match spawn_local(&shell, size) {
-                Ok(wire) => self.attach(id, wire),
+                Ok(wire) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.place.process = wire.process;
+                        if pane.kept.is_some() {
+                            pane.place.begin_anew();
+                        }
+                    }
+                    self.attach(id, wire);
+                    self.bring_files(id);
+                }
                 Err(e) => self.fail(
                     id,
                     tf!("{shell} did not start", shell = shell.name),
@@ -1644,6 +1661,13 @@ impl Window {
             Event::Bell => self.ring(id),
             Event::Title(title) => {
                 pane.title = title.chars().filter(|c| !tty_core::hides(*c)).collect();
+                if pane.is_local() {
+                    self.titled_here(id, &title);
+                }
+                true
+            }
+            Event::Directory(url) if pane.is_local() => {
+                self.reported_here(id, &url, directory(&url));
                 true
             }
             Event::Directory(url) => {
@@ -1681,7 +1705,14 @@ impl Window {
             return false;
         };
         pane.rows.update(&screen, cell, paint(look));
+        let folder = match pane.is_local() {
+            true => crate::here::prompted(&screen),
+            false => None,
+        };
         pane.screen = Some(screen);
+        if folder.is_some() {
+            self.shows_folder(id, folder);
+        }
         true
     }
 

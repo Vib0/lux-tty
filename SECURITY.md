@@ -294,7 +294,8 @@ A server you connect to is not trusted, also after its key was checked.
   Putting the old content back after a failed save has the same gap, with the copy beside the file. The copy only gets
   the rights of the old file if it was made from that file, and stays private otherwise.
   In the same way, when you delete a folder over SFTP, they could swap a folder in it for a link while it is being
-  emptied, and files elsewhere would be deleted. In a container one command does it, which can't be led astray so.
+  emptied, and files elsewhere would be deleted. The same goes for a local folder that other users of your computer can
+  write to. In a container one command does it, which can't be led astray so.
 
 ## Files that follow sudo
 
@@ -356,6 +357,13 @@ that begins with `lux` and wait for your Enter. All it gets is one of its own fi
 A program in a terminal can move the list of files by reporting a folder, as shells do. That shows another folder of
 the same server and opens nothing. While the files are open as root, such reports are ignored, and the list follows only
 the folder that the server's system gives for the shell.
+
+The files of a local terminal follow the folder that Linux or macOS gives for the program in front, and nothing that is
+printed. Windows gives none, so there a program can move the list as above, also with a title or a line that looks like
+a prompt, to another folder on your drives. It opens nothing. A folder on another computer (`\\server\share`) is never
+looked at because a program names it, as Windows would send your sign-in there. While `ssh` or something like it runs
+in the shell, nothing that is shown moves the list. Lux knows these programs by name, so with others a server could
+still move it. The question before deleting names the path and says that it is on this computer.
 
 ## Graphical programs (X11)
 

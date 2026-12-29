@@ -1,5 +1,5 @@
-//! How files are reached: over SFTP, or with small shell commands where nothing speaks SFTP, as
-//! in most containers.
+//! How files are reached: over SFTP, with small shell commands where nothing speaks SFTP, as in
+//! most containers, or on the disk of this computer.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use crate::auth::printable;
+use crate::disk::{self, Disk};
 use crate::sftp::{Reader, Sftp, Writer};
 use crate::talk::{Answer, Talk, quote};
 use crate::{Connection, Error, Kind, RemotePath};
@@ -34,6 +35,8 @@ pub struct Meta {
     pub link: bool,
     pub size: u64,
     pub modified: Option<u32>,
+    /// The rest of that second, on this computer.
+    pub nanos: u32,
     pub mode: Option<u32>,
     pub owner: Option<(u32, u32)>,
 }
@@ -50,6 +53,7 @@ impl From<&FileAttributes> for Meta {
             link: meta.file_type() == FileType::Symlink,
             size: meta.size.unwrap_or(0),
             modified: meta.mtime,
+            nanos: 0,
             mode: meta.permissions.map(|p| p & 0o7777),
             owner: meta.uid.zip(meta.gid),
         }
@@ -72,6 +76,7 @@ impl Meta {
             link: mode & 0o170_000 == 0o120_000,
             size,
             modified: u32::try_from(modified).ok(),
+            nanos: 0,
             mode: Some(mode & 0o7777),
             owner: u32::try_from(user).ok().zip(u32::try_from(group).ok()),
         })
@@ -83,6 +88,8 @@ impl Meta {
 pub enum Open {
     /// There must be none.
     New,
+    /// The same, with no more than these rights. Only on this computer.
+    Like(u32),
     /// The same, for a copy that only its owner may read until [`crate::sftp::Writer::dress`]. See [`Way::copy`].
     Copy,
     /// Its content goes. The file itself stays, with its owner, rights and labels.
@@ -92,6 +99,7 @@ pub enum Open {
 pub enum Way {
     Sftp(Sftp),
     Shell(ShellWay),
+    Local(Disk),
 }
 
 /// Runs its commands as `before /bin/sh -c …`.
@@ -105,6 +113,7 @@ pub struct ShellWay {
 pub enum Source {
     Sftp(Reader),
     Shell(Output),
+    Local(disk::Reader),
     /// A small file, until it is handed out.
     Whole(Option<Vec<u8>>),
 }
@@ -112,6 +121,7 @@ pub enum Source {
 pub enum Sink<'a> {
     Sftp(Writer),
     Shell(ChannelWriteHalf<Msg>, Output),
+    Local(disk::Writer),
     /// What came so far of a file that may be small.
     Held(Held<'a>),
 }
@@ -333,6 +343,7 @@ impl Source {
         match self {
             Source::Sftp(file) => file.next().await,
             Source::Shell(output) => output.next().await,
+            Source::Local(file) => file.next().await,
             Source::Whole(bytes) => Ok(bytes.take().filter(|b| !b.is_empty())),
         }
     }
@@ -353,6 +364,7 @@ impl Sink<'_> {
         }
         match self {
             Sink::Sftp(file) => file.push(bytes).await,
+            Sink::Local(file) => file.push(bytes).await,
             Sink::Shell(to, output) => {
                 if to.data_bytes(bytes.to_vec()).await.is_err() {
                     // The command has ended, and says why.
@@ -369,6 +381,7 @@ impl Sink<'_> {
     pub async fn finish(self) -> Result<(), Error> {
         match self {
             Sink::Sftp(file) => file.finish().await,
+            Sink::Local(file) => file.finish().await,
             Sink::Shell(to, output) => finish(to, output).await,
             Sink::Held(held) => held.finish().await,
         }
@@ -424,6 +437,7 @@ impl Way {
     pub fn at_once(&self) -> usize {
         match self {
             Way::Sftp(_) => 16,
+            Way::Local(_) => 8,
             Way::Shell(_) => 1,
         }
     }
@@ -432,6 +446,7 @@ impl Way {
     pub async fn list(&self, folder: &RemotePath) -> Result<Vec<(Vec<u8>, Meta)>, Error> {
         match self {
             Way::Sftp(sftp) => sftp.list(folder).await,
+            Way::Local(disk) => disk.list(folder).await,
             Way::Shell(shell) => Ok(read_list(&shell.ask(LIST, &[folder]).await?)),
         }
     }
@@ -440,6 +455,7 @@ impl Way {
     pub async fn look(&self, path: &RemotePath, follow: bool) -> Result<Meta, Error> {
         match self {
             Way::Sftp(sftp) => sftp.look(path, follow).await,
+            Way::Local(disk) => disk.look(path, follow).await,
             Way::Shell(shell) => {
                 let follow = if follow { "-L" } else { "" };
                 let out = shell
@@ -451,9 +467,11 @@ impl Way {
         }
     }
 
-    pub async fn create_folder(&self, path: &RemotePath) -> Result<(), Error> {
+    /// `mode` is the most rights that it gets, on this computer.
+    pub async fn create_folder(&self, path: &RemotePath, mode: Option<u32>) -> Result<(), Error> {
         match self {
             Way::Sftp(sftp) => sftp.create_folder(path).await,
+            Way::Local(disk) => disk.create_folder(path, mode).await,
             Way::Shell(shell) => shell.change("mkdir -- \"$1\"", &[path]).await,
         }
     }
@@ -461,6 +479,7 @@ impl Way {
     pub async fn rename(&self, from: &RemotePath, to: &RemotePath) -> Result<(), Error> {
         match self {
             Way::Sftp(sftp) => sftp.rename(from, to).await,
+            Way::Local(disk) => disk.rename(from, to).await,
             Way::Shell(shell) => shell.change("mv -n -- \"$1\" \"$2\"", &[from, to]).await,
         }
     }
@@ -468,6 +487,7 @@ impl Way {
     pub async fn set_mode(&self, path: &RemotePath, mode: u32) -> Result<(), Error> {
         match self {
             Way::Sftp(sftp) => sftp.set_mode(path, mode).await,
+            Way::Local(disk) => disk.set_mode(path, mode).await,
             Way::Shell(shell) => {
                 let script = format!("chmod -- {mode:04o} \"$1\"");
                 shell.change(&script, &[path]).await
@@ -478,6 +498,7 @@ impl Way {
     pub async fn remove_file(&self, path: &RemotePath) -> Result<(), Error> {
         match self {
             Way::Sftp(sftp) => sftp.remove_file(path).await,
+            Way::Local(disk) => disk.remove_file(path).await,
             Way::Shell(shell) => shell.change("rm -f -- \"$1\"", &[path]).await,
         }
     }
@@ -486,6 +507,7 @@ impl Way {
     pub async fn remove_folder(&self, path: &RemotePath) -> Result<(), Error> {
         match self {
             Way::Sftp(sftp) => sftp.remove_folder(path).await,
+            Way::Local(disk) => disk.remove_folder(path).await,
             Way::Shell(shell) => shell.change("rmdir -- \"$1\"", &[path]).await,
         }
     }
@@ -505,6 +527,8 @@ impl Way {
     pub async fn resolve(&self, path: &RemotePath) -> Result<RemotePath, Error> {
         match self {
             Way::Sftp(sftp) => sftp.resolve(path).await,
+            // Only asked for root and for `lux name`, which are not for this computer.
+            Way::Local(_) => Ok(path.clone()),
             Way::Shell(shell) => {
                 let mut out = shell.ask("readlink -f -- \"$1\"", &[path]).await?;
                 if out.pop() != Some(b'\n') || out.first() != Some(&b'/') {
@@ -535,6 +559,7 @@ impl Way {
     pub async fn read(&self, path: &RemotePath, size: u64) -> Result<Source, Error> {
         match self {
             Way::Sftp(sftp) => Ok(Source::Sftp(sftp.read(path).await?)),
+            Way::Local(disk) => Ok(Source::Local(disk.read(path).await?)),
             Way::Shell(shell) => {
                 if size <= SMALL as u64
                     // If this fails, `cat` says why, or does it after all.
@@ -578,6 +603,22 @@ impl Way {
                     if old.is_like(like).await {
                         let _ = new.dress(like).await;
                     }
+                    new.finish().await
+                }
+                .await
+            }
+            Way::Local(disk) => {
+                let made =
+                    async { Ok((disk.read(from).await?, disk.write(to, Open::Copy).await?)) };
+                let (mut old, mut new) = made.await.map_err(|e| (e, Rest::Nothing))?;
+                async {
+                    while let Some(bytes) = old.next().await? {
+                        if stopped() {
+                            return Err(Error::Cancelled);
+                        }
+                        new.push(&bytes).await?;
+                    }
+                    new.dress(&old, like).await;
                     new.finish().await
                 }
                 .await
@@ -626,7 +667,9 @@ impl Way {
         match self {
             Way::Sftp(sftp) => {
                 let how = match open {
-                    Open::New | Open::Copy => OpenFlags::CREATE | OpenFlags::EXCLUDE,
+                    Open::New | Open::Like(_) | Open::Copy => {
+                        OpenFlags::CREATE | OpenFlags::EXCLUDE
+                    }
                     Open::Refill => OpenFlags::TRUNCATE,
                 };
                 let mut attributes = FileAttributes::empty();
@@ -637,9 +680,10 @@ impl Way {
                 let sync = open != Open::New;
                 Ok(Sink::Sftp(sftp.write(path, how, attributes, sync).await?))
             }
+            Way::Local(disk) => Ok(Sink::Local(disk.write(path, open).await?)),
             Way::Shell(shell) => {
                 let script = match open {
-                    Open::New | Open::Copy => "set -C; ",
+                    Open::New | Open::Like(_) | Open::Copy => "set -C; ",
                     Open::Refill => "",
                 };
                 Ok(Sink::Held(Held {
@@ -739,6 +783,7 @@ mod tests {
             link: false,
             size: 6,
             modified: None,
+            nanos: 0,
             mode: Some(0o644),
             owner: Some((now.uid(), now.gid())),
         };

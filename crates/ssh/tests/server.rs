@@ -1191,7 +1191,7 @@ async fn a_failed_save_puts_the_old_file_back() {
         let Err(Error::Unsaved { why, now, left }) = save.await else {
             panic!("there is no room for it");
         };
-        assert!(why.ends_with("Server file unchanged"), "{why}");
+        assert!(why.ends_with("File unchanged"), "{why}");
         assert_eq!(left, None);
         assert_eq!(fs::read(disk.join("file")).unwrap(), old);
         assert_eq!(fs::read_dir(&disk).unwrap().count(), 1);

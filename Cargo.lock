@@ -4006,6 +4006,7 @@ dependencies = [
 name = "tty-session"
 version = "0.1.2"
 dependencies = [
+ "libc",
  "portable-pty",
  "tempfile",
  "tokio",
@@ -4024,12 +4025,14 @@ dependencies = [
  "ring",
  "russh",
  "russh-sftp",
+ "rustix",
  "tempfile",
  "tokio",
  "tty-core",
  "tty-lang",
  "tty-session",
  "tty-x11",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

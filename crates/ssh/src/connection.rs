@@ -559,6 +559,7 @@ impl Connection {
         let wire = Wire {
             output: output_rx,
             input,
+            process: None,
         };
         Ok((wire, number))
     }

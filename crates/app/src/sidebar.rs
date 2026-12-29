@@ -759,12 +759,13 @@ pub fn view(s: &Window, leading: f32) -> El {
         Some((id, panel)) if filter.trim().is_empty() => {
             let shield = s.panes.get(&id).and_then(crate::root::shield);
             let of = s.panes.get(&id).and_then(|p| p.host());
+            let local = s.panes.get(&id).is_some_and(|p| p.is_local());
             let height = s.sidebar.room * below::SHARE;
             let below = of.and_then(|host| below::view(s, l, host, height));
             col()
                 .w_full()
                 .h_full()
-                .child(crate::files::view(l, id, panel, shield, width))
+                .child(crate::files::view(l, id, panel, shield, local, width))
                 .children(below)
         }
         _ => host_list(s, l, filter),

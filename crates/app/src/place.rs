@@ -44,6 +44,10 @@ pub struct Place {
     /// The shell is a new one, and the files stay where they were. So where it is first found
     /// is where it began, and no move to follow.
     anew: bool,
+    /// The number of a shell on this computer.
+    pub process: Option<u32>,
+    /// Counts the looks for its folder, so that only the last one counts.
+    pub looks: u64,
     /// Whose shell it is, for files that follow that.
     pub seen: Seen,
 }
@@ -79,6 +83,10 @@ impl Place {
         self.anew = true;
     }
 
+    pub fn is_still_at(&self, folder: &RemotePath) -> bool {
+        self.folder.as_ref() == Some(folder)
+    }
+
     pub fn is_at(&mut self, folder: &RemotePath) {
         self.folder = Some(folder.clone());
     }
@@ -99,6 +107,9 @@ impl Window {
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
+        if pane.is_local() {
+            return self.go_here(id);
+        }
         let told = RemotePath::absolute(&pane.directory);
         let root = self.root_files(id);
         let Some(finder) = pane.place.finder() else {
@@ -141,6 +152,9 @@ impl Window {
 
     /// Looks where the terminal is, and lets the files follow if it has moved.
     pub fn follow(&mut self, id: PaneId) {
+        if self.panes.get(&id).is_some_and(|p| p.is_local()) {
+            return self.follow_here(id);
+        }
         let sudo = self.settings.files_follow_sudo;
         let waits = LOOKS.into_iter().chain(sudo.then_some(SLOW_SUDO));
         self.look_at_shell(id, self.settings.files_follow, waits);
@@ -229,6 +243,10 @@ impl Window {
             return false;
         };
         if pane.place.finder.is_none() {
+            let ends = press.mods.ctrl && press.key == Key::Char('d');
+            if pane.is_local() && (enter || ends) {
+                self.follow(id);
+            }
             return false;
         }
         let line = pane.screen.as_ref().and_then(typed_line);
@@ -397,7 +415,7 @@ impl Window {
 }
 
 /// The line with the cursor, up to it, from where it began.
-fn typed_line(screen: &Screen) -> Option<String> {
+pub fn typed_line(screen: &Screen) -> Option<String> {
     let cursor = screen.cursor.filter(|_| !screen.alternate)?;
     let at = usize::from(cursor.row);
     let mut first = at;
