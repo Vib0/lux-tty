@@ -11,6 +11,8 @@
 
 [English](README.md) &nbsp;·&nbsp; [网站](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki（英文）](docs/wiki/index.md) &nbsp;·&nbsp; [下载](https://github.com/Vib0/lux-tty/releases/latest)
 
+**Windows 便携版：** [Lux.exe](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe)，单个文件，无需安装
+
 </div>
 
 ![Lux 的三个窗口](docs/shots/cover.png)
