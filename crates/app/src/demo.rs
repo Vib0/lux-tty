@@ -2112,6 +2112,40 @@ mod tests {
             shift: true,
             ..Default::default()
         };
+        // What is selected with it ends at any click for the program.
+        let marked = |run: &mut Runtime<Window>, want: bool| {
+            for _ in 0..500 {
+                run.frame(0.016);
+                run.state.take_screen(id);
+                let screen = run.state.panes[&id].screen.as_ref().unwrap();
+                if screen.rows.iter().any(|r| r.selection.is_some()) == want {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("selected is not {want}");
+        };
+        for right in [false, true] {
+            let (x, y) = at(3.0);
+            let y = y - 4.0 * cell.h;
+            run.physical_key_input_with_modifier(PhysicalInput::Modifiers(shift), None, None, None);
+            run.pointer_down(x, y);
+            run.pointer_move(x + 4.0 * cell.w, y);
+            run.frame(0.016);
+            run.pointer_up(x + 4.0 * cell.w, y);
+            marked(&mut run, true);
+            let none = PhysicalInput::Modifiers(Default::default());
+            run.physical_key_input_with_modifier(none, None, None, None);
+            run.frame(0.016);
+            if right {
+                run.secondary_down(x, y);
+                run.secondary_up(x, y);
+            } else {
+                run.pointer_down(x, y);
+                run.pointer_up(x, y);
+            }
+            marked(&mut run, false);
+        }
         let before = until(&mut run, "ready");
         run.physical_key_input_with_modifier(PhysicalInput::Modifiers(shift), None, None, None);
         run.secondary_down(x, y);

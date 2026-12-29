@@ -973,6 +973,10 @@ impl Window {
         let pointer = &mut pane.pointer;
         if drag.phase == Phase::Down {
             pointer.sent = sends;
+            if sends {
+                // What was selected with Shift ends as anywhere else.
+                session.select(Select::Clear);
+            }
         }
         if pointer.sent {
             // The engine leaves out moves within a cell.
