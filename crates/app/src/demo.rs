@@ -2389,6 +2389,32 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_or_session_alone_can_bring_its_host_into_the_search() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, guests);
+        let nas = run.state.library.by_title("nas").unwrap();
+        let host = crate::sidebar::host_key(nas.id);
+        let found = run.state.finds.of(nas).unwrap();
+        let guest = found
+            .guests
+            .iter()
+            .find(|g| g.name == "homebridge")
+            .unwrap();
+        let guest = crate::guests::GuestId::new(nas.id, guest).key();
+        let session = run.state.session_with("review").unwrap().key();
+        for (query, shown, hidden) in [
+            ("homebridge", &guest, &session),
+            ("review", &session, &guest),
+        ] {
+            run.update(move |s, _| s.sidebar.filter = crate::state::field(query));
+            (0..60).for_each(|_| _ = run.frame(0.016));
+            assert!(run.presented(&host).is_some());
+            assert!(run.presented(shown).is_some());
+            assert!(run.presented(hidden).is_none());
+        }
+    }
+
+    #[test]
     fn arrows_in_the_search_choose_what_enter_opens() {
         use rune::Key;
         let threads = tokio::runtime::Runtime::new().unwrap();

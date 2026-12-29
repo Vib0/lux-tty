@@ -1,5 +1,6 @@
 //! The hosts on the left, in their folders.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use tty_lang::{t, tf};
 
@@ -144,7 +145,7 @@ impl Window {
         if query.is_empty() {
             return None;
         }
-        if let Some(host) = self.library.search(query).first() {
+        if let Some(host) = self.library.best_host(query) {
             return Some(Selected::Host(host.id));
         }
         if let Some((host, guest)) = self.guests_with(query).first() {
@@ -596,33 +597,32 @@ fn shell_rows(s: &Window, filter: &str) -> Vec<Row> {
 fn rows(s: &Window) -> Vec<Row> {
     let filter = &s.sidebar.filter.text;
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    let guests = |host: &Host| s.finds.of(host).map_or(&[][..], |f| &f.guests);
-    let sessions = |host: &Host| s.finds.of(host).map_or(&[][..], |f| &f.sessions);
+    let found = s.finds.indexed();
     let has = |host: &Host| {
-        guests(host).iter().any(|g| guests::fits(g, &words))
-            || sessions(host)
-                .iter()
-                .any(|m| guests::session_fits(m, &words))
-    };
-    let mut rows = Vec::new();
-    let mut shells = shell_rows(s, filter);
-    let is_pinned = |row: &TreeRow| match row {
-        TreeRow::Host { id, .. } => s.library.host(*id).is_some_and(|h| h.pinned),
-        TreeRow::Folder { .. } => false,
+        found(host).is_some_and(|f| {
+            f.guests.iter().any(|g| guests::fits(g, &words))
+                || f.sessions.iter().any(|m| guests::session_fits(m, &words))
+        })
     };
     let tree = s.library.tree_and(filter, has);
+    let mut shells = shell_rows(s, filter);
+    if tree.is_empty() {
+        return shells;
+    }
+    let mut rows = Vec::with_capacity(tree.len());
+    let hosts: HashMap<_, _> = s.library.hosts().iter().map(|h| (h.id, h)).collect();
     for row in tree {
-        if words.is_empty() && !is_pinned(&row) {
-            rows.append(&mut shells);
-        }
         let under = match &row {
             // Past the arrow and the logo of their host.
-            TreeRow::Host { id, depth } => Some((*id, depth + 2)),
+            TreeRow::Host { id, depth } => hosts.get(id).map(|h| (*h, depth + 2)),
             TreeRow::Folder { .. } => None,
         };
+        if words.is_empty() && under.is_none_or(|(h, _)| !h.pinned) {
+            rows.append(&mut shells);
+        }
         rows.push(Row::Tree(row));
         let Some((host, depth)) = under else { continue };
-        let Some(found) = s.found(host) else { continue };
+        let Some(found) = found(host) else { continue };
         if words.is_empty() && found.closed {
             continue;
         }
@@ -630,14 +630,14 @@ fn rows(s: &Window) -> Vec<Row> {
         let shown = found.sessions.iter();
         let shown = shown.filter(|m| guests::session_fits(m, &words));
         rows.extend(shown.map(|session| Row::Mux {
-            id: MuxId::new(host, session),
+            id: MuxId::new(host.id, session),
             session: session.clone(),
             fresh: found.fresh,
             depth,
         }));
         let shown = found.guests.iter().filter(|g| guests::fits(g, &words));
         rows.extend(shown.map(|guest| Row::Guest {
-            id: GuestId::new(host, guest),
+            id: GuestId::new(host.id, guest),
             guest: guest.clone(),
             fresh: found.fresh,
             depth,

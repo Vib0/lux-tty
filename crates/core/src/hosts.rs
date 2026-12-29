@@ -1,7 +1,7 @@
 //! Hosts in folders, as `hosts.toml` keeps them.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use tty_lang::{t, tf};
 
 use serde::{Deserialize, Serialize};
@@ -383,6 +383,15 @@ pub enum TreeRow {
     },
 }
 
+/// One level of the tree for this filter. The count includes the hosts in subfolders,
+/// even when those folders are closed.
+#[derive(Default)]
+struct Level<'a> {
+    folders: Vec<&'a str>,
+    hosts: Vec<&'a Host>,
+    count: usize,
+}
+
 /// `hosts.toml`. How it is read and written is in `written.rs`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(from = "crate::written::Written")]
@@ -705,13 +714,29 @@ impl Library {
     /// The same, with the hosts that `also` picks while there is a filter.
     pub fn tree_and(&self, filter: &str, also: impl Fn(&Host) -> bool) -> Vec<TreeRow> {
         let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-        let fits = |h: &&Host| matches(h, &words) || also(h);
-        let shown = self.hosts.iter().filter(fits);
-        let (mut pinned, shown): (Vec<&Host>, Vec<&Host>) = shown.partition(|h| h.pinned);
+        let mut levels: HashMap<&str, Level> = HashMap::with_capacity(self.folders.len() + 1);
+        for path in self.folders() {
+            levels.entry(parent(path)).or_default().folders.push(path);
+        }
+        let mut pinned = Vec::new();
+        for host in self.hosts.iter().filter(|h| matches(h, &words) || also(h)) {
+            if host.pinned {
+                pinned.push(host);
+                continue;
+            }
+            let mut at = host.folder.as_str();
+            levels.entry(at).or_default().hosts.push(host);
+            while !at.is_empty() {
+                levels.entry(at).or_default().count += 1;
+                at = parent(at);
+            }
+        }
         pinned.sort_by(|a, b| by_title(a, b));
-        let pinned = pinned.iter().map(|h| TreeRow::Host { id: h.id, depth: 0 });
+        let pinned = pinned
+            .into_iter()
+            .map(|h| TreeRow::Host { id: h.id, depth: 0 });
         let mut rows: Vec<TreeRow> = pinned.collect();
-        self.level("", 0, &shown, !words.is_empty(), &mut rows);
+        self.level("", 0, &mut levels, !words.is_empty(), &mut rows);
         rows
     }
 
@@ -719,33 +744,39 @@ impl Library {
         &self,
         at: &str,
         depth: usize,
-        shown: &[&Host],
+        levels: &mut HashMap<&str, Level<'_>>,
         all_open: bool,
         out: &mut Vec<TreeRow>,
     ) {
-        let mut folders: Vec<&String> = self.folders.iter().filter(|p| parent(p) == at).collect();
-        folders.sort_by(|a, b| by_name(a, b));
-        for path in folders {
-            let hosts = shown.iter().filter(|h| within(&h.folder, path)).count();
+        let Some(mut level) = levels.remove(at) else {
+            return;
+        };
+        level.folders.sort_by(|a, b| by_name(a, b));
+        for path in level.folders {
+            let hosts = levels.get(path).map_or(0, |child| child.count);
             if all_open && hosts == 0 {
                 continue;
             }
             let open = all_open || !self.closed.contains(path);
             let name = path.rsplit('/').next().unwrap_or(path).to_owned();
             out.push(TreeRow::Folder {
-                path: path.clone(),
+                path: path.to_owned(),
                 name,
                 depth,
                 open,
                 hosts,
             });
             if open {
-                self.level(path, depth + 1, shown, all_open, out);
+                self.level(path, depth + 1, levels, all_open, out);
             }
         }
-        let mut hosts: Vec<_> = shown.iter().filter(|h| h.folder == at).collect();
-        hosts.sort_by(|a, b| by_title(a, b));
-        out.extend(hosts.into_iter().map(|h| TreeRow::Host { id: h.id, depth }));
+        level.hosts.sort_by(|a, b| by_title(a, b));
+        out.extend(
+            level
+                .hosts
+                .into_iter()
+                .map(|h| TreeRow::Host { id: h.id, depth }),
+        );
     }
 
     /// The hosts to go through to reach `host`, which comes last. A jump host is the name of a
@@ -870,25 +901,38 @@ impl Library {
 
     /// Hosts for the palette, best match first.
     pub fn search(&self, query: &str) -> Vec<&Host> {
+        let mut found: Vec<_> = self.ranked(query).collect();
+        found.sort_by(by_match);
+        found.into_iter().map(|(_, host)| host).collect()
+    }
+
+    /// What Enter opens in the sidebar. Like the palette, keep the first of equal matches.
+    pub fn best_host(&self, query: &str) -> Option<&Host> {
+        self.ranked(query).min_by(by_match).map(|(_, host)| host)
+    }
+
+    fn ranked(&self, query: &str) -> impl Iterator<Item = (u8, &Host)> {
         let query = query.to_lowercase();
         let words: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
-        let mut found: Vec<&Host> = self.hosts.iter().filter(|h| matches(h, &words)).collect();
-        let rank = |h: &Host| {
+        let found = self.hosts.iter().filter(move |h| matches(h, &words));
+        found.map(move |h| {
+            if query.is_empty() {
+                return (0, h);
+            }
             let title = h.title().to_lowercase();
-            match () {
+            let rank = match () {
                 () if title == query => 0,
                 () if title.starts_with(&query) => 1,
                 () if title.contains(&query) => 2,
                 () => 3,
-            }
-        };
-        found.sort_by(|a, b| {
-            rank(a)
-                .cmp(&rank(b))
-                .then_with(|| by_name(a.title(), b.title()))
-        });
-        found
+            };
+            (rank, h)
+        })
     }
+}
+
+fn by_match((left, a): &(u8, &Host), (right, b): &(u8, &Host)) -> Ordering {
+    left.cmp(right).then_with(|| by_name(a.title(), b.title()))
 }
 
 /// Whether every word is somewhere in what the host is called, where it is or how it is reached.

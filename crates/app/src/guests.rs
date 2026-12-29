@@ -71,6 +71,9 @@ impl MuxId {
 }
 
 pub fn session_fits(session: &MuxSession, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
     let text = format!("{} {}", session.name, session.mux.name()).to_lowercase();
     words.iter().all(|w| text.contains(w))
 }
@@ -106,6 +109,9 @@ pub fn describe(guest: &Guest) -> String {
 }
 
 pub fn fits(guest: &Guest, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
     let text = format!("{} {} {}", guest.name, guest.id(), guest.about).to_lowercase();
     words.iter().all(|w| text.contains(w))
 }
@@ -128,13 +134,17 @@ impl Window {
     /// The first session with all the words in it, in the order of the hosts.
     pub fn session_with(&self, query: &str) -> Option<MuxId> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() || self.finds.is_empty() {
+            return None;
+        }
+        let lookup = self.finds.indexed();
         let hosts = self.library.search("").into_iter();
         let first = |host: &Host| {
-            let mut sessions = self.finds.of(host)?.sessions.iter();
+            let mut sessions = lookup(host)?.sessions.iter();
             let found = sessions.find(|s| session_fits(s, &words))?;
             Some(MuxId::new(host.id, found))
         };
-        hosts.filter_map(first).next().filter(|_| !words.is_empty())
+        hosts.filter_map(first).next()
     }
 
     /// The tab that is attached to a session, or about to be.
@@ -165,12 +175,13 @@ impl Window {
     /// Guests with all the words in them, with their hosts.
     pub fn guests_with(&self, query: &str) -> Vec<(&Host, &Guest)> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        if words.is_empty() {
+        if words.is_empty() || self.finds.is_empty() {
             return Vec::new();
         }
+        let lookup = self.finds.indexed();
         let mut out = Vec::new();
         for host in self.library.search("") {
-            let guests = self.finds.of(host).map_or(&[][..], |f| &f.guests);
+            let guests = lookup(host).map_or(&[][..], |f| &f.guests);
             out.extend(guests.iter().filter(|g| fits(g, &words)).map(|g| (host, g)));
         }
         out
