@@ -4,6 +4,7 @@ mod found;
 mod hosts;
 pub mod import;
 mod open;
+mod order;
 mod settings;
 pub mod setup;
 mod store;
@@ -24,6 +25,7 @@ pub use hosts::{
 };
 pub use import::is_elsewhere;
 pub use open::{OpenPart, OpenTab, OpenTabs};
+pub use order::{Item, Spot};
 pub use settings::{
     Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit,
     LanguageChoice, Settings,

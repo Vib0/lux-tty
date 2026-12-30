@@ -37,6 +37,7 @@ mod look;
 mod mac;
 mod mark;
 mod menus;
+mod moving;
 mod nano;
 mod offer;
 mod pace;

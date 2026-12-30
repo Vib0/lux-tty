@@ -721,6 +721,8 @@ impl Window {
         match file.load() {
             Ok(Some(library)) => {
                 let before = std::mem::replace(&mut self.library, library);
+                // What is dragged may be something else in this one.
+                self.sidebar.moving = None;
                 self.library.repair();
                 self.stop_stray_visit();
                 self.settle_undetected();

@@ -672,3 +672,195 @@ fn a_pinned_host_is_first_and_keeps_its_folder() {
     // Files from before have no mention of it, and get none.
     assert!(!toml::to_string(&read).unwrap().contains("pinned"));
 }
+
+/// Puts what is called `names` before `next`, or last in `folder`.
+fn put(l: &mut Library, names: &[&str], folder: &str, next: Option<&str>) -> usize {
+    let item = |l: &Library, name: &str| match l.by_title(name) {
+        Some(host) => Item::Host(host.id),
+        None => Item::Folder(name.rsplit('/').next().unwrap().into()),
+    };
+    let next = next.map(|name| item(l, name));
+    let hosts = names.iter().filter_map(|n| l.by_title(n)).map(|h| h.id);
+    let hosts: Vec<HostId> = hosts.collect();
+    let folders = names.iter().filter(|n| l.by_title(n).is_none());
+    let folders: Vec<String> = folders.map(|n| n.to_string()).collect();
+    let folder = folder.to_owned();
+    l.place(&hosts, &folders, &Spot::Before { folder, next })
+}
+
+fn again(l: &Library) -> Library {
+    let mut l: Library = toml::from_str(&toml::to_string(l).unwrap()).unwrap();
+    l.repair();
+    l
+}
+
+#[test]
+fn folders_and_hosts_stay_where_they_are_put() {
+    let mut l = library();
+    let by_name = [
+        "Home/", " nas", "Work/", " Web/", "  web-2", "  web-10", " db", "Loose",
+    ];
+    assert_eq!(show(&l, ""), by_name);
+    assert_eq!(put(&mut l, &["Home"], "", None), 0, "in no other folder");
+    let last = [
+        "Work/", " Web/", "  web-2", "  web-10", " db", "Loose", "Home/", " nas",
+    ];
+    assert_eq!(show(&l, ""), last);
+    assert_eq!(show(&again(&l), ""), last);
+    assert_eq!(again(&l), l);
+
+    // Out of a folder, between two others.
+    assert_eq!(put(&mut l, &["web-10", "db"], "", Some("Home")), 2);
+    let between = [
+        "Work/", " Web/", "  web-2", "Loose", "web-10", "db", "Home/", " nas",
+    ];
+    assert_eq!(show(&l, ""), between);
+    // What is new comes last, and a renamed folder stays.
+    l.put(host("a-new", ""));
+    assert!(l.move_folder("Work", "Zoo"));
+    let renamed = [
+        "Zoo/", " Web/", "  web-2", "Loose", "web-10", "db", "Home/", " nas", "a-new",
+    ];
+    assert_eq!(show(&l, ""), renamed);
+    // What was in a folder takes its place.
+    l.remove_folder("Zoo");
+    assert_eq!(show(&l, "")[..3], ["Web/", " web-2", "Loose"]);
+    assert_eq!(show(&again(&l), ""), show(&l, ""));
+    l.sort_by_name("");
+    let sorted = [
+        "Home/", " nas", "Web/", " web-2", "a-new", "db", "Loose", "web-10",
+    ];
+    assert_eq!(show(&l, ""), sorted);
+    assert!(!l.has_order(""));
+}
+
+#[test]
+fn an_order_by_name_is_none() {
+    let mut l = library();
+    let before = l.clone();
+    put(&mut l, &["Home"], "", None);
+    assert!(l.has_order(""));
+    let after = l.clone();
+    put(&mut l, &["Home"], "", Some("Work"));
+    assert_eq!(l, before);
+    assert!(!l.put_back(&before, &after), "it changed since");
+    let mut l = after.clone();
+    assert!(l.put_back(&before, &after));
+    assert_eq!(l, before);
+    assert_eq!(put(&mut l, &["Work"], "Work/Web", None), 0);
+    assert_eq!(l, before, "not into itself");
+}
+
+#[test]
+fn pinned_hosts_have_an_order() {
+    let mut l = library();
+    let id = |l: &Library, name: &str| l.by_title(name).unwrap().id;
+    let (db, nas, loose) = (id(&l, "db"), id(&l, "nas"), id(&l, "Loose"));
+    l.pin(&[db, nas], true);
+    let next = Some(db);
+    assert_eq!(l.place(&[loose, nas], &[], &Spot::Pinned { next }), 1);
+    assert_eq!(show(&l, "")[..3], ["nas", "Loose", "db"]);
+    assert_eq!(show(&again(&l), ""), show(&l, ""));
+    // Out of there it is no longer pinned.
+    put(&mut l, &["nas"], "", None);
+    assert!(!l.host(nas).unwrap().pinned);
+    assert_eq!(show(&l, "").last().unwrap(), "nas");
+}
+
+#[test]
+fn a_wrong_order_in_the_file_does_no_harm() {
+    let text = r#"
+        folders = ["A", "B"]
+        [[order]]
+        items = ["B", 7, 7, true, "Gone", 99, "A"]
+        [[order]]
+        folder = "Gone"
+        items = [7]
+        [[order]]
+        pinned = "yes"
+        items = 3
+        [[host]]
+        id = 7
+        address = "one"
+        [[host]]
+        address = "two"
+    "#;
+    let mut l: Library = toml::from_str(text).unwrap();
+    l.repair();
+    assert_eq!(show(&l, ""), ["B/", "one", "A/", "two"]);
+    let mut l: Library = toml::from_str("order = 5\n[[host]]\naddress = 'one'").unwrap();
+    l.repair();
+    assert_eq!(show(&l, ""), ["one"]);
+    // Without tags too, which are written as an empty list.
+    let mut l: Library = toml::from_str("tag = []\n[[host]]\naddress = 'one'").unwrap();
+    l.repair();
+    l.put(host("two", ""));
+    put(&mut l, &["two"], "", Some("one"));
+    assert_eq!(again(&l), l);
+}
+
+#[test]
+fn local_is_first_until_it_is_moved() {
+    let folder = |name: &str| Some(Item::Folder(name.into()));
+    let mut l = library();
+    let before = l.clone();
+    assert_eq!(l.below_local(), folder("Home"));
+    l.place_local(None);
+    assert_eq!(l.below_local(), None);
+    // What is new comes last here too.
+    l.put(host("zoo", ""));
+    let zoo = l.by_title("zoo").unwrap().id;
+    assert_eq!(again(&l).below_local(), Some(Item::Host(zoo)));
+    l.remove(zoo);
+    l.place_local(folder("Work").as_ref());
+    assert_eq!(again(&l).below_local(), folder("Work"));
+    l.place_local(folder("Home").as_ref());
+    assert_eq!(l, before);
+
+    // Something else goes above it, and a pinned host above it makes no difference.
+    put(&mut l, &["Work"], "", None);
+    assert_eq!(l.below_local(), folder("Home"));
+    let next = Some(Item::Local);
+    let spot = Spot::Before {
+        folder: "".into(),
+        next,
+    };
+    l.place(&[], &["Work".into()], &spot);
+    assert_eq!(again(&l).below_local(), folder("Home"));
+    assert_eq!(show(&l, "")[0], "Work/");
+    l.sort_by_name("");
+    let loose = l.by_title("Loose").unwrap().id;
+    l.pin(&[loose], true);
+    l.place_local(folder("Home").as_ref());
+    assert!(!l.has_order(""));
+}
+
+#[test]
+fn folders_that_are_joined_are_listed_once() {
+    let new = || {
+        let mut l = Library::default();
+        for (name, folder) in [("a", "A/P"), ("b", "B/P"), ("m", ""), ("z", "B/Q")] {
+            l.put(host(name, folder));
+        }
+        l
+    };
+    let mut l = new();
+    put(&mut l, &["A/P", "m", "B/P"], "", None);
+    assert_eq!(show(&again(&l), ""), show(&l, ""));
+    // Onto the place of the one it is joined with.
+    let mut l = new();
+    put(&mut l, &["A/P"], "B", Some("P"));
+    assert_eq!(
+        show(&l, ""),
+        ["A/", "B/", " P/", "  a", "  b", " Q/", "  z", "m"]
+    );
+}
+
+#[test]
+fn a_huge_number_in_the_file_leaves_it_readable() {
+    let text = "[[order]]\nitems = [9223372036854775807]\n[[host]]\naddress = 'one'";
+    let mut l: Library = toml::from_str(text).unwrap();
+    l.repair();
+    l.put(host("two", ""));
+    assert_eq!(show(&again(&l), ""), ["one", "two"]);
+}

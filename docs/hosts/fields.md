@@ -26,6 +26,21 @@ folder = "Home"
 address = "192.0.2.20"
 ```
 
+Hosts and folders are sorted by name until you drag one. Lux then keeps the order of that folder, with folders by name and
+hosts by `id`. What isn't in it comes last, and without `folder` it is the top level, where `0` is the group "Local":
+
+```toml
+[[order]]
+folder = "Customers"
+items = [7, "New"]
+
+[[host]]
+id = 7
+name = "portal"
+folder = "Customers"
+address = "192.0.2.40"
+```
+
 ## Tags
 
 One per host. `prod`, `test` and `home` exist from the start, any other name is added. `[[tag]]` sets colour and production:

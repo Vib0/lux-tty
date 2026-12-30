@@ -348,7 +348,7 @@ impl Window {
         // What someone is doing with the host list is not taken away from them.
         let busy = !self.sidebar.filter.text.trim().is_empty()
             || self.sidebar.picks.count() > 1
-            || self.sidebar.is_dragged_over()
+            || self.sidebar.moving.is_some()
             || self.dialog.is_some()
             || self.menu.is_some();
         if self.focused() != Some(id) {

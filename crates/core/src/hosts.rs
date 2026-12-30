@@ -1,11 +1,12 @@
 //! Hosts in folders, as `hosts.toml` keeps them.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tty_lang::{t, tf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::order::{Entry, Item};
 use crate::{Guest, GuestKind, Tag};
 
 /// Names a host for as long as it exists, across renames and moves.
@@ -420,6 +421,10 @@ pub struct Library {
     /// Every folder, so one without hosts stays. Parents are always listed too.
     pub(crate) folders: BTreeSet<String>,
     pub(crate) closed: BTreeSet<String>,
+    /// What was put in an order by hand, by folder. The rest is sorted by name.
+    pub(crate) order: BTreeMap<String, Vec<Item>>,
+    /// The same for the pinned hosts.
+    pub(crate) pinned: Vec<HostId>,
     /// Without any mention of them, there are the first ones.
     pub(crate) tags: Vec<Tag>,
     pub(crate) hosts: Vec<Host>,
@@ -432,6 +437,8 @@ impl Default for Library {
         Library {
             folders: BTreeSet::new(),
             closed: BTreeSet::new(),
+            order: BTreeMap::new(),
+            pinned: Vec::new(),
             tags: Tag::first_ones(),
             hosts: Vec::new(),
             broken: Vec::new(),
@@ -449,18 +456,22 @@ fn clean_path(path: &str) -> String {
     parts.join("/")
 }
 
-fn parent(path: &str) -> &str {
+pub(crate) fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
+pub(crate) fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// Whether `path` is `folder` or inside it.
-fn within(path: &str, folder: &str) -> bool {
+pub(crate) fn within(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Order for people: ignores case, and counts numbers, so `web-2` comes before `web-10`.
-fn by_name(a: &str, b: &str) -> Ordering {
+pub(crate) fn by_name(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a, b);
     loop {
         let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) else {
@@ -487,7 +498,7 @@ fn by_name(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn by_title(a: &Host, b: &Host) -> Ordering {
+pub(crate) fn by_title(a: &Host, b: &Host) -> Ordering {
     by_name(a.title(), b.title()).then(a.id.cmp(&b.id))
 }
 
@@ -530,12 +541,21 @@ impl Library {
             self.add_folder(path);
         }
         self.closed.retain(|path| self.folders.contains(path));
+        self.tidy_order();
     }
 
     fn next_id(&self) -> HostId {
         // Those of broken hosts too, as they come back once they are mended.
         let ids = self.hosts.iter().map(|h| h.id).chain(self.broken_ids());
-        HostId(ids.max().map_or(0, |id| id.0) + 1)
+        let ids = ids.chain(self.placed_ids());
+        let used: BTreeSet<u64> = ids.map(|id| id.0).collect();
+        let next = used.last().map_or(1, |id| id.saturating_add(1));
+        // The file can't have a higher number.
+        if next <= i64::MAX as u64 {
+            return HostId(next);
+        }
+        let mut free = 1..;
+        HostId(free.find(|id| !used.contains(id)).unwrap_or(next))
     }
 
     fn broken_ids(&self) -> impl Iterator<Item = HostId> {
@@ -566,7 +586,13 @@ impl Library {
             .iter_mut()
             .find(|h| h.id == host.id && host.id != HostId(0))
         {
-            Some(old) => *old = host.clone(),
+            Some(old) => {
+                let stays = old.folder == host.folder;
+                *old = host.clone();
+                if !stays {
+                    self.tidy_order();
+                }
+            }
             None => {
                 host.id = self.next_id();
                 self.hosts.push(host.clone());
@@ -610,7 +636,9 @@ impl Library {
 
     pub fn remove(&mut self, id: HostId) -> Option<Host> {
         let at = self.hosts.iter().position(|h| h.id == id)?;
-        Some(self.hosts.remove(at))
+        let host = self.hosts.remove(at);
+        self.tidy_order();
+        Some(host)
     }
 
     pub fn move_host(&mut self, id: HostId, folder: &str) {
@@ -618,6 +646,7 @@ impl Library {
         if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
             host.folder = folder;
         }
+        self.tidy_order();
     }
 
     /// Gives a folder a new path, with everything in it. Moving it onto an existing folder joins
@@ -637,6 +666,7 @@ impl Library {
             host.folder = moved(&host.folder);
         }
         self.add_folder(&to);
+        self.move_order(from, &to);
         true
     }
 
@@ -674,23 +704,28 @@ impl Library {
         for folder in folders {
             self.remove_folder(folder);
         }
+        self.tidy_order();
     }
 
     /// Goes back to `before`, if nothing but which folders are open changed since `after`.
     pub fn put_back(&mut self, before: &Library, after: &Library) -> bool {
         let same = self.hosts == after.hosts && self.folders == after.folders;
+        let same = same && self.order == after.order && self.pinned == after.pinned;
         if !same || self.tags != after.tags {
             return false;
         }
         self.tags.clone_from(&before.tags);
         self.hosts.clone_from(&before.hosts);
         self.folders.clone_from(&before.folders);
+        self.order.clone_from(&before.order);
+        self.pinned.clone_from(&before.pinned);
         self.closed.retain(|path| self.folders.contains(path));
         true
     }
 
     /// Removes a folder. What is in it moves up one level, so no host is ever lost this way.
     pub fn remove_folder(&mut self, path: &str) {
+        self.dissolve_order(path);
         let up = parent(path).to_owned();
         let moved = |p: &String| match within(p, path) {
             true => clean_path(&format!("{up}/{}", &p[path.len()..])),
@@ -711,6 +746,11 @@ impl Library {
         for host in &mut self.hosts {
             host.folder = moved(&host.folder);
         }
+        self.tidy_order();
+    }
+
+    pub fn is_closed(&self, path: &str) -> bool {
+        self.closed.contains(path)
     }
 
     pub fn toggle_folder(&mut self, path: &str) {
@@ -731,9 +771,11 @@ impl Library {
         for host in self.hosts.iter_mut().filter(|h| hosts.contains(&h.id)) {
             host.pinned = on;
         }
+        self.tidy_order();
     }
 
-    /// The sidebar's lines: pinned hosts first, then folders, then the other hosts, each by name.
+    /// The sidebar's lines: pinned hosts first, then folders, then the other hosts, each by name
+    /// unless they were put in another order.
     /// With a filter, only hosts that match it and the folders they are in, all open.
     pub fn tree(&self, filter: &str) -> Vec<TreeRow> {
         self.tree_and(filter, |_| false)
@@ -759,7 +801,7 @@ impl Library {
                 at = parent(at);
             }
         }
-        pinned.sort_by(|a, b| by_title(a, b));
+        self.sort_pinned(&mut pinned);
         let pinned = pinned
             .into_iter()
             .map(|h| TreeRow::Host { id: h.id, depth: 0 });
@@ -776,20 +818,25 @@ impl Library {
         all_open: bool,
         out: &mut Vec<TreeRow>,
     ) {
-        let Some(mut level) = levels.remove(at) else {
+        let Some(level) = levels.remove(at) else {
             return;
         };
-        level.folders.sort_by(|a, b| by_name(a, b));
-        for path in level.folders {
+        for one in self.arrange(at, level.folders, level.hosts) {
+            let path = match one {
+                Entry::Folder(path) => path,
+                Entry::Host(host) => {
+                    out.push(TreeRow::Host { id: host.id, depth });
+                    continue;
+                }
+            };
             let hosts = levels.get(path).map_or(0, |child| child.count);
             if all_open && hosts == 0 {
                 continue;
             }
             let open = all_open || !self.closed.contains(path);
-            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
             out.push(TreeRow::Folder {
                 path: path.to_owned(),
-                name,
+                name: name_of(path).to_owned(),
                 depth,
                 open,
                 hosts,
@@ -798,13 +845,6 @@ impl Library {
                 self.level(path, depth + 1, levels, all_open, out);
             }
         }
-        level.hosts.sort_by(|a, b| by_title(a, b));
-        out.extend(
-            level
-                .hosts
-                .into_iter()
-                .map(|h| TreeRow::Host { id: h.id, depth }),
-        );
     }
 
     /// The hosts to go through to reach `host`, which comes last. A jump host is the name of a

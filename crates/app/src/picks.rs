@@ -50,11 +50,13 @@ impl Selected {
 pub struct Batch {
     pub hosts: Vec<HostId>,
     pub folders: Vec<String>,
+    /// This computer's shells, which are only dragged, and alone.
+    pub local: bool,
 }
 
 impl Batch {
     pub fn len(&self) -> usize {
-        self.hosts.len() + self.folders.len()
+        self.hosts.len() + self.folders.len() + usize::from(self.local)
     }
 
     /// `3 hosts and 1 folder`
@@ -313,6 +315,7 @@ mod tests {
         let mut batch = Batch {
             hosts: vec![HostId(1); 3],
             folders: vec!["Work".into()],
+            local: false,
         };
         assert_eq!(batch.describe(), "3 hosts and 1 folder");
         batch.hosts.clear();
