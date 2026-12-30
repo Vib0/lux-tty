@@ -105,7 +105,7 @@ pub fn view(s: &Window, l: &'static Look, id: PaneId, beyond: [f32; 4]) -> El {
                     l,
                     id,
                     pane,
-                    crate::rdp::view(id, pane, remote, s.carry.is_some()),
+                    crate::rdp::view(id, pane, remote, s.carry.is_some() && s.stills.are_shown()),
                 ),
                 (None, None) => {
                     let caret = (focused && !away, typed && !away);

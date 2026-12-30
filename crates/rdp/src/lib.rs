@@ -7,6 +7,7 @@
 //! it and [`run`] the other one, which the same program file becomes with [`ARGUMENT`].
 
 mod link;
+mod still;
 mod wire;
 
 #[cfg(windows)]
@@ -15,6 +16,7 @@ mod control;
 mod window;
 
 pub use link::Desktop;
+pub use still::{Still, still};
 #[cfg(windows)]
 pub use window::run;
 pub use wire::{Connect, End, News, Order};

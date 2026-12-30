@@ -11,9 +11,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(tty_rdp::ARGUMENT) {
         return tty_rdp::run();
     }
+    windows::a_still_shows_the_desktop();
     windows::nobody_is_there();
     windows::closing_it_ends_it();
-    println!("both passed");
+    println!("all passed");
 }
 
 #[cfg(windows)]
@@ -25,10 +26,15 @@ mod windows {
     use std::time::{Duration, Instant};
 
     use tty_rdp::{ARGUMENT, Connect, Desktop, News};
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{COLORREF, HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, ReleaseDC,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetForegroundWindow, GetWindow,
-        MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE, WS_POPUP,
+        LWA_ALPHA, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes,
+        ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -140,5 +146,79 @@ mod windows {
         assert_eq!(next(&told), News::Gone);
         // SAFETY: as above.
         unsafe { DestroyWindow(window).unwrap() };
+    }
+
+    fn settle() {
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < deadline {
+            pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// As in Lux: a place, the desktop's window in it, and in that one the window with the picture.
+    /// It shows for a moment, and leaves the keyboard where it is.
+    pub fn a_still_shows_the_desktop() {
+        let make = |style, how: WINDOW_STYLE, at, parent| {
+            // SAFETY: a plain call.
+            unsafe {
+                CreateWindowExW(
+                    style,
+                    w!("Static"),
+                    w!(""),
+                    how,
+                    at,
+                    0,
+                    300,
+                    200,
+                    parent,
+                    None,
+                    None,
+                    None,
+                )
+            }
+        };
+        let quiet = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        let top = make(quiet, WS_POPUP, 0, None).expect("a window");
+        let (inside, plain) = (WS_CHILD | WS_VISIBLE, WINDOW_EX_STYLE(0));
+        let place = make(plain, inside, 0, Some(top)).expect("a place");
+        // SAFETY: plain calls for windows of this thread.
+        let own = unsafe {
+            let _ = ShowWindow(top, SW_SHOWNOACTIVATE);
+            // Needs a manifest, which a test does not have on every system.
+            let own = make(WS_EX_LAYERED, inside, 0, Some(place))
+                .or_else(|_| make(plain, inside, 0, Some(place)))
+                .expect("a desktop");
+            let _ = SetLayeredWindowAttributes(own, COLORREF(0), 255, LWA_ALPHA);
+            own
+        };
+        let picture = make(plain, inside, 0, Some(own)).expect("a picture");
+        settle();
+        // SAFETY: as above. What is made here is let go of here.
+        unsafe {
+            let to = GetDC(Some(picture));
+            for (left, color) in [(0, 0x0000ff), (150, 0xff0000)] {
+                let brush = CreateSolidBrush(COLORREF(color));
+                let half = RECT {
+                    left,
+                    top: 0,
+                    right: left + 150,
+                    bottom: 200,
+                };
+                FillRect(to, &half, brush);
+                let _ = DeleteObject(brush.into());
+            }
+            ReleaseDC(Some(picture), to);
+            let _ = GdiFlush();
+        }
+        settle();
+        let still = tty_rdp::still(place.0 as i64).expect("a still");
+        assert_eq!((still.width, still.height), (300, 200));
+        let at = |x: usize| &still.rgba[(100 * 300 + x) * 4..][..4];
+        assert_eq!(at(75), [255, 0, 0, 255]);
+        assert_eq!(at(225), [0, 0, 255, 255]);
+        // SAFETY: as above.
+        let _ = unsafe { DestroyWindow(top) };
+        assert!(tty_rdp::still(place.0 as i64).is_none());
     }
 }

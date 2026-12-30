@@ -94,6 +94,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         }
         caption
     };
+    let waits = s.waits_for_stills();
     let side = (s.settings.sidebar_open).then(|| sidebar::view(s, caption.leading));
     let main = col()
         .key("main")
@@ -122,10 +123,14 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     themes::view(s, &mut layer);
     attached::peek(s, &mut layer);
     crate::peek::view(s, &mut layer);
-    menus::view(s, &mut layer);
-    palette::view(s, &mut layer);
+    if !waits {
+        menus::view(s, &mut layer);
+        palette::view(s, &mut layer);
+    }
     layer.extend(crate::visits::card(s, l));
-    dialogs::view(s, &mut layer);
+    if !waits {
+        dialogs::view(s, &mut layer);
+    }
     layer.extend(s.notice.as_deref().map(|n| notice(l, n)));
     let behind = (MAC && s.themes.glass).then(|| {
         let back = themes::mac_backdrop(l);
