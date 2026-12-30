@@ -226,7 +226,12 @@ impl MuxSession {
             return Err(tf!("{name} has an invalid ID", name = self.name));
         }
         let command = match self.mux {
-            Mux::Tmux => format!("tmux -u attach-session -t '{id}'"),
+            // Without -T it rounds colours to 256, as it can't know this terminal. tmux before 3.2
+            // has no such option. A shell of its own, as the user's may be any.
+            Mux::Tmux => format!(
+                "/bin/sh -c 'tmux -T RGB -V >/dev/null 2>&1 && exec tmux -u -T RGB attach-session -t \"$1\"; \
+                 exec tmux -u attach-session -t \"$1\"' sh '{id}'"
+            ),
             // It takes what a session begins with. The point keeps 1234 from also being 12345.
             Mux::Screen => format!("screen -U -x {id}."),
             Mux::Herdr => format!(
