@@ -3,6 +3,8 @@
 use tty_lang::{t, tf};
 
 use rune::{FileDialogOptions, Tx};
+use tty_core::import::readable;
+use tty_core::setup::lacks_key;
 use tty_core::{Forward, Host, import};
 
 use crate::confirms::Sure;
@@ -99,6 +101,12 @@ impl Window {
     }
 
     pub fn offer_import(&mut self, found: import::Imported, tx: &mut Tx) {
+        let dialog = self.import_dialog(found);
+        self.show(dialog, tx);
+    }
+
+    /// The question before hosts are added, with what does not come along and what they do.
+    pub fn import_dialog(&self, found: import::Imported) -> Dialog {
         let known = |h: &Host| {
             let same =
                 |o: &Host| (o.title(), o.target(), &o.folder) == (h.title(), h.target(), &h.folder);
@@ -106,8 +114,13 @@ impl Window {
         };
         let all = found.hosts.len();
         let new = found.hosts.into_iter().filter(|h| !known(h));
-        let (risky, new): (Vec<Host>, Vec<Host>) =
+        let (risky, mut new): (Vec<Host>, Vec<Host>) =
             new.partition(|h| self.library.takes_over(h.title()));
+        for host in new.iter_mut().filter(|h| lacks_key(h)) {
+            let path = readable(&host.key_file);
+            host.import_notes
+                .push(tf!("Key file not found: {path}", path));
+        }
         let mut words = String::from(t("Passwords are not imported."));
         let here = all - new.len() - risky.len();
         if here > 0 {
@@ -146,26 +159,50 @@ impl Window {
                 names = names.join(t(", "))
             ));
         }
+        // What the hosts do comes first, as a long list scrolls.
+        let title = |host: &Host| readable(host.title());
+        let mut details = Vec::new();
+        let mut section = |head: &str, lines: Vec<String>| {
+            if !lines.is_empty() {
+                details.push(format!("{head}\n{}", lines.join("\n")));
+            }
+        };
+        let starts = new.iter().filter(|h| !h.start.is_empty());
+        let starts = starts.map(|h| format!("{}: {}", title(h), h.start));
+        let starts: Vec<String> = starts.collect();
+        if !starts.is_empty() {
+            let count = starts.len();
+            words.push_str(&tf!(" Startup commands: {count}.", count));
+        }
+        section(t("Startup commands, typed on connect:"), starts);
         let ports = new.iter().flat_map(|host| {
             let line = move |p: &Forward| match p.is_anywhere() {
                 true => tf!(
                     "{host}: {port} leads anywhere (socks)",
-                    host = host.title(),
+                    host = title(host),
                     port = p.here
                 ),
                 false => tf!(
                     "{host}: {port} leads to {target}",
-                    host = host.title(),
+                    host = title(host),
                     port = p.here,
                     target = p.target()
                 ),
             };
             host.ports.iter().map(line)
         });
-        let ports = ports.collect::<Vec<_>>().join("\n");
+        let ports: Vec<String> = ports.collect();
         if !ports.is_empty() {
-            words.push_str(t(" Local ports opened on connect:"));
+            let count = ports.len();
+            words.push_str(&tf!(" Local ports opened on connect: {count}.", count));
         }
+        section(t("Local ports opened on connect:"), ports);
+        let notes = new.iter().flat_map(|host| {
+            let notes = host.import_notes.iter();
+            notes.map(|note| format!("{}: {note}", title(host)))
+        });
+        section(t("Needs attention, marked in the list:"), notes.collect());
+        let details = details.join("\n\n");
         if found.locked > 0 {
             words.push_str(&tf!(" {n} encrypted entries skipped.", n = found.locked));
         }
@@ -187,9 +224,9 @@ impl Window {
             ),
         };
         if let Dialog::Confirm(confirm) = &mut dialog {
-            confirm.quote = ports;
+            confirm.quote = details;
         }
-        self.show(dialog, tx);
+        dialog
     }
 }
 

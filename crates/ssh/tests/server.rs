@@ -133,6 +133,8 @@ impl Server {
 struct Person {
     asked: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<&'static str>>>,
+    /// What the questions said besides.
+    notes: Arc<Mutex<Vec<String>>>,
     distrusts: bool,
     /// User name and password in the safe.
     keeps: Option<(String, &'static str)>,
@@ -170,7 +172,13 @@ impl Person {
                 });
                 let _ = answer.send(saved);
             }
-            Ask::Secrets { fields, answer, .. } => {
+            Ask::Secrets {
+                fields,
+                answer,
+                note,
+                ..
+            } => {
+                person.notes.lock().unwrap().push(note);
                 let mut typed = Vec::new();
                 for field in fields {
                     person.asked.lock().unwrap().push(field.label);
@@ -1453,6 +1461,57 @@ async fn a_server_without_questions_gets_the_password() {
     let refused = server.open(vec![host], &person).await;
     assert!(matches!(refused, Err(Error::Cancelled)));
     assert_eq!(person.asked()[1..], ["Password for nobody"]);
+}
+
+/// A key file that is gone leaves the other ways to sign in, where the server has them.
+#[tokio::test]
+async fn a_missing_key_file_leaves_the_password() {
+    let Some(server) = Server::start("PasswordAuthentication yes") else {
+        return;
+    };
+    let mut host = server.host("gone");
+    let nobody = Person::who_types(&[]);
+    let left = server.open(vec![host.clone()], &nobody).await;
+    assert!(matches!(left, Err(Error::Cancelled)));
+    assert_eq!(nobody.asked()[1..], [format!("Password for {}", me())]);
+    let path = server.at("gone").display().to_string();
+    let why = format!("Key file not found: {path}");
+    assert_eq!(*nobody.notes.lock().unwrap(), [why]);
+
+    // A wrong password is not taken for the missing key.
+    let wrong = Person::who_types(&["a", "b", "c"]);
+    let refused = server.open(vec![host.clone()], &wrong).await;
+    assert!(matches!(refused, Err(Error::Refused { .. })));
+
+    // Nor is a stored one that is refused.
+    let kept = Person {
+        keeps: Some((me(), "not it")),
+        ..Person::default()
+    };
+    let left = server.open(vec![host.clone()], &kept).await;
+    assert!(matches!(left, Err(Error::Cancelled)));
+    let why = format!("Stored password rejected. Key file not found: {path}");
+    assert_eq!(*kept.notes.lock().unwrap(), [why]);
+
+    // One that is there and is no key stays an error.
+    fs::write(server.at("gone"), "no key").unwrap();
+    let broken = server.open(vec![host.clone()], &nobody).await;
+    assert!(matches!(broken, Err(Error::KeyFile { .. })));
+    assert_eq!(nobody.asked(), [""; 0]);
+    fs::remove_file(server.at("gone")).unwrap();
+
+    if let Some((user, password)) = account() {
+        host.user = user;
+        let person = Person::who_types(&[password]);
+        server.open(vec![host], &person).await.unwrap();
+    }
+
+    let server = Server::start("PasswordAuthentication no").unwrap();
+    let host = server.host("gone");
+    let error = server.open(vec![host], &nobody).await.err().unwrap();
+    assert_eq!(nobody.asked().len(), 1, "only the server's key");
+    let path = server.at("gone").display().to_string();
+    assert_eq!(error.to_string(), format!("{path}: key file not found"));
 }
 
 /// Its agent has more keys than a server without PAM lets anyone try. The agent is found through the

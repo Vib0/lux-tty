@@ -340,6 +340,8 @@ impl Connection {
                 refused: 0,
                 note,
                 told: false,
+                missing: None,
+                answered: false,
             };
             match login.run().await? {
                 Outcome::SignedIn => break,

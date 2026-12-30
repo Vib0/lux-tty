@@ -224,12 +224,14 @@ fn host(name: &str, blocks: &[Block], ignored: &mut BTreeSet<&'static str>) -> H
     };
     // Whichever of the two comes first counts.
     let through = settings().find(|(k, _)| k == "proxyjump" || k == "proxycommand");
+    let mut import_notes = Vec::new();
     let jump = match through {
         Some((key, value)) if key == "proxyjump" && *value != "none" => (*value).to_owned(),
         Some((key, value)) if key == "proxycommand" => {
             let gate = gate(value);
             if gate.is_none() && *value != "none" {
                 ignored.insert("ProxyCommand");
+                import_notes.push(super::not_imported("ProxyCommand"));
             }
             gate.unwrap_or_default()
         }
@@ -263,6 +265,7 @@ fn host(name: &str, blocks: &[Block], ignored: &mut BTreeSet<&'static str>) -> H
         port: of("port").parse().unwrap_or(0),
         key_file: of("identityfile").into(),
         jump,
+        import_notes,
         ..Host::default()
     }
 }

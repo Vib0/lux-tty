@@ -8,9 +8,11 @@ mod table;
 mod xml;
 
 use std::collections::BTreeSet;
-use tty_lang::t;
+use tty_lang::{t, tf};
 
+use crate::found::hides_at_sign_in;
 use crate::hosts::{Host, Protocol};
+use crate::setup::is_word;
 
 pub use putty::putty;
 #[cfg(windows)]
@@ -41,6 +43,10 @@ impl Imported {
             host.port = 0;
         }
         if is_elsewhere(&host.key_file) {
+            host.import_notes.push(tf!(
+                "Key file on a network path not imported: {path}",
+                path = readable(&host.key_file)
+            ));
             host.key_file.clear();
             self.keys_elsewhere += 1;
         }
@@ -49,6 +55,16 @@ impl Imported {
             Err(_) => self.skipped.push(host.title().to_owned()),
         }
     }
+}
+
+/// Text of a file as a question shows it, where it can't turn around or push away what is beside it.
+pub fn readable(text: &str) -> String {
+    let shown = text.chars().filter(|c| !hides_at_sign_in(*c));
+    shown.take(200).collect()
+}
+
+fn not_imported(what: &str) -> String {
+    tf!("Not imported: {what}", what)
 }
 
 /// Whether a path leads to another computer. Windows would sign in there to open it, and so give the
@@ -106,18 +122,22 @@ fn remote_desktop(name: &str, text: &str) -> Imported {
         lines.next().unwrap_or_default().trim().to_owned()
     };
     let mut out = Imported::default();
+    let mut import_notes = Vec::new();
     let target = Host::parse_target(&value("full address:s:")).unwrap_or_default();
     let gateway = value("gatewayhostname:s:");
     // 0 and 4: not to be used.
     if !gateway.is_empty() && !matches!(value("gatewayusagemethod:i:").as_str(), "0" | "4") {
         out.ignored.insert(t("the Remote Desktop gateway"));
+        import_notes.push(not_imported(t("the Remote Desktop gateway")));
     }
     if value("remoteapplicationmode:i:") == "1" {
         out.ignored.insert(t("the RemoteApp"));
+        import_notes.push(not_imported(t("the RemoteApp")));
     }
     out.add(Host {
         name: name.rsplit_once('.').map_or(name, |(stem, _)| stem).into(),
         protocol: Protocol::Rdp,
+        import_notes,
         user: value("username:s:"),
         // Shared is what Windows does without the line, and Lux too.
         own_clipboard: value("redirectclipboard:i:") == "0",
@@ -206,6 +226,10 @@ fn moba_session(
         user,
         ..Host::default()
     };
+    let mut ignore = |host: &mut Host, what: &'static str| {
+        ignored.insert(what);
+        host.import_notes.push(not_imported(what));
+    };
     if protocol == Protocol::Ssh {
         // Fields 8 to 10 are the gateways' hosts, ports and users, each separated by `|`.
         let [hosts, ports, users] = [field(8), field(9), field(10)];
@@ -226,16 +250,21 @@ fn moba_session(
         host.jump = jumps.join(", ");
         host.key_file = moba_path(&field(14));
         if host.key_file.is_empty() && !field(14).is_empty() {
-            ignored.insert(t("the private key"));
+            let path = readable(&field(14));
+            let note = tf!("Key file not imported: {path}", path);
+            host.import_notes.push(note);
         }
         if !field(15).trim_matches('|').is_empty() {
-            ignored.insert(t("the gateway's private key"));
+            ignore(&mut host, t("the gateway's private key"));
         }
-        if !field(7).is_empty() {
-            ignored.insert(t("the command at login"));
+        // What can't be read in the question before the import is not typed for anyone.
+        let command = field(7);
+        match is_word(&command) && !command.contains(hides_at_sign_in) {
+            true => host.start = command.trim().to_owned(),
+            false => ignore(&mut host, t("the command at login")),
         }
     } else if protocol == Protocol::Rdp && !(field(13).is_empty() && field(20).is_empty()) {
-        ignored.insert(t("the Remote Desktop gateway"));
+        ignore(&mut host, t("the Remote Desktop gateway"));
     }
     host.check().ok()?;
     Some(host)

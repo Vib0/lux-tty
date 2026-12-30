@@ -2,6 +2,7 @@
 //! saved commands. What it says is only taken over after a look, as anyone can write such a file.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use tty_lang::{t, tf};
 
 use serde::{Deserialize, Serialize};
@@ -101,6 +102,7 @@ fn plain(host: &Host) -> Host {
         safe: false,
         never_save: false,
         look_at_start: false,
+        import_notes: Vec::new(),
         key_file: portable(&host.key_file),
         port: match host.port == host.protocol.default_port() {
             true => 0,
@@ -216,19 +218,27 @@ pub fn read(bytes: &[u8]) -> Result<Setup, String> {
     Ok(out)
 }
 
+/// Where a key file is on this computer. MobaXterm writes `~` the way of Windows.
+pub fn key_path(path: &str) -> PathBuf {
+    let rest = match path.strip_prefix(r"~\") {
+        Some(rest) => Some(rest.replace('\\', "/")),
+        None => path.strip_prefix("~/").map(Into::into),
+    };
+    match rest.zip(std::env::home_dir()) {
+        Some((rest, home)) => home.join(rest),
+        None => path.into(),
+    }
+}
+
+/// Whether the host has a key file that is not on this computer.
+pub fn lacks_key(host: &Host) -> bool {
+    let uses_keys = host.protocol == Protocol::Ssh && !host.key_file.is_empty();
+    uses_keys && !key_path(&host.key_file).is_file()
+}
+
 /// How many of the hosts have a key file that is not on this computer.
 pub fn missing_keys(hosts: &[&Host]) -> usize {
-    let missing = |path: &str| {
-        // MobaXterm writes it the way of Windows.
-        let rest = path.strip_prefix("~/").or(path.strip_prefix(r"~\"));
-        let home = rest.zip(std::env::home_dir());
-        let path = home.map_or(path.into(), |(rest, home)| {
-            home.join(rest.replace('\\', "/"))
-        });
-        !path.is_file()
-    };
-    let with_key = hosts.iter().filter(|h| !h.key_file.is_empty());
-    with_key.filter(|h| missing(&h.key_file)).count()
+    hosts.iter().filter(|h| lacks_key(h)).count()
 }
 
 /// A name that is not to be trusted, for a message.
@@ -301,6 +311,7 @@ impl Setup {
                 self.skipped.push(shown(host.title()));
                 continue;
             }
+            host.import_notes.clear();
             if is_elsewhere(&host.key_file) {
                 host.key_file.clear();
                 self.keys_elsewhere += 1;

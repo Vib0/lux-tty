@@ -10,6 +10,7 @@ use tty_lang::{later, t, tf};
 
 use tokio::task::AbortHandle;
 use tokio::time::{sleep, timeout};
+use tty_core::setup::lacks_key;
 use tty_core::{Host, HostId, LOOK, Protocol, TreeRow, read_look};
 use tty_safe::AccountId;
 use tty_ssh::{Ask, Connection, Error, Knock, knock};
@@ -30,6 +31,7 @@ const NEW_KEY: &str = later("Unknown host key. Connect once first");
 const WANTS_MORE: &str = later("Prompted for input. Assign an identity");
 const WANTS_ELSE: &str = later("Needs more than the stored password");
 const ELSEWHERE: &str = later("Needs an interactive sign-in");
+const NO_KEY: &str = later("Key file not found");
 const WRONG: &str = later("Stored password rejected");
 
 /// What came up while a connection had nobody to ask.
@@ -38,6 +40,8 @@ struct Quiet {
     question: OnceLock<&'static str>,
     /// Whose password the last server on the way was given.
     given: Mutex<Option<AccountId>>,
+    /// The key file of the last server on the way is not there.
+    no_key: AtomicBool,
 }
 
 impl Quiet {
@@ -267,10 +271,28 @@ impl Window {
         let quiet = Arc::new(Quiet::default());
         let noted = quiet.clone();
         let ask = move |ask: Ask| {
+            // Without its key, the stored password is for the user to try: a server that wants the key
+            // would refuse it. An agent may still have the key.
+            let ask = match ask {
+                Ask::Account { host, answer } => {
+                    let no_key = lacks_key(&host);
+                    noted.no_key.store(no_key, Ordering::Relaxed);
+                    if no_key {
+                        *noted.given.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                        let _ = answer.send(None);
+                        return;
+                    }
+                    Ask::Account { host, answer }
+                }
+                ask => ask,
+            };
             // Letting go of the question ends the connection.
             let _ = match &ask {
                 Ask::NewHost { .. } => noted.question.set(NEW_KEY),
                 Ask::Secrets { .. } if ask.is_after_saved() => noted.question.set(WRONG),
+                Ask::Secrets { .. } if noted.no_key.load(Ordering::Relaxed) => {
+                    noted.question.set(NO_KEY)
+                }
                 Ask::Secrets { .. } => noted.question.set(WANTS_MORE),
                 Ask::Notice { .. } => noted.question.set(ELSEWHERE),
                 Ask::NoticeNow(_) => Ok(()),
@@ -478,6 +500,39 @@ mod tests {
         window.settle_undetected();
         let checks = &window.checks;
         assert!(checks.looks.is_empty() && checks.busy.is_empty() && checks.trying.is_empty());
+    }
+
+    #[test]
+    fn a_check_keeps_the_password_when_the_key_file_is_gone() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let spec = AppSpec::without_init(NAME, (400.0, 300.0), crate::view::view);
+        let app = App::new(spec);
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let window = Window::new(link, None);
+        let (ask, quiet) = window.quiet_asker();
+        let (answer, mut answered) = oneshot::channel();
+        let host = Box::new(Host {
+            address: "one.invalid".into(),
+            key_file: "/no/such/key".into(),
+            ..Host::default()
+        });
+        // Answered at once, without the safe.
+        ask(Ask::Account { host, answer });
+        assert!(matches!(answered.try_recv(), Ok(None)));
+        let (answer, _answered) = oneshot::channel();
+        ask(Ask::Secrets {
+            title: String::new(),
+            note: String::new(),
+            said: None,
+            fields: Vec::new(),
+            account: None,
+            answer,
+        });
+        assert_eq!(quiet.question(), Some(NO_KEY));
+        assert_eq!(quiet.given(), None);
     }
 
     #[test]

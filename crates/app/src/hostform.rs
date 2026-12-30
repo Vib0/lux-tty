@@ -83,6 +83,8 @@ impl HostForm {
             key_file: of(&self.key_file),
             jump: of(&self.jump),
             start: of(&self.start),
+            // Whoever saves the dialog has seen them.
+            import_notes: Vec::new(),
             ..self.host.clone()
         };
         // People paste whole targets here.
@@ -270,7 +272,15 @@ pub fn view(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>) 
             .build(&l.kit, layer);
         return;
     }
-    let mut body = col().w_full().gap(14.0).child(protocols);
+    let notes = &form.host.import_notes;
+    let notes = (!notes.is_empty()).then(|| {
+        text(notes.join("\n"))
+            .font(BODY)
+            .color(l.test)
+            .wrap_anywhere()
+            .w_full()
+    });
+    let mut body = col().w_full().gap(14.0).children(notes).child(protocols);
     body = address(s, l, form, body);
     body = sign_in(s, l, form, body, layer);
     if vnc {

@@ -24,7 +24,7 @@ const HEIGHT: f32 = 190.0;
 #[derive(Default)]
 pub struct Card {
     /// The host, and where its card is.
-    shown: Option<(HostId, [f32; 2])>,
+    pub shown: Option<(HostId, [f32; 2])>,
     /// Counts what the pointer did, to tell an old wait from the last one.
     moves: u64,
 }
@@ -127,6 +127,8 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
     let notes = found.and_then(guests::refusal).into_iter();
     let notes = notes.chain(s.about_check(host));
     let notes = notes.map(|note| text(note).font(SMALL).color(l.muted).wrap());
+    let import = host.import_notes.iter();
+    let import = import.map(|note| text(note).font(SMALL).color(l.test).wrap_anywhere());
     let mark = symbol(s, host);
     let logo = el()
         .size(26.0, 26.0)
@@ -159,6 +161,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .child(name.min_w(0.0)),
         )
         .children(known)
+        .children(import)
         .children(notes);
     layer.push(card);
 }

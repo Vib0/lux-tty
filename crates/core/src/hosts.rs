@@ -182,6 +182,9 @@ pub struct Host {
     /// What is typed in its containers, which are found again at each look.
     #[serde(rename = "container", skip_serializing_if = "Vec::is_empty")]
     pub containers: Vec<ContainerStart>,
+    /// What an import could not take over. The list marks the host until it is saved in its dialog.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub import_notes: Vec<String>,
 }
 
 /// What is typed for the user in every new terminal of one container of a host.
@@ -713,6 +716,13 @@ impl Library {
     pub fn toggle_folder(&mut self, path: &str) {
         if !self.closed.remove(path) {
             self.closed.insert(path.to_owned());
+        }
+    }
+
+    /// Takes the mark of an import from the hosts.
+    pub fn clear_import_notes(&mut self, hosts: &[HostId]) {
+        for host in self.hosts.iter_mut().filter(|h| hosts.contains(&h.id)) {
+            host.import_notes.clear();
         }
     }
 

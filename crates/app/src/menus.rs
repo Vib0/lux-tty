@@ -110,6 +110,15 @@ fn pin(s: &Window, hosts: &[HostId]) -> MenuItem {
     then(name, pin).icon(&icons::PIN)
 }
 
+/// Takes the mark of an import from the hosts, if one of them has it.
+fn clear_notes(s: &Window, hosts: &[HostId]) -> Option<MenuItem> {
+    let mut listed = hosts.iter().filter_map(|id| s.library.host(*id));
+    listed.find(|h| !h.import_notes.is_empty())?;
+    let hosts = hosts.to_vec();
+    let clear = move |s: &mut Window, _: &mut Tx| s.change_hosts(|l| l.clear_import_notes(&hosts));
+    Some(then(t("Clear import warning"), clear).icon(&icons::CIRCLE_ALERT))
+}
+
 /// Chooses one identity for everything selected, folders and all.
 fn pick_identity(s: &mut Window, tx: &mut Tx) {
     let hosts = s.picked_hosts();
@@ -175,7 +184,11 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                         .icon(&icons::FILES),
                 )
                 .item(pin(s, &[id]))
-                .item(tags(s, &[id]))
+                .item(tags(s, &[id]));
+            if let Some(clear) = clear_notes(s, &[id]) {
+                menu = menu.item(clear);
+            }
+            menu = menu
                 .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
                 .separator()
                 .item(
@@ -256,6 +269,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .separator();
             if !s.picked_hosts().is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
+            }
+            let picked: Vec<HostId> = s.picked_hosts().iter().map(|h| h.id).collect();
+            if let Some(clear) = clear_notes(s, &picked) {
+                menu = menu.item(clear);
             }
             menu = menu
                 .item(

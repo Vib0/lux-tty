@@ -15,6 +15,7 @@ use russh::keys::{
 use russh::{MethodKind, MethodSet};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, sleep_until};
+use tty_core::setup::key_path;
 use tty_core::{Host, hides_at_sign_in};
 use zeroize::Zeroizing;
 
@@ -65,6 +66,11 @@ pub struct Login<'a> {
     pub note: &'static str,
     /// A text of the server was shown on this connection while waiting.
     pub told: bool,
+    /// The host's key file, if the server takes keys and it is not there. The other ways to sign in
+    /// are left.
+    pub missing: Option<PathBuf>,
+    /// A password was sent or asked for.
+    pub answered: bool,
 }
 
 pub enum Outcome {
@@ -180,6 +186,9 @@ impl Login<'_> {
             } => remaining_methods,
         };
         let mut keys_tried = !self.keys;
+        if keys_tried {
+            self.missing = missing_key(self.host);
+        }
         // Each round is one factor. A server that wants more than a few is not a real one.
         for round in 0..4 {
             let mut step = Step::No;
@@ -214,7 +223,16 @@ impl Login<'_> {
                 Step::HungUp(_) => return Err(Error::Ssh(russh::Error::Disconnect)),
             }
         }
-        Err(self.refused())
+        // Without this, nobody would know what the server wanted.
+        let others = [MethodKind::KeyboardInteractive, MethodKind::Password];
+        let only_key = !others.iter().any(|m| methods.contains(m));
+        match self.missing.take() {
+            Some(path) if only_key || !self.answered => Err(Error::KeyFile {
+                path,
+                reason: t("key file not found").into(),
+            }),
+            _ => Err(self.refused()),
+        }
     }
 
     fn refused(&self) -> Error {
@@ -247,7 +265,7 @@ impl Login<'_> {
     }
 
     async fn keys(&mut self) -> Result<Step, Error> {
-        let chosen = (!self.host.key_file.is_empty()).then(|| expand_home(&self.host.key_file));
+        let chosen = (!self.host.key_file.is_empty()).then(|| key_path(&self.host.key_file));
         let only = chosen.as_deref().and_then(public_key_of);
 
         // One key can be in both agents and in a file, and is not worth two tries.
@@ -317,6 +335,10 @@ impl Login<'_> {
             }
         }
 
+        self.missing = missing_key(self.host);
+        if self.missing.is_some() {
+            return Ok(Step::No);
+        }
         if let Some(path) = chosen {
             return self.key_file(&path, true).await;
         }
@@ -481,6 +503,7 @@ impl Login<'_> {
                     (self.ask)(Ask::NoticeNow(None));
                 }
                 asked += 1;
+                self.answered |= matches!(&reply, Reply::InfoRequest { .. });
                 if asked > MOST_QUESTIONS {
                     return Ok(Step::No);
                 }
@@ -539,7 +562,7 @@ impl Login<'_> {
                         heard.keep(readable(&name, &instructions));
                         let said = self.said(&std::mem::take(&mut heard.texts));
                         let note = match std::mem::take(&mut wrong) {
-                            true if std::mem::take(&mut used) => saved_wrong(self.typed).into(),
+                            true if std::mem::take(&mut used) => self.rejected(),
                             true => t("Failed. Try again.").into(),
                             false if asked == 1 => self.opening(),
                             false => String::new(),
@@ -634,11 +657,21 @@ impl Login<'_> {
         })
     }
 
+    /// What the question after a stored password says.
+    fn rejected(&self) -> String {
+        let wrong = saved_wrong(self.typed);
+        match &self.missing {
+            Some(path) => format!("{wrong} {}", no_key(path)),
+            None => wrong.into(),
+        }
+    }
+
     /// What the first question says.
     fn opening(&self) -> String {
-        match self.note {
-            "" => untried(self.untried),
-            note => note.into(),
+        match (self.note, &self.missing) {
+            ("", Some(path)) => no_key(path),
+            ("", None) => untried(self.untried),
+            (note, _) => note.into(),
         }
     }
 
@@ -649,6 +682,7 @@ impl Login<'_> {
             return Ok(Step::HungUp(""));
         }
         let mut note = self.opening();
+        self.answered = true;
         if let Some(saved) = self.saved.take() {
             self.sent.store(true, Ordering::Relaxed);
             let tried = self
@@ -660,7 +694,7 @@ impl Login<'_> {
                 result => result?,
             };
             match Step::from(result) {
-                Step::No => note = wrong.into(),
+                Step::No => note = self.rejected(),
                 Step::HungUp(_) => return Ok(Step::HungUp(wrong)),
                 step => return Ok(step),
             }
@@ -810,14 +844,18 @@ fn is_usable(certificate: &Certificate) -> bool {
     (certificate.valid_after()..certificate.valid_before()).contains(&now)
 }
 
-fn expand_home(path: &str) -> PathBuf {
-    match (
-        path.strip_prefix("~/").or(path.strip_prefix(r"~\")),
-        std::env::home_dir(),
-    ) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => path.into(),
-    }
+fn no_key(path: &Path) -> String {
+    tf!("Key file not found: {path}", path = path.display())
+}
+
+/// The host's own key file, if it is not there. One that is there and can't be read is an error.
+fn missing_key(host: &Host) -> Option<PathBuf> {
+    let path = (!host.key_file.is_empty()).then(|| key_path(&host.key_file))?;
+    let gone = |e: std::io::Error| {
+        use std::io::ErrorKind::{InvalidFilename, NotADirectory, NotFound};
+        matches!(e.kind(), NotFound | NotADirectory | InvalidFilename)
+    };
+    std::fs::metadata(&path).is_err_and(gone).then_some(path)
 }
 
 /// What a server wrote in a message, to be read by a person. What stood apart stays apart, so that

@@ -308,21 +308,68 @@ fn a_mobaxterm_key_comes_along() {
              a= #109#0%192.0.2.1%22%me%%-1%-1%%%%%0%0%0%{key}%%-1%0%0%0%%1080%%0%0%1#x#0# #-1\n"
         );
         let got = mobaxterm(text.as_bytes());
-        let ignored: Vec<_> = got.ignored.iter().copied().collect();
-        (got.hosts[0].key_file.clone(), ignored, got.keys_elsewhere)
+        let host = &got.hosts[0];
+        assert!(got.ignored.is_empty());
+        (
+            host.key_file.clone(),
+            host.import_notes.join(", "),
+            got.keys_elsewhere,
+        )
     };
-    let key = |path: &str| (path.to_owned(), vec![], 0);
+    let key = |path: &str| (path.to_owned(), String::new(), 0);
     assert_eq!(session(""), key(""));
     assert_eq!(
         session(r"_CurrentDrive_:\keys\a.ppk"),
         key(r"C:\keys\a.ppk")
     );
     assert_eq!(session(r"_ProfileDir_\.ssh\id"), key(r"~\.ssh\id"));
+    let none = |note: &str, elsewhere| (String::new(), note.to_owned(), elsewhere);
     assert_eq!(
         session(r"_Elsewhere_\id"),
-        (String::new(), vec!["the private key"], 0)
+        none(r"Key file not imported: _Elsewhere_\id", 0)
     );
-    assert_eq!(session(r"\\files\share\id"), (String::new(), vec![], 1));
+    assert_eq!(
+        session(r"\\files\share\id"),
+        none(
+            r"Key file on a network path not imported: \\files\share\id",
+            1
+        )
+    );
+}
+
+#[test]
+fn a_mobaxterm_command_comes_along() {
+    let session = |command: &str, gateway_key: &str| {
+        let text = format!(
+            "[Bookmarks]\nSubRep=\nImgNum=42\n\
+             a= #109#0%192.0.2.1%22%me%%-1%-1%{command}%%%%0%0%0%%{gateway_key}%-1%0%0%0%%1080%%0%0%1#x#0# #-1\n"
+        );
+        let mut got = mobaxterm(text.as_bytes());
+        let host = got.hosts.remove(0);
+        (host.start, host.import_notes)
+    };
+    assert_eq!(session("", ""), (String::new(), vec![]));
+    assert_eq!(
+        session("cd /srv__PTVIRG__ ls __PIPE__ wc", ""),
+        ("cd /srv; ls | wc".to_owned(), vec![])
+    );
+    // Hidden characters could make it read like another one.
+    for hidden in ["ls\u{202e}x", "ls\u{2028}x"] {
+        assert_eq!(
+            session(hidden, ""),
+            (
+                String::new(),
+                vec!["Not imported: the command at login".to_owned()]
+            )
+        );
+    }
+    assert_eq!(
+        session("", "C:\\gate"),
+        (
+            String::new(),
+            vec!["Not imported: the gateway's private key".to_owned()]
+        )
+    );
 }
 
 #[test]

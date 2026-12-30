@@ -17,7 +17,7 @@ use crate::state::Window;
 
 pub struct Confirm {
     title: String,
-    words: String,
+    pub words: String,
     /// Shown as it is, such as text about to be pasted.
     pub quote: String,
     button: String,

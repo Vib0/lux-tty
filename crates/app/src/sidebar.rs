@@ -1399,6 +1399,11 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -
     let line = line.child(name.grow(1.0).min_w(0.0));
     let pin = || icon(&icons::PIN, 12.0).color(l.faint);
     let line = line.children(host.pinned.then(|| el().label(t("Pinned")).child(pin())));
+    let notes = (!host.import_notes.is_empty()).then(|| {
+        let mark = icon(&icons::CIRCLE_ALERT, 13.0).color(l.test);
+        el().label(t("Import incomplete")).child(mark)
+    });
+    let line = line.children(notes);
     // The only red in the list, and a thin ring, as many may be off at once.
     let dot = match answers {
         Some(false) => el()

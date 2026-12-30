@@ -8,6 +8,7 @@ use tty_safe::Safe;
 use tty_session::Shell;
 use tty_ssh::{Ask, Entry, Field, Kind, RemotePath, Whose};
 
+use crate::confirms::Sure;
 use crate::desktop::Desktop;
 use crate::dialogs::Dialog;
 use crate::files::FilesPanel;
@@ -23,6 +24,33 @@ use crate::usage::Monitor;
 type Scene = (&'static str, fn(&mut Window));
 
 pub const SCENES: &[Scene] = &[
+    ("import", |s| {
+        work(s);
+        s.dialog = Some(s.import_dialog(moba()));
+    }),
+    ("import-marks", |s| {
+        hosts(s);
+        if let Dialog::Confirm(confirm) = s.import_dialog(moba())
+            && let Sure::Import(hosts) = confirm.sure
+        {
+            for host in hosts {
+                s.library.bring(host);
+            }
+        }
+        let backup = s.library.by_title("backup").map(|h| h.id);
+        s.sidebar.card.shown = backup.map(|id| (id, [260.0, 330.0]));
+    }),
+    ("import-edit", |s| {
+        work(s);
+        let hosts = moba().hosts.into_iter().map(|mut host| {
+            host.import_notes = vec![format!("Key file not found: {}", host.key_file)];
+            host
+        });
+        s.dialog = hosts
+            .filter(|h| h.name == "backup")
+            .map(Dialog::for_host)
+            .next();
+    }),
     ("readme-files", |s| {
         work(s);
         calm(s);
@@ -1231,6 +1259,23 @@ fn tab_room() -> f32 {
     let width = size.and_then(|size| size.split('x').next()?.parse::<f32>().ok());
     // Without the sidebar and the buttons in the first line.
     width.unwrap_or(1180.0) - 416.0
+}
+
+/// Sessions of MobaXterm, some with what can't be taken over.
+fn moba() -> tty_core::import::Imported {
+    let line = |name: &str, at: u8, command: &str, key: &str| {
+        format!(
+            "{name}= #109#0%192.0.2.{at}%22%admin%%-1%-1%{command}%%%%0%0%0%{key}%%-1%0%0%0%%1080%%0%0%1#x#0# #-1\n"
+        )
+    };
+    let text = [
+        "[Bookmarks]\nSubRep=Imported\nImgNum=41\n".to_owned(),
+        line("app-01", 21, "sudo -i", ""),
+        line("app-02", 22, "cd /srv/app__PTVIRG__ git status", ""),
+        line("backup", 23, "", r"_CurrentDrive_:\keys\backup.ppk"),
+        line("monitor", 24, "", ""),
+    ];
+    tty_core::import::mobaxterm(text.concat().as_bytes())
 }
 
 fn work(s: &mut Window) {
@@ -3168,6 +3213,58 @@ mod tests {
             assert_eq!(turn(0.5), 12.0, "{name}");
             assert_eq!(turn(0.5), 13.0, "{name}");
         }
+    }
+
+    /// A name with a sign in it that turns text around would show the command backwards.
+    #[test]
+    fn a_name_can_not_disguise_the_command() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let run = window(&threads, |_| {});
+        let mut found = moba();
+        found.hosts.truncate(1);
+        found.hosts[0].name = format!("app\u{202e}{}", "x".repeat(5000));
+        let Dialog::Confirm(confirm) = run.state.import_dialog(found) else {
+            panic!("a question");
+        };
+        assert!(!confirm.quote.contains('\u{202e}') && confirm.quote.len() < 300);
+        assert!(confirm.quote.ends_with("x: sudo -i"));
+    }
+
+    #[test]
+    fn an_import_marks_what_needs_attention() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |_| {});
+        run.update(|s, tx| s.offer_import(moba(), tx));
+        let Some(Dialog::Confirm(confirm)) = &run.state.dialog else {
+            panic!("a question");
+        };
+        let said = "Startup commands, typed on connect:\n\
+                    app-01: sudo -i\n\
+                    app-02: cd /srv/app; git status\n\n\
+                    Needs attention, marked in the list:\n\
+                    backup: Key file not found: C:\\keys\\backup.ppk";
+        assert_eq!(
+            confirm.words,
+            "Passwords are not imported. Startup commands: 2."
+        );
+        assert_eq!(confirm.quote, said);
+        run.update(|s, tx| s.answer_sure(tx));
+        let backup = |s: &Window| s.library.by_title("backup").unwrap().clone();
+        let host = backup(&run.state);
+        assert_eq!(host.import_notes.len(), 1);
+        assert!(
+            run.state
+                .library
+                .by_title("app-01")
+                .unwrap()
+                .import_notes
+                .is_empty()
+        );
+        // Whoever saves the dialog has seen it.
+        run.update(|s, tx| s.show(Dialog::for_host(host), tx));
+        run.update(|s, tx| s.save_host(tx));
+        assert!(run.state.dialog.is_none());
+        assert!(backup(&run.state).import_notes.is_empty());
     }
 
     /// Two tabs with one pane each, and the split one: 1 | 2 over 3, then 4, then 5.
