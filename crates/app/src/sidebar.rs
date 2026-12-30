@@ -36,6 +36,8 @@ const ABOVE: f32 = 8.0;
 /// How much is seen of what is dragged, where it would go.
 const GAP: f32 = 0.45;
 const PILL: f32 = 22.0;
+/// Left and right of the lines in the card below the files.
+pub const IN_CARD: f32 = 4.0;
 /// How much further to the right a line begins than its folder.
 const STEP: f32 = 14.0;
 const MARK: f32 = 11.0;
@@ -995,10 +997,7 @@ fn tree_line(
     selected: bool,
 ) -> El {
     // A pill has its arrow further in, and still above the line down from it.
-    let pill = matches!(
-        on,
-        Selected::Folder(_) | Selected::Shells | Selected::Part(_)
-    );
+    let pill = matches!(on, Selected::Folder(_) | Selected::Shells);
     let first = if pill { 0.0 } else { 6.0 };
     let base = row()
         .w_full()
@@ -1059,7 +1058,9 @@ fn tree_line(
 /// Whether there is room above a line, as it begins something.
 fn has_room(rows: &[Row], at: usize) -> bool {
     let begins = match &rows[at] {
-        Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. } | Row::Part { .. } => true,
+        Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. } => true,
+        // Folded, two of them are right below each other.
+        Row::Part { .. } => at > 0 && !matches!(rows[at - 1], Row::Part { .. }),
         // The hosts at the top level, right below the shells.
         Row::Tree(TreeRow::Host { depth: 0, .. }) => {
             at > 0 && matches!(rows[at - 1], Row::Shell(_) | Row::Shells { .. })
@@ -1125,6 +1126,13 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
                 };
                 let has_room = has_room(&rows, at);
                 let room = if has_room { ABOVE } else { 0.0 };
+                let line = match &rows[at] {
+                    Row::Part { .. } if at > 0 => {
+                        let above = el().pin(Some(-IN_CARD), Some(0.0), Some(-IN_CARD), None);
+                        line.child(above.h(1.0).fill(s.look_of_lists().line).inert())
+                    }
+                    _ => line,
+                };
                 let line = match depth {
                     Some(depth) if !under_folder && !has_room => {
                         // From where the names begin.
@@ -1242,7 +1250,10 @@ fn pill(l: &Look, name: El, open: bool, lines: usize, chosen: bool) -> El {
 
 fn shells_row(l: &'static Look, open: bool, count: usize, lit: bool) -> El {
     let name = text(t("Local")).color(l.text);
-    group_row(l, Selected::Shells, name, open, count, lit)
+    tree_line(l, 0, ROW, Selected::Shells, true, lit)
+        .role("treeitem")
+        .expanded(open)
+        .child(pill(l, name, open, count, lit))
         .on_press(|s: &mut Window, tx: &mut Tx| {
             if !s.press_line(Selected::Shells, tx) {
                 s.fold_shells();
@@ -1253,24 +1264,47 @@ fn shells_row(l: &'static Look, open: bool, count: usize, lit: bool) -> El {
         })
 }
 
+/// The heading of a part below the files, as a strip from one side of their card to the other.
 fn part_row(l: &'static Look, part: Part, name: &str, open: bool, count: usize, lit: bool) -> El {
-    let name = text(name).color(l.text);
-    group_row(l, Selected::Part(part), name, open, count, lit).on_press(
-        move |s: &mut Window, tx: &mut Tx| {
+    let turn = if open {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    let arrow = icon(&icons::CHEVRON_RIGHT, 13.0)
+        .color(l.faint)
+        .rotate(turn);
+    let name = text(name).font(FOLDER).color(l.text);
+    let count = (!open).then(|| text(count.to_string()).font(SMALL).color(l.faint));
+    let strip = || {
+        el().pin(Some(-IN_CARD), Some(0.0), Some(-IN_CARD), Some(0.0))
+            .inert()
+    };
+    let back = match lit {
+        true => strip().fill(l.accent.alpha(0.24)),
+        false => strip().fill(l.hover).group_fill(l.active),
+    };
+    row()
+        .w_full()
+        .h(ROW)
+        .pl(6.0)
+        .pr(8.0)
+        .gap(5.0)
+        .items_center()
+        .hover_group()
+        .press_group()
+        .role("treeitem")
+        .expanded(open)
+        .child(back)
+        .child(pressed(strip(), l.active))
+        .child(arrow)
+        .child(name.truncate().grow(1.0).min_w(0.0))
+        .children(count)
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
             if !s.press_line(Selected::Part(part), tx) {
                 s.fold_part(part);
             }
-        },
-    )
-}
-
-/// The line above a group that is no folder.
-fn group_row(l: &'static Look, one: Selected, name: El, open: bool, count: usize, lit: bool) -> El {
-    let moves = one == Selected::Shells;
-    tree_line(l, 0, ROW, one, moves, lit)
-        .role("treeitem")
-        .expanded(open)
-        .child(pill(l, name, open, count, lit))
+        })
 }
 
 fn shell_row(s: &Window, l: &'static Look, shell: &Shell, lit: bool) -> El {
