@@ -4,14 +4,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tty_lang::{t, tf};
 
-use rune::{El, Key, Mods, TextEdit, Tx, col, el, row, text};
+use rune::{
+    El, FileDialogOptions, Key, Mods, SecretCopy, SecretState, TextEdit, Tx, col, el, row, text,
+};
 use rune_kit::{Button, ButtonVariant, TextInput};
 use tokio::task::AbortHandle;
 use tty_core::{Host, HostId};
 use tty_safe::{AccountId, Error, Memory, Place, Safe};
 use tty_ssh::{Ask, Saved, Zeroizing};
 
-use crate::dialogs::{Act, Dialog, buttons, cancel, labelled, paragraph, primary, quote};
+use crate::dialogs::{Act, Dialog, buttons, cancel, labelled, paragraph, primary};
 use crate::icons;
 use crate::identity::{Waiting, Want};
 use crate::layout::PaneId;
@@ -150,58 +152,139 @@ enum Page {
     Master,
 }
 
-/// Two fields for a new password that protects a file, and a suggestion for one.
+/// Two fields for a new password that protects a file, or one that Lux generates.
 pub struct Twice {
     first: TextEdit,
     again: TextEdit,
-    suggested: Zeroizing<String>,
-    error: Option<String>,
+    /// What was generated. It counts as long as it is in the first field, and is never shown.
+    generated: Zeroizing<String>,
+    kept: Kept,
+    /// Named in the file it is saved to, so one does not take the place of another.
+    purpose: &'static str,
+    error: Option<Wrong>,
+}
+
+/// Where a generated password is, so it is not lost with its dialog.
+#[derive(Default)]
+enum Kept {
+    #[default]
+    Nowhere,
+    Copied(SecretCopy),
+    /// Saved, or the user was told that the copy is gone and went on.
+    Safely,
+}
+
+/// What is wrong with the two fields, and what was in them.
+struct Wrong {
+    why: String,
+    typed: [Zeroizing<String>; 2],
 }
 
 impl Twice {
-    pub fn new() -> Twice {
+    pub fn new(purpose: &'static str) -> Twice {
         Twice {
             first: field("").secure(),
             again: field("").secure(),
-            suggested: Zeroizing::default(),
+            generated: Zeroizing::default(),
+            kept: Kept::Nowhere,
+            purpose,
             error: None,
         }
     }
 
-    /// The password, if it is good and was typed twice the same. Otherwise the fields say why not.
+    fn is_generated(&self) -> bool {
+        !self.generated.is_empty() && *self.generated == self.first.text
+    }
+
+    /// The password, if it is good and was typed twice the same, or generated and kept somewhere.
+    /// Otherwise the fields say why not.
     pub fn read(&mut self) -> Option<Zeroizing<String>> {
         let error = match tty_safe::weakness(&self.first.text) {
+            _ if self.is_generated() && self.missing().is_some() => {
+                self.missing().unwrap_or_default()
+            }
             Some("") => t("Enter a password or generate one"),
             Some(weakness) => weakness,
+            None if self.is_generated() => return self.good(),
             None if self.again.text.is_empty() => t("Repeat the password"),
             None if self.first.text != self.again.text => t("Passwords do not match"),
-            None => {
-                self.error = None;
-                return Some(Zeroizing::new(self.first.text.clone()));
-            }
+            None => return self.good(),
         };
-        self.error = Some(error.into());
+        self.complain(error);
+        // Whether it was pasted in time only the user knows.
+        if let Kept::Copied(copy) = &self.kept
+            && copy.state() == SecretState::Cleared
+        {
+            self.kept = Kept::Safely;
+        }
         None
     }
 
-    fn suggest(&mut self) {
-        match tty_safe::suggest() {
-            Ok(words) => {
-                self.first = field(&words).secure();
-                self.again = field("").secure();
-                self.suggested = words;
-                self.error = None;
-            }
-            Err(e) => self.error = Some(e.to_string()),
+    /// Why the generated password may be lost with this dialog.
+    fn missing(&self) -> Option<&'static str> {
+        match &self.kept {
+            Kept::Nowhere => Some(t("Copy or save the password first")),
+            Kept::Copied(copy) => said_of_copy(&copy.state()),
+            Kept::Safely => None,
         }
     }
 
-    /// `of` finds these fields in the window again. The first one gets the key `first`, if any.
+    fn good(&mut self) -> Option<Zeroizing<String>> {
+        self.error = None;
+        Some(Zeroizing::new(self.first.text.clone()))
+    }
+
+    fn typed(&self) -> [&str; 2] {
+        [&self.first.text, &self.again.text]
+    }
+
+    fn complain(&mut self, why: impl Into<String>) {
+        self.error = Some(Wrong {
+            why: why.into(),
+            typed: self.typed().map(|text| Zeroizing::new(text.to_owned())),
+        });
+    }
+
+    /// What is wrong, until something else is typed.
+    fn error(&self) -> Option<&str> {
+        let error = self.error.as_ref()?;
+        let same = error.typed.iter().zip(self.typed()).all(|(a, b)| **a == b);
+        same.then_some(error.why.as_str())
+    }
+
+    fn generate(&mut self) {
+        match tty_safe::suggest() {
+            Ok(password) => {
+                *self = Twice::new(self.purpose);
+                self.first = field(&password).secure();
+                self.generated = password;
+            }
+            Err(e) => self.complain(e.to_string()),
+        }
+    }
+
+    /// The generated password is copied or in a file.
+    fn keep(&mut self, kept: Kept) {
+        // A copy is less than a file.
+        if !matches!((&self.kept, &kept), (Kept::Safely, Kept::Copied(_))) {
+            self.kept = kept;
+        }
+        self.error = None;
+    }
+
+    /// Whether this one was generated and is still about to be used.
+    fn has(&self, password: &str) -> bool {
+        self.is_generated() && *self.generated == password
+    }
+
+    /// `of` finds these fields in the window again. The first one gets the key `first`. While
+    /// the password is being used (`busy`), there can't be another one.
     pub fn view(
         &self,
         l: &'static Look,
         label: &str,
-        first: Option<String>,
+        first: String,
+        busy: bool,
         of: fn(&mut Window) -> Option<&mut Twice>,
         submit: Act,
     ) -> El {
@@ -213,48 +296,86 @@ impl Twice {
                 .secure()
                 .build(&l.kit)
         };
+        let button = |label: &str, variant| Button::new(label).variant(variant).disabled(busy);
+        let generated = self.is_generated();
+        let field = input(&self.first, label, |t| &mut t.first);
         // Not to "Generate" between them: a space there would replace what was just typed.
-        let field = input(&self.first, label, |t| &mut t.first).on_key_preview(
-            |_: &mut Window, event, tx| {
-                let on = event.key == Key::Tab && event.mods == Mods::default();
-                if on {
-                    tx.focus(AGAIN, true);
-                }
-                on
-            },
-        );
-        let field = match first {
-            Some(key) => field.key(key),
-            None => field,
-        };
-        let suggest = Button::new(t("Generate"))
-            .variant(ButtonVariant::Neutral)
+        let field = field.on_key_preview(move |_: &mut Window, event, tx| {
+            let on = !generated && event.key == Key::Tab && event.mods == Mods::default();
+            if on {
+                tx.focus(AGAIN, true);
+            }
+            on
+        });
+        let generate = button(t("Generate"), ButtonVariant::Neutral)
             .on_press(move |s: &mut Window, tx: &mut Tx| {
                 if let Some(twice) = of(s) {
-                    twice.suggest();
-                    tx.focus_when_shown(AGAIN, false);
+                    twice.generate();
+                    tx.focus_when_shown(COPY, false);
                 }
             })
             .build(&l.kit);
         let line = row()
             .gap(8.0)
             .items_center()
-            .child(col().grow(1.0).min_w(0.0).child(field.w_full()))
-            .child(suggest);
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(field.key(first.clone()).w_full()),
+            )
+            .child(generate);
         let mut fields = col().w_full().gap(14.0).child(labelled(l, label, line));
-        if !self.suggested.is_empty() {
-            fields = fields.child(quote(l, &self.suggested)).child(paragraph(
-                l,
-                t("Write it down, store it safely, then enter it below."),
-            ));
+        if generated {
+            let copy = button(t("Copy"), ButtonVariant::Neutral)
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.copy_generated(of, tx))
+                .build(&l.kit)
+                .key(COPY);
+            let save = button(t("Save as file…"), ButtonVariant::Neutral)
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.save_generated(of, tx))
+                .build(&l.kit);
+            let clear = button(t("Clear"), ButtonVariant::Ghost)
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    if let Some(twice) = of(s) {
+                        *twice = Twice::new(twice.purpose);
+                        tx.focus(first.clone(), false);
+                    }
+                })
+                .build(&l.kit);
+            let keep = row().gap(8.0).items_center().child(copy).child(save);
+            fields = fields
+                .child(keep.child(el().grow(1.0)).child(clear))
+                .child(paragraph(
+                    l,
+                    t("Store it in a password manager or another safe place. It can't be shown later."),
+                ));
+        } else {
+            let again = input(&self.again, t("Once more"), |t| &mut t.again).key(AGAIN);
+            fields = fields.child(labelled(l, t("Once more"), again));
         }
-        let again = input(&self.again, t("Once more"), |t| &mut t.again).key(AGAIN);
-        fields
-            .child(labelled(l, t("Once more"), again))
-            .children(self.error.as_ref().map(|error| alert(l, error)))
+        fields.children(self.error().map(|error| alert(l, error)))
     }
 }
 
+/// What to say about a copy that may not be there. Nothing if it is, or the user copied something
+/// else since.
+fn said_of_copy(state: &SecretState) -> Option<&'static str> {
+    match state {
+        SecretState::Pending => Some(t("Still copying. Try again")),
+        SecretState::Failed(_) => Some(t(
+            "The password could not be copied. Copy it again or save it",
+        )),
+        SecretState::Cleared => Some(t(
+            "The copy was cleared from the clipboard. Continue only if the password is stored",
+        )),
+        _ => None,
+    }
+}
+
+/// The key of the field for a new password that is not the first one of its dialog.
+pub const NEW: &str = "safe-new";
+/// The key of the button that copies a generated password.
+const COPY: &str = "safe-copy";
 /// The key of the field where a new password is typed once more.
 const AGAIN: &str = "safe-again";
 
@@ -290,7 +411,7 @@ impl SafeForm {
     /// What is in the two fields of a new password.
     #[cfg(all(test, feature = "demo"))]
     pub fn typed_new(&self) -> [&str; 2] {
-        [&self.new.first.text, &self.new.again.text]
+        self.new.typed()
     }
 
     pub fn keeps(&self) -> bool {
@@ -304,7 +425,7 @@ impl SafeForm {
             name: field(""),
             user: field(""),
             password: field("").secure(),
-            new: Twice::new(),
+            new: Twice::new("master"),
             old: field("").secure(),
             error: None,
             then: Then::List,
@@ -317,6 +438,14 @@ impl SafeForm {
 #[cfg(feature = "demo")]
 pub fn first_one() -> Dialog {
     Dialog::Safe(Box::new(SafeForm::new(Page::Create, Vec::new())))
+}
+
+/// The same with a generated password, which was not kept yet.
+#[cfg(feature = "demo")]
+pub fn generated_one() -> Dialog {
+    let mut form = SafeForm::new(Page::Create, Vec::new());
+    form.new.generate();
+    Dialog::Safe(Box::new(form))
 }
 
 pub fn place(host: &Host) -> Place {
@@ -810,19 +939,67 @@ impl Window {
         };
         match password {
             Ok(password) => {
-                tx.copy_secret(password.as_str(), COPIED);
-                let read = match self.shares_clipboard() {
-                    true => t(". Shared RDP clipboards can read it"),
-                    false => "",
-                };
-                self.say(tf!(
-                    "Copied, for {seconds} seconds{read}",
-                    seconds = COPIED.as_secs(),
-                    read
-                ));
+                self.copy_secret(&password, tx);
             }
             Err(e) => self.complain(e.to_string()),
         }
+    }
+
+    fn copy_secret(&mut self, password: &str, tx: &mut Tx) -> SecretCopy {
+        let copy = tx.copy_secret(password, COPIED);
+        let read = match self.shares_clipboard() {
+            true => t(". Shared RDP clipboards can read it"),
+            false => "",
+        };
+        self.say(tf!(
+            "Copied, for {seconds} seconds{read}",
+            seconds = COPIED.as_secs(),
+            read
+        ));
+        copy
+    }
+
+    // A generated password
+
+    fn copy_generated(&mut self, of: fn(&mut Window) -> Option<&mut Twice>, tx: &mut Tx) {
+        let Some(password) = of(self).map(|twice| twice.generated.clone()) else {
+            return;
+        };
+        let copy = self.copy_secret(&password, tx);
+        if let Some(twice) = of(self) {
+            twice.keep(Kept::Copied(copy));
+        }
+    }
+
+    fn save_generated(&mut self, of: fn(&mut Window) -> Option<&mut Twice>, tx: &mut Tx) {
+        let Some(twice) = of(self) else {
+            return;
+        };
+        let password = twice.generated.clone();
+        let (purpose, now) = (twice.purpose, crate::sessions::today());
+        let options = FileDialogOptions {
+            title: t("Save password").into(),
+            file_name: Some(format!("lux-{purpose}-password-{now}.txt")),
+            ..Default::default()
+        };
+        tx.save_file(options, move |s: &mut Window, picked, _| match picked {
+            // The file may be in place of one with a password that is still in use.
+            Ok(Some(_)) if !of(s).is_some_and(|twice| twice.has(&password)) => {
+                s.say(t("Not saved: the password is no longer in use"));
+            }
+            Ok(Some(path)) => match tty_core::write_secret(&path, password.as_bytes()) {
+                Ok(()) => {
+                    if let Some(twice) = of(s) {
+                        twice.keep(Kept::Safely);
+                    }
+                    let path = path.display();
+                    s.say(tf!("Saved unencrypted as {path}", path));
+                }
+                Err(e) => s.say(e.to_string()),
+            },
+            Ok(None) => {}
+            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
+        });
     }
 
     /// Sets which account signs in at these places. False when that did not work.
@@ -987,7 +1164,8 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                 .child(form.new.view(
                     l,
                     t("Master password"),
-                    Some(s.first()),
+                    s.first(),
+                    s.safe.busy,
                     new_master,
                     Window::create_safe,
                 ));
@@ -1139,7 +1317,8 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                 .child(form.new.view(
                     l,
                     t("New master password"),
-                    None,
+                    NEW.into(),
+                    s.safe.busy,
                     new_master,
                     Window::set_master,
                 ))
@@ -1368,6 +1547,43 @@ mod tests {
         desk.act(view);
         assert_eq!(page(&desk), Some(Page::Unlock));
         desk.act(Window::lock_safe);
+    }
+
+    #[test]
+    fn a_generated_password_has_to_be_kept_and_can_be_replaced() {
+        let mut new = Twice::new("master");
+        new.generate();
+        assert!(new.first.is_secure() && new.is_generated());
+        assert!(new.read().is_none());
+        assert_eq!(new.error(), Some(t("Copy or save the password first")));
+        // A copy that did not get to the clipboard yet does not count.
+        new.keep(Kept::Copied(SecretCopy::pending()));
+        assert!(new.read().is_none());
+        let password = new.generated.clone();
+        new.keep(Kept::Safely);
+        assert_eq!(new.read(), Some(password.clone()));
+        // Neither does the file of one that was generated before.
+        new.generate();
+        assert!(!new.has(&password) && new.read().is_none());
+
+        // One of the user's own takes its place, and has to be repeated.
+        new.first = field("password1234").secure();
+        assert!(!new.is_generated() && new.read().is_none());
+        assert!(new.error().is_some());
+        new.first = field(MASTER).secure();
+        assert_eq!(new.error(), None);
+        assert!(new.read().is_none());
+        assert_eq!(new.error(), Some(t("Repeat the password")));
+        new.again = field(MASTER).secure();
+        assert_eq!(new.read().as_deref().map(String::as_str), Some(MASTER));
+    }
+
+    #[test]
+    fn a_copy_that_is_gone_is_said_so() {
+        assert!(said_of_copy(&SecretState::Failed("in use".into())).is_some());
+        assert!(said_of_copy(&SecretState::Cleared).is_some());
+        assert!(said_of_copy(&SecretState::Holding).is_none());
+        assert!(said_of_copy(&SecretState::Replaced).is_none());
     }
 
     #[test]

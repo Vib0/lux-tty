@@ -624,6 +624,10 @@ pub const SCENES: &[Scene] = &[
         work(s);
         s.dialog = Some(crate::safe::first_one());
     }),
+    ("offer-generated", |s| {
+        work(s);
+        s.dialog = Some(crate::safe::generated_one());
+    }),
     ("offer-change", |s| {
         identities(s);
         crate::offer::example(s, "userx", "another");
@@ -3507,7 +3511,9 @@ mod tests {
         // The button is still there for the keyboard, one step back.
         let typed = press(&[(Key::Tab, true), text(" ")]);
         assert_ne!(typed[0], "seven");
-        assert!(typed[0].len() > 20 && typed[1].is_empty(), "{typed:?}");
+        assert!(typed[0].len() == 20 && typed[1].is_empty(), "{typed:?}");
+        // From there the keyboard is on "Copy", which is enough to go on, and on nothing that types.
+        assert_eq!(press(&[text(" ")]), typed);
     }
 
     #[test]

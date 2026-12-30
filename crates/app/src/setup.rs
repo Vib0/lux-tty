@@ -14,7 +14,7 @@ use tty_ssh::Zeroizing;
 use crate::dialogs::{Act, Dialog, buttons, cancel, labelled, paragraph, primary, setting};
 use crate::identity::Waiting;
 use crate::look::Look;
-use crate::safe::{Twice, alert, place};
+use crate::safe::{NEW, Twice, alert, place};
 use crate::state::{Window, field};
 
 /// How many things to look at are listed. All of them can be read, so nothing hides behind others.
@@ -88,7 +88,7 @@ impl Dialog {
     pub fn export_setup() -> Dialog {
         Dialog::Setup(Box::new(SetupForm::new(Page::Export {
             identities: false,
-            password: Box::new(Twice::new()),
+            password: Box::new(Twice::new("backup")),
         })))
     }
 }
@@ -656,7 +656,8 @@ pub fn view(s: &Window, l: &'static Look, form: &SetupForm, layer: &mut Vec<El>)
                 true => body.child(password.view(
                     l,
                     t("Password for this file"),
-                    None,
+                    NEW.into(),
+                    form.busy,
                     |s| match &mut s.setup_form()?.page {
                         Page::Export { password, .. } => Some(password),
                         _ => None,

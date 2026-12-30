@@ -30,7 +30,7 @@ pub use settings::{
     Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit,
     LanguageChoice, Settings,
 };
-pub use store::{Paths, Shared, StoreError, load, save, write};
+pub use store::{Paths, Shared, StoreError, load, save, write, write_secret};
 pub use tags::{Tag, TagColor, clean_tag};
 pub use theme::{
     Theme, bad_theme_name, contrast, delete_theme, load_themes, luminance, mix, read_theme,

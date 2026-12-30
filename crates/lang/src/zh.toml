@@ -770,7 +770,15 @@
 "Unlock the password safe" = "解锁密码库"
 "Unlocking…" = "正在解锁…"
 "Work admin" = "公司管理员"
-"Write it down, store it safely, then enter it below." = "请写下来并妥善保管，然后在下方输入。"
+"Not saved: the password is no longer in use" = "未保存：该密码已不再使用"
+"Still copying. Try again" = "仍在复制。请重试"
+"The copy was cleared from the clipboard. Continue only if the password is stored" = "剪贴板中的副本已清除。请确认密码已保存后再继续"
+"The password could not be copied. Copy it again or save it" = "无法复制密码。请重新复制或保存"
+"Copy or save the password first" = "请先复制或保存密码"
+"Save as file…" = "保存为文件…"
+"Save password" = "保存密码"
+"Saved unencrypted as {path}" = "已以未加密形式保存为 {path}"
+"Store it in a password manager or another safe place. It can't be shown later." = "请将其存放在密码管理器或其他安全的地方。之后无法再显示。"
 "Wrong current master password" = "当前主密码错误"
 "{user}, 1 host" = "{user}，1 台主机"
 
@@ -1190,7 +1198,7 @@
 "Wrong master password" = "主密码错误"
 
 # safe/src/master.rs
-"Too weak. Use several random words" = "强度太弱。请使用几个随机的单词"
+"Too easy to guess. Use a longer or less common password" = "太容易猜到。请使用更长或更不常见的密码"
 "Use at least 12 characters" = "请至少使用 12 个字符"
 
 # session/src/admin.rs

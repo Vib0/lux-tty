@@ -9,7 +9,7 @@ The password safe, below the host list, holds identities: name, user, password a
 - Some Remote Desktop servers, such as xrdp, don't report a wrong password. Save it only once you see the desktop.
 - `sudo` input is never stored.
 - The file is `passwords.safe` beside the host list, encrypted with Argon2id and XChaCha20-Poly1305. Back it up by copying it.
-- The master password needs at least 12 characters and must be hard to guess. Lux can suggest six random words.
+- The master password needs at least 12 characters and must be hard to guess. "Generate" makes a random one to copy or save as a text file, which is not encrypted.
 - **A forgotten master password can't be recovered.** "Forgotten?" renames the safe to `passwords.safe.old` and starts an empty one.
 - A password is only sent to the address and port it was saved for, after the server's key matches.
 - A copied password is kept out of clipboard history and cleared after 20 seconds.
