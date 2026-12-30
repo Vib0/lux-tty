@@ -36,7 +36,7 @@ Lux 是 SSH 终端和会话管理器，可替代 MobaXterm，更快、更简单�
 
 ## 安装
 
-**Windows**：下载便携版 [Lux.exe](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe)，放入文件夹后直接运行。文件没有代码签名：首次启动时请选择“更多信息”，然后选择“仍要运行”。也可以使用 Scoop：
+**Windows**：下载 [Lux-Setup.exe](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe)，或便携版 [Lux.exe](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe)。文件没有代码签名：首次启动时请选择“更多信息”，然后选择“仍要运行”。也可以使用 Scoop：
 
 ```powershell
 scoop bucket add lux https://github.com/Vib0/scoop-lux

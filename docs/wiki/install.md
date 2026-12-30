@@ -4,7 +4,12 @@ This page is about Windows. [macOS](mac.md) and [Linux](linux.md) have their own
 
 ## Windows
 
-Lux runs on 64-bit Windows 10 and 11. Download the portable [`Lux.exe`](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe), put it in a folder and start it. It needs no administrator rights.
+Lux runs on 64-bit Windows 10 and 11. Each [release](https://github.com/Vib0/lux-tty/releases) has:
+
+- `Lux-Setup.exe`: installs for your account into `%LOCALAPPDATA%\Programs\Lux`.
+- `Lux.exe`: portable. Put it in a folder and start it.
+
+Neither needs administrator rights. Both use the same hosts, settings and password safe.
 
 With Scoop:
 
