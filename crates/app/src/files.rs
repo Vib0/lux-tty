@@ -26,7 +26,7 @@ use crate::menus::About;
 use crate::prompts::Then;
 use crate::root::Sudo;
 use crate::state::{Pane, Source, Window, downloads, field};
-use crate::view::{icon_button, icon_inked};
+use crate::view::{icon_button, icon_inked, pressed};
 
 const ROW: f32 = 26.0;
 /// How long the files wait for the terminal's folder when they open.
@@ -1756,6 +1756,8 @@ fn list(l: &'static Look, id: PaneId, panel: &FilesPanel) -> El {
         .focusable(true)
         .no_focus_ring()
         .on_key(move |s: &mut Window, event, tx| s.list_key(id, event, tx))
+        // A press beside the lines gives the keyboard back to where it came from.
+        .on_press(|s: &mut Window, tx: &mut Tx| s.refocus(tx))
         .on_secondary_press(move |s: &mut Window, at, _| {
             if let Some(panel) = s.panel(id) {
                 panel.selected.clear();
@@ -1866,6 +1868,7 @@ fn file_row(s: &Window, id: PaneId, at: usize) -> El {
     } else {
         line.hover_fill(l.hover)
     };
+    let line = pressed(line, l.press);
     line.on_press(move |s: &mut Window, tx: &mut Tx| {
         let mods = tx.mods();
         if let Some(panel) = s.panel(id) {

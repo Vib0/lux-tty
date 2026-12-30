@@ -4,8 +4,8 @@ use std::time::Duration;
 use tty_lang::{t, tf};
 
 use rune::{
-    Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Tx, WheelEvent, col, el,
-    grid, icon, row, text,
+    Color, Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Tx, WheelEvent,
+    col, el, grid, icon, row, text,
 };
 use rune_kit::{Button, ButtonVariant};
 use tty_core::HostId;
@@ -79,6 +79,9 @@ pub fn view(s: &Window, l: &'static Look, id: PaneId, beyond: [f32; 4]) -> El {
         .tab()
         .is_some_and(|t| t.takes_typing(id) && t.takes_typing(t.focus));
     let prod = s.settings.frame_prod && s.is_prod(pane);
+    // The keyboard is in the sidebar, so what is typed does not arrive here.
+    let away =
+        s.sidebar.keyed && pane.editor.is_none() && pane.desktop.is_none() && pane.remote.is_none();
     let edge = if prod {
         l.prod
             .alpha(if focused || alone || typed { 1.0 } else { 0.6 })
@@ -104,7 +107,10 @@ pub fn view(s: &Window, l: &'static Look, id: PaneId, beyond: [f32; 4]) -> El {
                     pane,
                     crate::rdp::view(id, pane, remote, s.carry.is_some()),
                 ),
-                (None, None) => over(l, id, pane, terminal(s, l, id, pane, focused, typed)),
+                (None, None) => {
+                    let caret = (focused && !away, typed && !away);
+                    over(l, id, pane, terminal(s, l, id, pane, caret.0, caret.1))
+                }
             },
         ),
     };
@@ -133,9 +139,16 @@ pub fn view(s: &Window, l: &'static Look, id: PaneId, beyond: [f32; 4]) -> El {
             .fill(l.bg.alpha(0.55))
             .inert()
     });
+    let faded = (away && !left_out).then(|| {
+        let shade = if s.dark { 0.18 } else { 0.05 };
+        el().key("away")
+            .pin(Some(0.0), Some(PANE_HEADER), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(shade))
+            .inert()
+    });
     // The border goes over the content, so nothing in the pane covers it.
     let outside = outside_corners(s);
-    let card = card.children(dimmed);
+    let card = card.children(dimmed).children(faded);
     row().w_full().h_full().children(outside).child(card).child(
         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(RADIUS)
@@ -630,6 +643,9 @@ impl Window {
         {
             tab.focus = id;
             self.watch_usage();
+        }
+        if on {
+            self.sidebar.keyed = false;
         }
         match on {
             true => self.typing = Some(id),

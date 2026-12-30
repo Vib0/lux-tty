@@ -41,6 +41,8 @@ pub struct Look {
     pub line: Color,
     pub hover: Color,
     pub active: Color,
+    /// While the pointer is down on a button or a line: clearly more than the pointer over it.
+    pub press: Color,
     pub accent: Color,
     pub prod: Color,
     pub test: Color,
@@ -423,6 +425,7 @@ fn make(theme: &Theme, grays: Grays, through: Through, image: bool, clear: bool)
         line: ink.alpha(if theme.is_dark() { 0.07 } else { 0.11 }),
         hover: ink.alpha(hover),
         active: ink.alpha(active),
+        press: ink.alpha(active * 1.4),
         accent: Color::srgb(accent),
         prod: Color::srgb(a.prod),
         test: Color::srgb(a.test),

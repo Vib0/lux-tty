@@ -809,6 +809,12 @@ mod tests {
             self.wait(100);
         }
 
+        fn click_a_host(&mut self) {
+            let line = format!("host-{}", id_of(&self.run.state, "one").0);
+            self.run.click(&line);
+            self.wait(700);
+        }
+
         /// One with a terminal on the first host, which has the keyboard.
         fn with_terminal() -> Option<Desk> {
             let mut desk = Desk::new()?;
@@ -910,14 +916,21 @@ mod tests {
         desk.run.window_focus(true);
         desk.wait(100);
         assert!(desk.in_terminal());
-        // And by a click beside the lines of that list.
-        desk.run.window_focus(false);
-        desk.run.window_focus(true);
+        // In front all along, a click beside the lines and one beside everything leave it there.
         desk.click_in_the_list();
         assert!(desk.in_terminal());
-        // In a window that was in front already, the list takes it.
-        desk.click_in_the_list();
+        // And by a click on a host, the one that takes the keyboard when the window is in front.
+        desk.run.window_focus(false);
+        desk.run.window_focus(true);
+        desk.click_a_host();
+        assert!(desk.in_terminal());
+        desk.click_a_host();
         assert!(!desk.in_terminal());
+        assert!(desk.run.state.sidebar.keyed);
+        // A click beside the lines is not a reason to leave the terminal.
+        desk.click_in_the_list();
+        assert!(desk.in_terminal());
+        assert!(!desk.run.state.sidebar.keyed);
         // A text field keeps it.
         desk.act(|_, tx| tx.focus(crate::sidebar::FIELD, false));
         desk.wait(100);

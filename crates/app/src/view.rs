@@ -1,8 +1,8 @@
 //! The window: hosts on the left, tabs along the top, the tab's panes below.
 
 use rune::{
-    Cursor, Curve, Cx, Easing, El, Icon, PointerButton, PressActivation, TextStyle, Tx, col, el,
-    icon, row, text,
+    Color, Cursor, Curve, Cx, Easing, El, Icon, PointerButton, PressActivation, TextStyle, Tx, col,
+    el, icon, row, text,
 };
 use rune_kit::{ScrollBar as _, ScrollBarStyle};
 use tty_core::{Appearance, NAME};
@@ -163,10 +163,16 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             // it back.
             let back = std::mem::take(&mut s.left)
                 && tx.press_activation() != Some(PressActivation::Ordinary);
-            if back && button == PointerButton::Primary {
-                // Once the press has moved the keyboard, to see where it went.
-                s.link.app.update(|s: &mut Window, tx| s.back_to_pane(tx));
+            if button != PointerButton::Primary {
+                return;
             }
+            // Once the press has moved the keyboard, to see where it went. A press on nothing
+            // in particular leaves it nowhere.
+            s.link.app.update(move |s: &mut Window, tx| {
+                if back || tx.focused().is_none() {
+                    s.back_to_pane(tx);
+                }
+            });
         })
 }
 
@@ -194,6 +200,14 @@ pub fn icon_toggle(
     if on { button.fill(l.active) } else { button }
 }
 
+/// How a press shows: it comes and goes over a moment, as long as the switch between hosts and
+/// files takes. Only what is seen; the click itself does not wait.
+pub fn pressed(line: El, fill: Color) -> El {
+    let down = Curve::tween(0.08, Easing::EASE_OUT);
+    let up = Curve::tween(0.16, Easing::EASE_OUT);
+    line.press_fill(fill).press_motion(down, up)
+}
+
 /// A button in a colour of its own, and in another under the pointer.
 pub fn icon_inked(
     l: &Look,
@@ -203,18 +217,20 @@ pub fn icon_inked(
     ink: rune::Color,
     over: rune::Color,
 ) -> El {
-    el().key(key.into())
+    let button = el()
+        .key(key.into())
         .size(28.0, 28.0)
         .center()
         .radius(7.0)
         .hover_group()
         .hover_fill(l.hover)
-        .press_fill(l.active)
+        .press_scale(0.94)
         .no_window_drag()
         .role("button")
         .label(help)
         .help(help)
-        .child(icon(symbol, 16.0).color(ink).group_color(over))
+        .child(icon(symbol, 16.0).color(ink).group_color(over));
+    pressed(button, l.press)
 }
 
 fn top_bar(s: &Window, l: &'static Look, leading: f32, trailing: f32) -> El {
