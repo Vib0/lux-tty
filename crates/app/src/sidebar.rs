@@ -5,8 +5,8 @@ use std::rc::Rc;
 use tty_lang::{t, tf};
 
 use rune::{
-    Color, Cursor, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Span, TextEdit, Tx,
-    col, el, icon, row, text, text_input,
+    Color, Cursor, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Side, Span, TextEdit,
+    Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::ScrollBar as _;
 use tty_core::{Guest, GuestKind, Host, HostId, Item, Library, MuxSession, Protocol, Tag, TreeRow};
@@ -36,7 +36,7 @@ const ABOVE: f32 = 8.0;
 /// How much is seen of what is dragged, where it would go.
 const GAP: f32 = 0.45;
 const PILL: f32 = 22.0;
-/// Left and right of the lines in the card below the files.
+/// Around the lines in the card below the files.
 pub const IN_CARD: f32 = 4.0;
 /// How much further to the right a line begins than its folder.
 const STEP: f32 = 14.0;
@@ -1055,27 +1055,26 @@ fn tree_line(
     }
 }
 
-/// Whether there is room above a line, as it begins something.
-fn has_room(rows: &[Row], at: usize) -> bool {
-    let begins = match &rows[at] {
-        Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. } => true,
-        // Folded, two of them are right below each other.
-        Row::Part { .. } => at > 0 && !matches!(rows[at - 1], Row::Part { .. }),
-        // The hosts at the top level, right below the shells.
-        Row::Tree(TreeRow::Host { depth: 0, .. }) => {
-            at > 0 && matches!(rows[at - 1], Row::Shell(_) | Row::Shells { .. })
-        }
-        _ => false,
+/// The room above a line, if it begins something.
+fn room_above(rows: &[Row], at: usize) -> f32 {
+    let Some(before) = at.checked_sub(1).map(|before| &rows[before]) else {
+        return 0.0;
     };
-    at > 0 && begins
+    match (before, &rows[at]) {
+        // Folded, two of them are right below each other.
+        (Row::Part { .. }, Row::Part { .. }) => 0.0,
+        // So that what lights up a line stays clear of the strips.
+        (Row::Part { .. }, _) | (_, Row::Part { .. }) => IN_CARD,
+        (_, Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. }) => ABOVE,
+        // The hosts at the top level, right below the shells.
+        (Row::Shell(_) | Row::Shells { .. }, Row::Tree(TreeRow::Host { depth: 0, .. })) => ABOVE,
+        _ => 0.0,
+    }
 }
 
 /// How high a line is, with the room above it.
 pub fn height(rows: &[Row], at: usize) -> f32 {
-    match has_room(rows, at) {
-        true => ROW + ABOVE,
-        false => ROW,
-    }
+    ROW + room_above(rows, at)
 }
 
 /// The lines below each other, with a fine one between any two that are not folders, and room
@@ -1124,8 +1123,7 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
                     Row::Shell(_) => Some(1),
                     _ => None,
                 };
-                let has_room = has_room(&rows, at);
-                let room = if has_room { ABOVE } else { 0.0 };
+                let room = room_above(&rows, at);
                 let line = match &rows[at] {
                     Row::Part { .. } if at > 0 => {
                         let above = el().pin(Some(-IN_CARD), Some(0.0), Some(-IN_CARD), None);
@@ -1134,7 +1132,7 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
                     _ => line,
                 };
                 let line = match depth {
-                    Some(depth) if !under_folder && !has_room => {
+                    Some(depth) if !under_folder && room == 0.0 => {
                         // From where the names begin.
                         let left = 27.0 + STEP * depth as f32;
                         let above = el().pin(Some(left), Some(0.0), Some(0.0), None);
@@ -1525,6 +1523,8 @@ fn guest_row(
     tree_line(l, depth, ROW, Selected::Guest(id.clone()), false, lit)
         .role("treeitem")
         .help(help)
+        // Beside the list, not over the lines below.
+        .help_side(Side::Right)
         .child(icon(symbol, 14.0).color(brand.unwrap_or(if open { l.accent } else { l.faint })))
         // Containers of one project begin alike, and differ at the end.
         .child(name.truncate_middle().grow(1.0).min_w(0.0))
@@ -1559,10 +1559,8 @@ fn mux_row(
     };
     let open = s.panes.values().any(is_open);
     let kind = session.mux.name();
-    let help = match fresh {
-        true => tf!("{kind} session", kind),
-        false => tf!("{kind} session (last check)", kind),
-    };
+    // Otherwise the line says it all.
+    let help = (!fresh).then(|| tf!("{kind} session (last check)", kind));
     let symbol = guests::session_symbol(session);
     let ink = brand(s, symbol, lit).unwrap_or(l.accent);
     let color = if open { l.accent } else { l.text };
@@ -1570,7 +1568,8 @@ fn mux_row(
     let (selected, opened, asked) = (id.clone(), id.clone(), id.clone());
     tree_line(l, depth, ROW, Selected::Mux(id.clone()), false, lit)
         .role("treeitem")
-        .help(help)
+        .help(help.unwrap_or_default())
+        .help_side(Side::Right)
         .child(icon(symbol, 14.0).color(ink))
         .child(name.truncate_middle().grow(1.0).min_w(0.0))
         .child(text(kind).font(SMALL).color(l.faint))

@@ -116,19 +116,15 @@ pub fn view(s: &Window, l: &'static Look, pane: &Pane, most: f32) -> Option<El> 
         Some(Row::Part { .. }) => 0.0,
         _ => IN_CARD,
     };
-    let all = (0..rows.len()).map(|at| height(&rows, at)).sum::<f32>() + end;
-    let most = most - ABOVE - UNDER;
-    let mut high = all;
-    if all > most {
-        // Ends with a whole line.
-        high = 0.0;
-        for at in 0..rows.len() {
-            let more = height(&rows, at);
-            if high + more > most {
-                break;
-            }
-            high += more;
+    // Ends with a whole line.
+    let most = most - ABOVE - UNDER - end;
+    let mut high = 0.0;
+    for at in 0..rows.len() {
+        let more = height(&rows, at);
+        if high + more > most {
+            break;
         }
+        high += more;
     }
     let name = match rows.first() {
         Some(Row::Part { name, .. }) => *name,
@@ -143,7 +139,7 @@ pub fn view(s: &Window, l: &'static Look, pane: &Pane, most: f32) -> Option<El> 
         .no_focus_ring()
         .on_key(Window::below_key)
         .scroll(ScrollSpec::default())
-        .child(col().w_full().px(IN_CARD).pb(end).child(arranged(s, rows)))
+        .child(col().w_full().px(IN_CARD).child(arranged(s, rows)))
         .scroll_bar(&l.kit);
     // Like a terminal's pane. In a dark window that lets something through, the two are too much
     // alike, and it is a shade lighter instead.
@@ -153,13 +149,16 @@ pub fn view(s: &Window, l: &'static Look, pane: &Pane, most: f32) -> Option<El> 
     };
     let card = col()
         .w_full()
-        .h(high)
+        .h(high + end)
         .radius(RADIUS)
         .clip_rounded(RADIUS)
         .fill(fill)
         .border(1.0, l.line)
         .child(list);
-    let out = col().key("below-files").w_full().h(high + ABOVE + UNDER);
+    let out = col()
+        .key("below-files")
+        .w_full()
+        .h(high + end + ABOVE + UNDER);
     Some(out.pt(ABOVE).pb(UNDER).px(8.0).child(card))
 }
 
