@@ -1,7 +1,7 @@
 # Builds Lux for one kind of Mac and tries it there. It keeps the result as an artifact and publishes nothing.
 #
 # GitHub cancels a job that got no Mac within 15 minutes. So there are four tries, one after the other, for up to an
-# hour. Each is skipped unless the one before was cancelled: a build or test that fails is not tried again.
+# hour. Each is skipped unless the one before never started: a build or test that fails is not tried again.
 name: Build for a Mac
 
 on:
@@ -28,8 +28,11 @@ jobs:
   build:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
-    # The steps have limits of their own, because one that hangs has to fail. A job at its limit counts as cancelled.
+    outputs: &outputs
+      started: ${{ steps.started.outputs.started }}
     steps: &steps
+      - id: started
+        run: echo started=true >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -70,24 +73,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # cancelled() is only true when somebody stops the whole run.
+  # cancelled() is only true when somebody stops the whole run. What "needs" calls a job that got no Mac is not
+  # documented, so these go by the first step, which did not run.
   build-2:
     needs: build
-    if: ${{ !cancelled() && needs.build.result == 'cancelled' }}
+    if: ${{ !cancelled() && needs.build.outputs.started != 'true' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
+    outputs: *outputs
     steps: *steps
 
   build-3:
     needs: build-2
-    if: ${{ !cancelled() && needs.build-2.result == 'cancelled' }}
+    if: ${{ !cancelled() && needs.build-2.result != 'skipped' && needs.build-2.outputs.started != 'true' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
+    outputs: *outputs
     steps: *steps
 
   build-4:
     needs: build-3
-    if: ${{ !cancelled() && needs.build-3.result == 'cancelled' }}
+    if: ${{ !cancelled() && needs.build-3.result != 'skipped' && needs.build-3.outputs.started != 'true' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
+    outputs: *outputs
     steps: *steps

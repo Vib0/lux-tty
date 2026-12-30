@@ -12,8 +12,8 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tty_core::{
-    Appearance, Finds, Guest, Host, HostId, Library, MuxSession, NAME, Paths, Protocol, Settings,
-    Shared, StoreError, Tag,
+    Appearance, Finds, Guest, GuestKind, Host, HostId, Library, Lxc, MuxSession, NAME, Paths,
+    Protocol, Settings, Shared, StoreError, Tag,
 };
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
@@ -27,6 +27,7 @@ use crate::desktop::Desktop;
 use crate::dialogs::Dialog;
 use crate::editor::Editor;
 use crate::files::FilesPanel;
+use crate::guests::Spot;
 use crate::identity::Waiting;
 use crate::layout::{Layout, PaneId};
 use crate::look::{Look, TERM_PAD};
@@ -109,7 +110,7 @@ pub enum Source {
     Remote(Box<Host>),
     /// A container or virtual machine on a host.
     Guest(Box<Host>, Box<Guest>),
-    /// A tmux or herdr session on a host.
+    /// A tmux, screen or herdr session on a host, or in a Proxmox container of it.
     Mux(Box<Host>, Box<MuxSession>),
     /// A desktop, over VNC or Remote Desktop.
     Desktop(Box<Host>),
@@ -256,15 +257,16 @@ impl Pane {
 
     /// What is in it now: the title a program gave it, or its folder.
     pub fn about(&self) -> String {
+        let place = self.machine();
         match &self.source {
             Source::Remote(host) if self.directory.is_empty() && self.title.is_empty() => {
                 host.target()
             }
-            Source::Guest(host, _) => match user_in(&self.title) {
-                Some(user) if user != "root" => tf!("{user} on {host}", user, host = host.title()),
-                _ => tf!("on {host}", host = host.title()),
+            Source::Guest(..) => match user_in(&self.title) {
+                Some(user) if user != "root" => tf!("{user} on {host}", user, host = place),
+                _ => tf!("on {host}", host = place),
             },
-            Source::Mux(host, _) if self.title.is_empty() => tf!("on {host}", host = host.title()),
+            Source::Mux(..) if self.title.is_empty() => tf!("on {host}", host = place),
             Source::Desktop(host) => crate::desktop::describe(host),
             _ if !self.title.is_empty() => self.title.clone(),
             _ => self.directory.clone(),
@@ -299,6 +301,45 @@ impl Pane {
             | Source::Guest(host, _)
             | Source::Mux(host, _)
             | Source::Desktop(host) => Some(host),
+        }
+    }
+
+    /// The Proxmox container that what it shows is in, for a container or session in one.
+    fn lxc(&self) -> Option<&Lxc> {
+        match &self.source {
+            Source::Guest(_, guest) => guest.lxc.as_ref(),
+            Source::Mux(_, session) => session.lxc.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The name of what its container or session is on: its host, or a Proxmox container of that.
+    pub fn machine(&self) -> &str {
+        match self.lxc() {
+            Some(lxc) => &lxc.name,
+            None => self.host().map_or("", |h| h.title()),
+        }
+    }
+
+    /// Where the list of what runs beside it is from. For a Proxmox container that is what runs
+    /// in it.
+    pub fn spot(&self) -> Option<Spot> {
+        let lxc = match &self.source {
+            Source::Guest(_, guest) if guest.kind == GuestKind::Lxc => Some(guest.id()),
+            _ => self.lxc().map(Lxc::id),
+        };
+        Some(Spot {
+            host: self.host()?.id,
+            lxc: lxc.map(str::to_owned),
+        })
+    }
+
+    /// Whether it is in a shell of what [`Pane::spot`] says, so a line there can start something.
+    pub fn is_machine(&self) -> bool {
+        match &self.source {
+            Source::Remote(_) | Source::Mux(..) => true,
+            Source::Guest(_, guest) => guest.kind == GuestKind::Lxc,
+            _ => false,
         }
     }
 
@@ -348,8 +389,9 @@ impl Pane {
         self.remote.as_ref()?.link.as_ref()
     }
 
+    /// Whether its files are not those of its host.
     pub fn is_guest(&self) -> bool {
-        matches!(self.source, Source::Guest(..))
+        matches!(self.source, Source::Guest(..)) || self.lxc().is_some()
     }
 
     /// What goes before a command to run it in the container this is, or in the Linux
@@ -357,6 +399,7 @@ impl Pane {
     pub fn inside(&self) -> Option<String> {
         match &self.source {
             Source::Guest(_, guest) => guest.inside(),
+            Source::Mux(_, session) => session.lxc.as_ref()?.inside().ok(),
             Source::Local(shell) => shell.linux().map(|name| format!("wsl.exe -d {name} --")),
             _ => None,
         }
@@ -373,7 +416,8 @@ impl Pane {
     /// Whether it is of a kind that has files, rather than a virtual machine or a desktop.
     fn reaches_files(&self) -> bool {
         match &self.source {
-            Source::Local(_) | Source::Remote(_) | Source::Mux(..) => true,
+            Source::Local(_) | Source::Remote(_) => true,
+            Source::Mux(_, session) => session.lxc.as_ref().is_none_or(|l| l.inside().is_ok()),
             Source::Guest(_, guest) => guest.inside().is_some(),
             Source::File(_) | Source::Desktop(_) => false,
         }
@@ -444,7 +488,7 @@ impl Drop for Pane {
 pub struct Window {
     pub link: Link,
     pub paths: Option<Paths>,
-    hosts_file: Option<Shared>,
+    pub hosts_file: Option<Shared>,
     settings_file: Option<Shared>,
     pub library: Library,
     /// Where remote desktops show, for as long as their processes run.
@@ -454,9 +498,9 @@ pub struct Window {
     /// Which hosts answer.
     pub checks: Checks,
     /// When each host is looked at again.
-    pub paces: BTreeMap<HostId, Pace>,
+    pub paces: BTreeMap<Spot, Pace>,
     /// The host whose next look was asked for, so its result is said.
-    pub look_loud: Option<HostId>,
+    pub look_loud: Option<Spot>,
     /// Sign-ins for a look, without a pane.
     pub visits: Visits,
     /// Where known server keys are kept.
@@ -495,6 +539,8 @@ pub struct Window {
     pub sidebar: Sidebar,
     /// The terminal that has the keyboard.
     pub typing: Option<PaneId>,
+    /// Whether the window was left, and not yet clicked since.
+    pub left: bool,
     pub dialog: Option<Dialog>,
     /// Shown once the one that is open is closed.
     pub later: VecDeque<Dialog>,
@@ -553,6 +599,7 @@ impl Window {
             font_epoch: 0,
             sidebar: Sidebar::default(),
             typing: None,
+            left: false,
             dialog: None,
             later: VecDeque::new(),
             waiting: None,
@@ -636,6 +683,7 @@ impl Window {
         // Only a memory of what can be looked up again, so a broken file is not worth a word.
         self.finds = tty_core::load(&paths.found).unwrap_or_default();
         self.finds.keep(|id| self.library.host(id).is_some());
+        self.settle_undetected();
     }
 
     /// The host list is there, but makes no sense, so nothing is saved to it.
@@ -645,7 +693,13 @@ impl Window {
 
     /// Takes over what another window, or the user, wrote to the files since they were read.
     pub fn look_at_files(&mut self, tx: &mut Tx) {
+        let asked = self.questions.front().map(|q| q.pane);
+        let asked = asked.filter(|_| self.dialog.is_none());
         self.look_at_hosts();
+        if asked.is_some() && self.questions.front().map(|q| q.pane) != asked {
+            // It was for a host that is gone, and had the keyboard.
+            self.next_question(tx);
+        }
         self.check_hosts();
         self.look_at_shells();
         let Some(file) = &mut self.settings_file else {
@@ -669,6 +723,7 @@ impl Window {
                 let before = std::mem::replace(&mut self.library, library);
                 self.library.repair();
                 self.stop_stray_visit();
+                self.settle_undetected();
                 let problems = self.library.problems();
                 let known = before.problems();
                 if let Some(new) = problems.iter().find(|p| !known.contains(p)) {
@@ -682,6 +737,7 @@ impl Window {
 
     /// False when it was not saved, which the user is told. The list may then be another one.
     pub fn save_library(&mut self) -> bool {
+        self.settle_undetected();
         // There may be new ones, or a folder was unfolded.
         self.check_hosts();
         let Some(file) = &mut self.hosts_file else {
@@ -832,6 +888,26 @@ impl Window {
             tx.focus_when_shown(key, false);
         } else if self.dialog.is_none() && !self.questions.is_empty() {
             tx.focus_when_shown(self.first(), false);
+        }
+    }
+
+    /// Gives the pane last used the keyboard, unless a pane, a text field or something open has it.
+    pub fn back_to_pane(&self, tx: &mut Tx) {
+        let in_pane = tx.focused().is_some_and(|at| {
+            self.tab().is_some_and(|tab| {
+                let keys = |id| {
+                    let term = crate::pane::term_key(id);
+                    [term, crate::editor::key(id), crate::rdp::key(id)]
+                };
+                tab.layout
+                    .panes()
+                    .into_iter()
+                    .any(|id| keys(id).iter().any(|k| k == at))
+            })
+        });
+        let over = self.menu.is_some() || self.themes.editor.is_some();
+        if !in_pane && !over && !tx.text_focused() {
+            self.refocus(tx);
         }
     }
 
@@ -1364,11 +1440,12 @@ impl Window {
                     s.bring_files(id);
                     s.clear_leftovers(id);
                     s.watch_usage();
-                    if new || s.look_loud == Some(host.id) {
+                    if new || s.look_loud == Some(host.id.into()) {
                         s.look_after_sign_in(&host);
                     } else {
                         s.look_soon(host.id, Duration::ZERO);
                     }
+                    s.look_into(id);
                 }
                 Err(e) => {
                     s.heard_from(&host, Err(&e));

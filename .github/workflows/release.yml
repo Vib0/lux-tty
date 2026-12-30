@@ -123,14 +123,15 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo build --release --locked -p tty-app
-      - run: sudo apt-get update -q && sudo apt-get install -qy squashfs-tools
+      - run: sudo apt-get update -q && sudo apt-get install -qy squashfs-tools zsync
       - run: scripts/linux-package.sh target/release/tty-app target/lux-linux
       - name: See that it installs and starts
         run: |
           sudo apt-get install -qy xvfb fuse3 ./target/lux-linux/*.deb
           for program in lux-tty target/lux-linux/*.AppImage; do
             code=0
-            xvfb-run -a timeout 20 "$program" || code=$?
+            # Without -noreset the display starts anew when a program lets go of it, and Lux loses it.
+            xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp -noreset" timeout 20 "$program" || code=$?
             # Still open after 20 seconds.
             test "$code" = 124
           done

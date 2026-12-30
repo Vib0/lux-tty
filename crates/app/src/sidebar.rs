@@ -24,7 +24,7 @@ use crate::peek::Card;
 use crate::picks::{Batch, Picks, Selected};
 use crate::shells;
 use crate::state::{Pane, Run, Source, Window, field};
-use crate::view::glider;
+use crate::view::{glider, pressed};
 
 const UNDO: &str = crate::keys::shown("Ctrl+Z", "⌘Z");
 pub const FIELD: &str = "host-filter";
@@ -60,12 +60,17 @@ pub struct Sidebar {
     from: f32,
     /// How high the place for the hosts or files is. A guess until the first layout.
     pub room: f32,
+    /// Whether something in the sidebar has the keyboard, and whether that is the search field.
+    pub keyed: bool,
+    searching: bool,
 }
 
 impl Default for Sidebar {
     fn default() -> Self {
         Sidebar {
             filter: field(""),
+            keyed: false,
+            searching: false,
             picks: Picks::default(),
             below: Picks::default(),
             picked_for: String::new(),
@@ -738,8 +743,12 @@ fn host_list(s: &Window, l: &'static Look, filter: &str) -> El {
         .focusable(true)
         .no_focus_ring()
         .on_key(Window::tree_key)
-        // A press beside the lines leaves the selection, and with it the selected folder.
-        .on_press(|s: &mut Window| s.sidebar.picks.clear())
+        // A press beside the lines leaves the selection, and with it the selected folder. The
+        // keyboard goes back to where it came from.
+        .on_press(|s: &mut Window, tx: &mut Tx| {
+            s.sidebar.picks.clear();
+            s.refocus(tx);
+        })
         .on_secondary_press(|s: &mut Window, at, _| {
             s.sidebar.picks.clear();
             s.open_menu(About::Hosts, at);
@@ -760,10 +769,10 @@ pub fn view(s: &Window, leading: f32) -> El {
     let body = match files {
         Some((id, panel)) if filter.trim().is_empty() => {
             let shield = s.panes.get(&id).and_then(crate::root::shield);
-            let of = s.panes.get(&id).and_then(|p| p.host());
+            let of = s.panes.get(&id);
             let local = s.panes.get(&id).is_some_and(|p| p.is_local());
             let height = s.sidebar.room * below::SHARE;
-            let below = of.and_then(|host| below::view(s, l, host, height));
+            let below = of.and_then(|pane| below::view(s, l, pane, height));
             col()
                 .w_full()
                 .h_full()
@@ -793,6 +802,7 @@ pub fn view(s: &Window, leading: f32) -> El {
         .w(width)
         .fill(l.edge)
         .h_full()
+        .on_focus_within_change(|s: &mut Window, on, _| s.sidebar.keyed = on)
         .child(top(s, l, files.is_some(), leading))
         .children(crate::keys::MAC.then(|| {
             let switch = switch(s, l, files.is_some(), width - 16.0);
@@ -854,7 +864,11 @@ fn switch(s: &Window, l: &'static Look, files: bool, width: f32) -> El {
             .a11y_selected(on)
             .help(s.hint(name, Action::Files))
             .child(text(name).font(MEDIUM).color(ink));
-        if on { half } else { half.hover_fill(l.hover) }
+        if on {
+            half
+        } else {
+            pressed(half.hover_fill(l.hover), l.press)
+        }
     };
     const INSET: f32 = 2.0;
     // Two halves with a gap.
@@ -906,6 +920,7 @@ fn passwords(s: &Window, l: &Look) -> El {
         .child(text(t("Password safe")).font(BODY).color(l.text).grow(1.0))
         .child(text(state).font(SMALL).color(l.faint))
         .on_press(|s: &mut Window, tx: &mut Tx| s.act(Action::Safe, tx));
+    let line = pressed(line, l.press);
     row().w_full().px(8.0).py(5.0).child(line)
 }
 
@@ -944,7 +959,16 @@ fn search_field(s: &Window, l: &Look) -> El {
         .gap(7.0)
         .items_center()
         .radius(7.0)
-        .fill(l.hover)
+        .fill(if s.sidebar.searching {
+            l.accent.alpha(0.10)
+        } else {
+            l.hover
+        })
+        .border(
+            1.0,
+            l.accent.alpha(if s.sidebar.searching { 0.8 } else { 0.0 }),
+        )
+        .on_focus_within_change(|s: &mut Window, on, _| s.sidebar.searching = on)
         .child(icon(&icons::SEARCH, 14.0).color(l.faint))
         .child(
             text_input(&s.sidebar.filter, BODY)
@@ -962,7 +986,7 @@ fn search_field(s: &Window, l: &Look) -> El {
 
 fn empty(l: &'static Look) -> El {
     let link = |label: &'static str, icon_of: &'static rune::Icon, action: Action| {
-        row()
+        let line = row()
             .key(label)
             .w_full()
             .h(30.0)
@@ -975,7 +999,8 @@ fn empty(l: &'static Look) -> El {
             .role("button")
             .child(icon(icon_of, 15.0).color(l.muted))
             .child(text(label).font(BODY).color(l.text))
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.act(action, tx))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.act(action, tx));
+        pressed(line, l.press)
     };
     col()
         .w_full()
@@ -997,6 +1022,17 @@ fn empty(l: &'static Look) -> El {
             &icons::IMPORT,
             Action::ImportSshConfig,
         ))
+}
+
+/// Lies over what a line or a pill is drawn on, and shows while the pointer is down on it. Its
+/// line has to be a `press_group`.
+fn down(l: &Look, left: f32, radius: f32) -> El {
+    let over = el()
+        .pin(Some(left), Some(0.0), Some(0.0), Some(0.0))
+        .radius(radius)
+        .fill(l.active.alpha(0.0))
+        .group_press();
+    pressed(over, l.active)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1024,7 +1060,8 @@ fn tree_line(
         .gap(7.0)
         .items_center()
         .radius(6.0)
-        .hover_group();
+        .hover_group()
+        .press_group();
     // What a line is in, as fine lines below the arrows. A guest has no arrow above its logo,
     // unless it is in a group of its own.
     let levels = match on {
@@ -1057,6 +1094,14 @@ fn tree_line(
         }
     });
     let base = base.children(back);
+    let base = base.children((!pill).then(|| {
+        let left = if depth > 0 {
+            STEP * depth as f32 + 1.0
+        } else {
+            0.0
+        };
+        down(l, left, 6.0)
+    }));
     match to {
         Some(folder) => can_be_dragged(takes_drops(base, folder), l, on),
         None => base,
@@ -1236,6 +1281,7 @@ fn pill(l: &Look, name: El, open: bool, lines: usize, chosen: bool) -> El {
         })
         .border(1.0, if chosen { l.accent.alpha(0.40) } else { l.line })
         .group_fill(l.active)
+        .child(down(l, 0.0, PILL / 2.0))
         .child(arrow)
         .child(name.font(FOLDER).truncate().min_w(0.0))
         .children(count)
@@ -1399,6 +1445,11 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -
     let line = line.child(name.grow(1.0).min_w(0.0));
     let pin = || icon(&icons::PIN, 12.0).color(l.faint);
     let line = line.children(host.pinned.then(|| el().label(t("Pinned")).child(pin())));
+    let notes = (!host.import_notes.is_empty()).then(|| {
+        let mark = icon(&icons::CIRCLE_ALERT, 13.0).color(l.test);
+        el().label(t("Import incomplete")).child(mark)
+    });
+    let line = line.children(notes);
     // The only red in the list, and a thin ring, as many may be off at once.
     let dot = match answers {
         Some(false) => el()

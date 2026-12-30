@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use rune::{Icon, Tx};
 use tty_core::{
-    Found, Guest, GuestKind, Host, HostId, LOOK_AT_SESSIONS, Mux, MuxSession, Protocol,
+    Found, Guest, GuestKind, Host, HostId, LOOK_AT_SESSIONS, Lxc, Mux, MuxSession, Protocol,
     look_without, read_look, read_sessions,
 };
 use tty_lang::{t, tf};
@@ -27,18 +27,40 @@ const LONGEST_KEPT: Duration = Duration::from_secs(6);
 /// A host that takes longer to list its sessions is left alone for a while.
 const SHORT_LOOK: Duration = Duration::from_secs(8);
 
+/// A place that is asked what runs in it: a host, or a Proxmox container on it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Spot {
+    pub host: HostId,
+    /// Its number.
+    pub lxc: Option<String>,
+}
+
+impl From<HostId> for Spot {
+    fn from(host: HostId) -> Spot {
+        Spot { host, lxc: None }
+    }
+}
+
+/// For the key of an element.
+fn within(lxc: Option<&String>) -> String {
+    lxc.map_or(String::new(), |lxc| format!("-in-{lxc}"))
+}
+
 /// Names a guest across looks at its host.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GuestId {
     pub host: HostId,
-    kind: GuestKind,
-    id: String,
+    /// The Proxmox container it is in.
+    pub lxc: Option<String>,
+    pub kind: GuestKind,
+    pub id: String,
 }
 
 impl GuestId {
     pub fn new(host: HostId, guest: &Guest) -> GuestId {
         GuestId {
             host,
+            lxc: guest.lxc.as_ref().map(|lxc| lxc.id().to_owned()),
             kind: guest.kind,
             id: guest.id().to_owned(),
         }
@@ -46,7 +68,8 @@ impl GuestId {
 
     /// For the element that shows it.
     pub fn key(&self) -> String {
-        format!("guest-{}-{:?}-{}", self.host.0, self.kind, self.id)
+        let within = within(self.lxc.as_ref());
+        format!("guest-{}{within}-{:?}-{}", self.host.0, self.kind, self.id)
     }
 }
 
@@ -54,14 +77,16 @@ impl GuestId {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MuxId {
     pub host: HostId,
-    mux: Mux,
-    id: String,
+    pub lxc: Option<String>,
+    pub mux: Mux,
+    pub id: String,
 }
 
 impl MuxId {
     pub fn new(host: HostId, session: &MuxSession) -> MuxId {
         MuxId {
             host,
+            lxc: session.lxc.as_ref().map(|lxc| lxc.id().to_owned()),
             mux: session.mux,
             id: session.id().to_owned(),
         }
@@ -69,7 +94,8 @@ impl MuxId {
 
     /// For the element that shows it.
     pub fn key(&self) -> String {
-        format!("mux-{}-{:?}-{}", self.host.0, self.mux, self.id)
+        let within = within(self.lxc.as_ref());
+        format!("mux-{}{within}-{:?}-{}", self.host.0, self.mux, self.id)
     }
 }
 
@@ -126,13 +152,17 @@ impl Window {
         self.finds.of(self.library.host(id)?)
     }
 
+    fn found_in(&self, host: HostId, lxc: Option<&str>) -> Option<&Found> {
+        self.finds.of_in(self.library.host(host)?, lxc)
+    }
+
     pub fn guest(&self, id: &GuestId) -> Option<&Guest> {
-        let mut guests = self.found(id.host)?.guests.iter();
+        let mut guests = self.found_in(id.host, id.lxc.as_deref())?.guests.iter();
         guests.find(|g| g.kind == id.kind && g.id() == id.id)
     }
 
     pub fn mux_session(&self, id: &MuxId) -> Option<&MuxSession> {
-        let mut sessions = self.found(id.host)?.sessions.iter();
+        let mut sessions = self.found_in(id.host, id.lxc.as_deref())?.sessions.iter();
         sessions.find(|s| s.mux == id.mux && s.id() == id.id)
     }
 
@@ -274,14 +304,39 @@ impl Window {
         self.save_finds();
     }
 
+    /// Whether a host may be asked what runs on it at all.
+    pub fn may_detect(&self, id: HostId) -> bool {
+        self.library.host(id).is_some_and(|h| !h.undetected)
+    }
+
+    /// After the host list changed: ends looks at hosts that are not to be asked any more, and
+    /// drops what was found on them. What the user set up for their containers stays.
+    pub fn settle_undetected(&mut self) {
+        let hosts = self.library.hosts().iter();
+        let off: BTreeSet<HostId> = hosts.filter(|h| h.undetected).map(|h| h.id).collect();
+        if off.is_empty() {
+            return;
+        }
+        self.stop_stray_visit();
+        self.look_loud.take_if(|spot| off.contains(&spot.host));
+        self.paces.retain(|spot, _| !off.contains(&spot.host));
+        self.stop_own_looks(&off);
+        if self.finds.keep(|id| !off.contains(&id)) {
+            self.drop_gone_picks();
+            self.save_finds();
+        }
+    }
+
     /// Looks because the user asked to. Without a connection it signs in for that.
-    pub fn ask_look(&mut self, id: HostId) {
-        let Some(host) = self.library.host(id).cloned() else {
+    pub fn ask_look(&mut self, spot: impl Into<Spot>) {
+        let spot = spot.into();
+        let id = spot.host;
+        let Some(host) = self.library.host(id).filter(|h| !h.undetected).cloned() else {
             return;
         };
         if self.shared_connection(&host).is_some() && !self.visits.is_at(id) {
-            self.look_loud = Some(id);
-            self.look_now(id);
+            self.look_loud = Some(spot.clone());
+            self.look_now(spot);
         } else {
             self.visit_host(id, true);
         }
@@ -293,14 +348,49 @@ impl Window {
             .library
             .host(host.id)
             .is_some_and(|h| h.target() == host.target());
-        if kept && (self.settings.look_for_guests || self.look_loud == Some(host.id)) {
+        if kept && (self.settings.look_for_guests || self.look_loud == Some(host.id.into())) {
             self.look_now(host.id);
         }
     }
 
-    pub fn look_now(&mut self, id: HostId) {
-        self.paces.entry(id).or_default().ask(Instant::now());
-        self.look_when_due(id);
+    pub fn look_now(&mut self, spot: impl Into<Spot>) {
+        let spot = spot.into();
+        if !self.may_detect(spot.host) {
+            return;
+        }
+        self.pace(&spot).ask(Instant::now());
+        self.look_when_due(spot);
+    }
+
+    fn pace(&mut self, spot: &Spot) -> &mut Pace {
+        let new = || Pace::new(spot.lxc.is_some());
+        self.paces.entry(spot.clone()).or_insert_with(new)
+    }
+
+    /// Looks into the Proxmox container that a terminal just opened in, if it is in one.
+    pub fn look_into(&mut self, id: PaneId) {
+        let spot = self.panes.get(&id).and_then(Pane::spot);
+        let Some(spot) = spot.filter(|s| s.lxc.is_some() && self.settings.look_for_guests) else {
+            return;
+        };
+        let found = self.found_in(spot.host, spot.lxc.as_deref());
+        match found.is_some_and(|f| f.fresh) {
+            true => self.look_soon(spot, Duration::ZERO),
+            false => self.look_now(spot),
+        }
+    }
+
+    /// The Proxmox container with this number, and its name if that is known.
+    fn lxc_of(&self, host: HostId, number: &str) -> Lxc {
+        let is_it = |g: &&Guest| g.kind == GuestKind::Lxc && g.id() == number;
+        let listed = || self.found(host)?.guests.iter().find(is_it);
+        let open = |p: &Pane| match &p.source {
+            Source::Guest(h, g) if h.id == host => Some(&**g).filter(is_it).map(|g| g.name.clone()),
+            _ => None,
+        };
+        let name = listed().map(|g| g.name.clone());
+        let name = name.or_else(|| self.panes.values().find_map(open));
+        Lxc::new(number, name.as_deref().unwrap_or(number))
     }
 
     /// The files of a host that are root's in its tabs.
@@ -334,6 +424,9 @@ impl Window {
 
     /// Asks root too, where its files are open. Nobody waits for that.
     fn look_at_root(&mut self, host: &Host) {
+        if !self.may_detect(host.id) {
+            return;
+        }
         let files = self.root_of_host(host).filter_map(|p| p.root_files());
         let Some(files) = files.into_iter().find(|f| f.can_look_as_root()) else {
             // What is known was seen by one that can't look any more, or not at all.
@@ -347,9 +440,13 @@ impl Window {
                 Ok(said) => said,
                 Err(_) => None,
             };
+            // Switched off meanwhile, and maybe on again.
+            if !s.may_detect(host.id) {
+                return;
+            }
             let news = s.finds.put_root(&host, said.as_deref());
             if s.finds.of(&host).is_some_and(|f| f.fresh_root && f.listed) {
-                s.paces.entry(host.id).or_default().saw_root();
+                s.pace(&host.id.into()).saw_root();
             }
             if news {
                 s.drop_gone_picks();
@@ -359,13 +456,13 @@ impl Window {
     }
 
     /// Looks again by itself at a host that is connected, not more often than [`Pace`] lets it.
-    pub fn look_soon(&mut self, id: HostId, wait: Duration) {
-        let host = self.library.host(id);
+    pub fn look_soon(&mut self, spot: impl Into<Spot>, wait: Duration) {
+        let spot = spot.into();
+        let host = self.library.host(spot.host).filter(|h| !h.undetected);
         let connected = host.is_some_and(|h| self.shared_connection(h).is_some());
         if self.settings.look_for_guests && connected {
-            let pace = self.paces.entry(id).or_default();
-            pace.want(Instant::now() + wait);
-            self.look_when_due(id);
+            self.pace(&spot).want(Instant::now() + wait);
+            self.look_when_due(spot);
         }
     }
 
@@ -375,24 +472,28 @@ impl Window {
             return;
         }
         let shown = self.files_pane().filter(|_| self.is_files_in_sight());
-        let panes = self.panes.iter();
-        let panes = panes.filter(|(id, p)| match shown {
-            Some(shown) => **id == shown,
-            None => p.connection.is_some(),
-        });
-        let hosts: BTreeSet<HostId> = panes.filter_map(|(_, p)| Some(p.host()?.id)).collect();
-        for id in hosts {
-            self.look_soon(id, Duration::ZERO);
+        let spots: BTreeSet<Spot> = match shown {
+            Some(shown) => {
+                let pane = self.panes.get(&shown);
+                pane.and_then(Pane::spot).into_iter().collect()
+            }
+            // The list of hosts only has what runs on them.
+            None => {
+                let panes = self.panes.values().filter(|p| p.connection.is_some());
+                panes.filter_map(|p| Some(p.host()?.id.into())).collect()
+            }
+        };
+        for spot in spots {
+            self.look_soon(spot, Duration::ZERO);
         }
     }
 
     /// After Enter or Ctrl+D in the terminals `panes`, which may start or end something.
     pub fn look_after_line(&mut self, panes: &[PaneId]) {
         for id in panes {
-            if let Some(Source::Remote(host) | Source::Mux(host, _)) =
-                self.panes.get(id).map(|p| &p.source)
-            {
-                self.look_soon(host.id, AFTER_LINE);
+            let pane = self.panes.get(id).filter(|p| p.is_machine());
+            if let Some(spot) = pane.and_then(Pane::spot) {
+                self.look_soon(spot, AFTER_LINE);
             }
         }
     }
@@ -403,18 +504,18 @@ impl Window {
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
-        let (host, is_session) = match &pane.source {
-            Source::Mux(host, _) => (host.id, true),
-            Source::Remote(host) => (host.id, false),
-            _ => return,
-        };
-        let connection = pane.connection.clone().filter(|c| !c.is_closed());
-        let wanted = self.paces.get(&host).is_some_and(Pace::is_wanted);
-        let Some(connection) = connection.filter(|_| is_session || wanted) else {
+        let Some(spot) = pane.spot().filter(|_| pane.is_machine()) else {
             return;
         };
-        self.look_soon(host, AFTER_END);
-        if let Some(pace) = self.paces.get_mut(&host)
+        let is_session = matches!(pane.source, Source::Mux(..));
+        let connection = pane.connection.clone().filter(|c| !c.is_closed());
+        let wanted = self.paces.get(&spot).is_some_and(Pace::is_wanted);
+        let wanted = (is_session || wanted) && self.may_detect(spot.host);
+        let Some(connection) = connection.filter(|_| wanted) else {
+            return;
+        };
+        self.look_soon(spot.clone(), AFTER_END);
+        if let Some(pace) = self.paces.get_mut(&spot)
             // Without a time, one is under way.
             && pace.next().is_none_or(|(at, _)| at < Instant::now() + LONGEST_KEPT)
         {
@@ -423,13 +524,13 @@ impl Window {
     }
 
     /// Looks if it is time to, or sets a timer for when it is.
-    fn look_when_due(&mut self, id: HostId) {
+    fn look_when_due(&mut self, spot: Spot) {
         let now = Instant::now();
-        let Some(pace) = self.paces.get_mut(&id) else {
+        let Some(pace) = self.paces.get_mut(&spot) else {
             return;
         };
         if let Some((look, skips)) = pace.begin(now) {
-            return self.look_at(id, look, skips);
+            return self.look_at(spot, look, skips);
         }
         let Some((at, _)) = pace.next() else { return };
         if at > now + LONGEST_KEPT {
@@ -442,65 +543,83 @@ impl Window {
         let wait = async move { tokio::time::sleep_until(at.into()).await };
         self.link.run(wait, move |s, (), tx| {
             tx.live_only();
-            if let Some(pace) = s.paces.get_mut(&id) {
+            if let Some(pace) = s.paces.get_mut(&spot) {
                 pace.timer = None;
             }
-            s.look_when_due(id);
+            s.look_when_due(spot);
         });
     }
 
     /// Asks a connected host what runs on it. This never opens a connection.
-    fn look_at(&mut self, id: HostId, look: Look, skips: bool) {
-        let kept = self.paces.get_mut(&id).and_then(|p| p.kept.take());
-        let visit = self.visits.connected_to(id);
+    fn look_at(&mut self, spot: Spot, look: Look, skips: bool) {
+        let id = spot.host;
+        let kept = self.paces.get_mut(&spot).and_then(|p| p.kept.take());
+        // A visit is to a host itself, and only over once that was looked at.
+        let visit = self.visits.connected_to(id).filter(|_| spot.lxc.is_none());
+        let lxc = spot.lxc.as_ref().map(|number| self.lxc_of(id, number));
+        let inside = lxc.as_ref().map_or(Ok(String::new()), Lxc::inside);
         let host = self.library.host(id).cloned();
-        let host = host.filter(|h| h.protocol == Protocol::Ssh);
+        let host = host.filter(|h| h.protocol == Protocol::Ssh && !h.undetected);
         let connection = host.as_ref().and_then(|h| self.shared_connection(h));
-        let (Some(host), Some(connection)) = (host, connection.or(kept)) else {
-            if let Some(pace) = self.paces.get_mut(&id) {
+        let (Some(host), Some(connection), Ok(inside)) = (host, connection.or(kept), inside) else {
+            if let Some(pace) = self.paces.get_mut(&spot) {
                 pace.give_up();
             }
             return self.end_visit(visit);
         };
         if look == Look::Sessions {
             let work = async move {
-                let said = connection.short_script(LOOK_AT_SESSIONS, SHORT_LOOK).await;
-                said.ok().and_then(|text| read_sessions(&text))
+                let said = connection.short_script(inside, LOOK_AT_SESSIONS, SHORT_LOOK);
+                said.await.ok().and_then(|text| read_sessions(&text))
             };
             self.link.run(work, move |s, sessions, _| {
-                let pace = s.paces.entry(id).or_default();
+                let pace = s.pace(&spot);
                 match sessions {
                     Some(sessions) => {
                         pace.saw_sessions(sessions.has_program);
                         // Its address may have changed meanwhile.
-                        let same = |h: &Host| h.target() == host.target();
-                        if s.library.host(id).is_some_and(same)
-                            && s.finds.put_sessions(&host, sessions)
-                        {
+                        let same = |h: &Host| h.target() == host.target() && !h.undetected;
+                        let same = s.library.host(id).is_some_and(same);
+                        let news = same
+                            && match lxc {
+                                Some(lxc) => s.finds.put_sessions_in(&host, lxc, sessions),
+                                None => s.finds.put_sessions(&host, sessions),
+                            };
+                        if news {
                             s.drop_gone_picks();
                             s.save_finds();
                         }
                     }
                     None => pace.failed(Instant::now()),
                 }
-                s.look_when_due(id);
+                s.look_when_due(spot);
             });
             return;
         }
-        let refused = self.finds.of(&host).filter(|_| skips);
+        let refused = self.finds.of_in(&host, spot.lxc.as_deref());
+        let refused = refused.filter(|_| skips);
         let skipped = refused.map_or_else(Vec::new, |f| f.refused.clone());
-        let script = look_without(&skipped);
+        let mut left_out = skipped.clone();
+        if lxc.is_some() {
+            // Its numbers would be taken for those of the host.
+            left_out.push("Proxmox".into());
+        }
+        let script = look_without(&left_out);
         let user = connection.user().to_owned();
-        let work = async move { connection.script(&script).await };
+        let work = async move { connection.script_in(&inside, &script).await };
         self.link.run(work, move |s, result, _| {
             let host = s.signed_in_as(&host, &user);
-            let loud = s.look_loud == Some(id);
+            let loud = s.look_loud.as_ref() == Some(&spot);
             if loud {
                 s.look_loud = None;
             }
-            let title = host.title();
+            let title = lxc
+                .as_ref()
+                .map_or(host.title(), |lxc| &lxc.name)
+                .to_owned();
+            let title = title.as_str();
             let found = result.map(|text| read_look(&text));
-            let pace = s.paces.entry(id).or_default();
+            let pace = s.pace(&spot);
             match &found {
                 Ok(Some(found)) if found.listed => pace.saw_all(Lists::Some),
                 Ok(Some(found)) if found.refused.is_empty() && skipped.is_empty() => {
@@ -512,10 +631,16 @@ impl Window {
             let news = match found {
                 Ok(Some(found)) => {
                     let news = summary(title, &found);
-                    s.keep_found(&host, found, &skipped);
-                    s.look_at_root(&host);
+                    match lxc.clone() {
+                        Some(lxc) => s.keep_found_in(&host, lxc, found, &skipped),
+                        None => {
+                            s.keep_found(&host, found, &skipped);
+                            s.look_at_root(&host);
+                        }
+                    }
                     // With root's, as far as they are known.
-                    s.finds.of(&host).map_or(news, |f| summary(title, f))
+                    let known = s.finds.of_in(&host, spot.lxc.as_deref());
+                    known.map_or(news, |f| summary(title, f))
                 }
                 Ok(None) => tf!("{title}: no container or VM list", title),
                 Err(e) => tf!("Check of {title} failed. {e}", title, e),
@@ -524,14 +649,23 @@ impl Window {
                 s.say(news);
             }
             s.end_visit(visit);
-            s.look_when_due(id);
+            s.look_when_due(spot);
         });
     }
 
     /// `skipped` are the programs that were not asked, as they had refused before.
     pub fn keep_found(&mut self, host: &Host, found: Found, skipped: &[String]) {
-        // It may have been deleted meanwhile. If it was changed, this shows with its old address.
-        if self.library.host(host.id).is_some() && self.finds.put(host, found, skipped) {
+        // It may have been deleted or switched off meanwhile. If it was changed, this shows with its
+        // old address.
+        if self.may_detect(host.id) && self.finds.put(host, found, skipped) {
+            self.drop_gone_picks();
+            self.save_finds();
+        }
+    }
+
+    /// The same for the Proxmox container `lxc` of `host`.
+    fn keep_found_in(&mut self, host: &Host, lxc: Lxc, found: Found, skipped: &[String]) {
+        if self.may_detect(host.id) && self.finds.put_in(host, lxc, found, skipped) {
             self.drop_gone_picks();
             self.save_finds();
         }
@@ -782,7 +916,7 @@ pub mod tests {
         until(&mut run, "session of a closed tab", 9, |s| {
             names(s) == ["last"]
         });
-        assert!(run.state.paces[&host.id].kept.is_none());
+        assert!(run.state.paces[&host.id.into()].kept.is_none());
 
         let d = dir.path().display();
         let end = format!(

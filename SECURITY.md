@@ -246,6 +246,8 @@ user's tmux, screen and herdr sessions. While files are open as root, root is as
   A question waits in a card that takes no keys until you press "Continue", so nothing typed into a terminal gets into it.
   "Detect when a host is added" in Settings turns off the first of the two.
   Hosts that were imported or came into `hosts.toml` in another way are not signed in to for this. "Detect at every start" is described above.
+- **Switched off for one host**, with "Detect containers and VMs" in its dialog, the script never runs there, not for root and not from
+  a menu, and Lux doesn't sign in for it. What `found.toml` had of that host is removed.
 - **When**: after signing in, after Enter or Ctrl+D in a terminal, when the list or the window comes into sight, and when
   a terminal closes. One look at a time runs on a host: for sessions at most every 5 seconds, for everything at
   most every 20, and that only if it has Proxmox, Podman or Docker. After a failure Lux waits a minute, then longer, up to
@@ -351,6 +353,8 @@ and it goes back once a look finds that the shell is not root's any more, or sev
   like any folder a portable copy would be in.
 - **The Linux files are not signed.** GitHub builds them, and `SHA256SUMS` in each release tells a broken download from a
   whole one. It does not help against someone who can change the release. Lux for Linux does not update itself.
+  Programs that update AppImages don't check Lux's signature. They trust the release on GitHub, so whoever can
+  change that can give you another program.
 
 ## `lux name` in a terminal
 
@@ -497,6 +501,11 @@ Lux updates itself from the releases of its public GitHub repository. Nothing is
 - **Changing over**: the old program is renamed and the new one takes its place. Only if the PC fails in the
   instant between the two is there no `Lux.exe`; rename `Lux.exe.<number>.old` back then. The old
   one is deleted once the new one has run for 5 seconds. Hosts, settings and the safe are not touched.
+- **Tabs open again after "Restart now"**, from `reopen.toml`, which is deleted before anything in it opens. With "Restore
+  tabs at start" on, `open.toml` has the same for every start. They are readable text with the numbers or names
+  of hosts, containers, sessions and local shells, and how tabs are split: no passwords, nothing you typed and nothing a
+  terminal showed. Lux looks each up in its own lists and leaves out what it doesn't find, so these files can't bring a
+  command of their own.
 - **On a Mac** the signature covers the whole `.dmg`. Lux copies the app out of it, checks that it is whole, and asks
   it for its version: one that doesn't start on this Mac is not installed. Then `Lux.app` changes places the same
   way, and the old one is `Lux.app.<number>.old` until the new one has run. macOS asks nothing about the new one,

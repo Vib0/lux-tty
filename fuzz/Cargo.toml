@@ -1,0 +1,32 @@
+[package]
+name = "tty-fuzz"
+description = "Feeds broken input to the terminal and the imports. README.md has the commands"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tty-core = { path = "../crates/core" }
+tty-ghostty = { path = "../crates/ghostty" }
+
+[[bin]]
+name = "terminal"
+path = "targets/terminal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import"
+path = "targets/import.rs"
+test = false
+doc = false
+bench = false
+
+# Apart from the app's workspace, so that nothing in here gets into its Cargo.lock.
+[workspace]

@@ -75,7 +75,7 @@ impl Monitor {
 /// container only sees its host's, and a virtual machine can't be looked into.
 fn elsewhere(pane: &Pane) -> Option<&str> {
     match &pane.source {
-        Source::Guest(host, guest) if guest.kind != GuestKind::Lxc => Some(host.title()),
+        Source::Guest(_, guest) if guest.kind != GuestKind::Lxc => Some(pane.machine()),
         _ => None,
     }
 }
@@ -115,6 +115,8 @@ impl Window {
         };
         let inside = match &pane.source {
             Source::Guest(_, guest) if guest.kind == GuestKind::Lxc => guest.inside(),
+            Source::Guest(_, guest) => guest.lxc.as_ref().and_then(|l| l.inside().ok()),
+            Source::Mux(..) => pane.inside(),
             _ => None,
         };
         let start = pane.start_count();

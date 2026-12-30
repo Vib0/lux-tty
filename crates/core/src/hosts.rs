@@ -171,9 +171,20 @@ pub struct Host {
     /// computer's list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub look_at_start: bool,
+    /// It is never asked what runs on it, whatever the reason. In the file it is the other way
+    /// round, as `detect = false`.
+    #[serde(
+        rename = "detect",
+        skip_serializing_if = "std::ops::Not::not",
+        with = "turned"
+    )]
+    pub undetected: bool,
     /// What is typed in its containers, which are found again at each look.
     #[serde(rename = "container", skip_serializing_if = "Vec::is_empty")]
     pub containers: Vec<ContainerStart>,
+    /// What an import could not take over. The list marks the host until it is saved in its dialog.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub import_notes: Vec<String>,
 }
 
 /// What is typed for the user in every new terminal of one container of a host.
@@ -181,7 +192,7 @@ pub struct Host {
 pub struct ContainerStart {
     pub kind: GuestKind,
     /// A Proxmox container's number, or the name of a Docker or Podman one, whose id is new
-    /// each time it is made again.
+    /// each time it is made again. In a Proxmox container that is `102/name`.
     #[serde(deserialize_with = "crate::written::word")]
     pub guest: String,
     /// As `start` of a host.
@@ -191,10 +202,14 @@ pub struct ContainerStart {
 
 impl ContainerStart {
     /// What a guest is known by, for as long as it is the same one to its user.
-    fn key(guest: &Guest) -> &str {
-        match guest.kind {
+    fn key(guest: &Guest) -> String {
+        let name = match guest.kind {
             GuestKind::Lxc | GuestKind::Vm => guest.id(),
             GuestKind::Podman | GuestKind::Docker => &guest.name,
+        };
+        match &guest.lxc {
+            Some(lxc) => format!("{}/{name}", lxc.id()),
+            None => name.to_owned(),
         }
     }
 
@@ -260,7 +275,7 @@ impl Host {
         if !start.is_empty() {
             self.containers.push(ContainerStart {
                 kind: guest.kind,
-                guest: ContainerStart::key(guest).to_owned(),
+                guest: ContainerStart::key(guest),
                 start: start.to_owned(),
             });
         }
@@ -701,6 +716,13 @@ impl Library {
     pub fn toggle_folder(&mut self, path: &str) {
         if !self.closed.remove(path) {
             self.closed.insert(path.to_owned());
+        }
+    }
+
+    /// Takes the mark of an import from the hosts.
+    pub fn clear_import_notes(&mut self, hosts: &[HostId]) {
+        for host in self.hosts.iter_mut().filter(|h| hosts.contains(&h.id)) {
+            host.import_notes.clear();
         }
     }
 

@@ -340,6 +340,8 @@ impl Connection {
                 refused: 0,
                 note,
                 told: false,
+                missing: None,
+                answered: false,
             };
             match login.run().await? {
                 Outcome::SignedIn => break,
@@ -577,9 +579,17 @@ impl Connection {
     }
 
     /// Finds the folder that a terminal is in. Its number is from [`Connection::terminal`].
+    /// Nothing is found while a shell in a container is in front.
     pub fn finder(self: &Arc<Self>, number: u64) -> Finder {
         let shell = ShellWay::new(self.clone(), "");
-        Finder::new(shell, Terminal::Of(self.clone(), number))
+        Finder::new(shell, Terminal::Of(self.clone(), number), false)
+    }
+
+    /// The same for a terminal that begins in a container its host can look into. Nothing is found
+    /// while something outside of it, or in a container inside it, is in front.
+    pub fn finder_through(self: &Arc<Self>, number: u64) -> Finder {
+        let shell = ShellWay::new(self.clone(), "");
+        Finder::new(shell, Terminal::Of(self.clone(), number), true)
     }
 
     /// The same for a terminal in a container that its host can't look into. `mark` is in the
@@ -587,16 +597,21 @@ impl Connection {
     pub fn finder_in(self: &Arc<Self>, inside: &str, mark: &str) -> Finder {
         let shell = ShellWay::new(self.clone(), inside);
         let mark = RemotePath(format!("/{mark}").into_bytes());
-        Finder::new(shell, Terminal::Marked(mark))
+        Finder::new(shell, Terminal::Marked(mark), false)
     }
 
     /// Runs a script with `/bin/sh`, without a terminal, and returns what it prints.
     ///
     /// The script goes in as input, so the user's own shell never has to read it.
     pub async fn script(&self, script: &str) -> Result<String, Error> {
+        self.script_in("", script).await
+    }
+
+    /// The same in a container, with a command that runs another one inside it.
+    pub async fn script_in(&self, inside: &str, script: &str) -> Result<String, Error> {
         let work = async {
             let mut channel = self.channel().await?;
-            let out = said(&mut channel, script).await;
+            let out = said(&mut channel, inside, script).await;
             let _ = channel.close().await;
             out
         };
@@ -609,13 +624,14 @@ impl Connection {
     /// also one that the server only opens later, as it allows just a few at once.
     pub async fn short_script(
         self: &Arc<Self>,
+        inside: String,
         script: &'static str,
         time: Duration,
     ) -> Result<String, Error> {
         let connection = self.clone();
         let work = tokio::spawn(async move {
             let mut channel = connection.channel().await?;
-            let out = timeout(time, said(&mut channel, script)).await;
+            let out = timeout(time, said(&mut channel, &inside, script)).await;
             let _ = channel.close().await;
             out.map_err(|_| slow_answer())?
         });
@@ -766,8 +782,9 @@ pub(crate) fn slow_answer() -> Error {
 }
 
 /// What `/bin/sh` prints when it gets this script as input.
-async fn said(channel: &mut Channel<Msg>, script: &str) -> Result<String, Error> {
-    channel.exec(true, "/bin/sh").await?;
+async fn said(channel: &mut Channel<Msg>, inside: &str, script: &str) -> Result<String, Error> {
+    let command = format!("{inside} /bin/sh");
+    channel.exec(true, command.trim_start()).await?;
     channel.data(script.as_bytes()).await?;
     channel.eof().await?;
     let mut out = Vec::new();

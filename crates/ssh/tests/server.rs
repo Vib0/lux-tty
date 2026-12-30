@@ -133,6 +133,8 @@ impl Server {
 struct Person {
     asked: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<&'static str>>>,
+    /// What the questions said besides.
+    notes: Arc<Mutex<Vec<String>>>,
     distrusts: bool,
     /// User name and password in the safe.
     keeps: Option<(String, &'static str)>,
@@ -170,7 +172,13 @@ impl Person {
                 });
                 let _ = answer.send(saved);
             }
-            Ask::Secrets { fields, answer, .. } => {
+            Ask::Secrets {
+                fields,
+                answer,
+                note,
+                ..
+            } => {
+                person.notes.lock().unwrap().push(note);
                 let mut typed = Vec::new();
                 for field in fields {
                     person.asked.lock().unwrap().push(field.label);
@@ -266,7 +274,7 @@ async fn scripts_and_commands_run_beside_a_shell() {
 /// The names of the sessions that a look finds.
 async fn sessions(connection: &Arc<Connection>) -> Vec<tty_core::MuxSession> {
     let time = Duration::from_secs(8);
-    let said = connection.short_script(tty_core::LOOK_AT_SESSIONS, time);
+    let said = connection.short_script(String::new(), tty_core::LOOK_AT_SESSIONS, time);
     tty_core::read_sessions(&said.await.unwrap()).unwrap().list
 }
 
@@ -334,18 +342,28 @@ async fn a_short_script_gives_its_channel_back() {
     let time = Duration::from_secs(1);
     for _ in 0..2 {
         assert_eq!(
-            connection.short_script("echo a\n", time).await.unwrap(),
+            connection
+                .short_script(String::new(), "echo a\n", time)
+                .await
+                .unwrap(),
             "a\n"
         );
         let begin = Instant::now();
-        let slow = connection.short_script("sleep 2\n", time).await;
+        let slow = connection
+            .short_script(String::new(), "sleep 2\n", time)
+            .await;
         assert!(slow.is_err() && begin.elapsed() < time * 2);
         // The server counts the channel until what runs in it has ended.
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     // With all channels in use it is refused, and what is open goes on.
     let _second = terminal().await.unwrap().0;
-    assert!(connection.short_script("echo a\n", time).await.is_err());
+    assert!(
+        connection
+            .short_script(String::new(), "echo a\n", time)
+            .await
+            .is_err()
+    );
     let watch = connection.watch(None, "read -r x").await;
     assert!(watch.is_err_and(|e| e.is_no_room()));
     say(&wire, "echo still$((40 + 2))\r");
@@ -1445,6 +1463,57 @@ async fn a_server_without_questions_gets_the_password() {
     assert_eq!(person.asked()[1..], ["Password for nobody"]);
 }
 
+/// A key file that is gone leaves the other ways to sign in, where the server has them.
+#[tokio::test]
+async fn a_missing_key_file_leaves_the_password() {
+    let Some(server) = Server::start("PasswordAuthentication yes") else {
+        return;
+    };
+    let mut host = server.host("gone");
+    let nobody = Person::who_types(&[]);
+    let left = server.open(vec![host.clone()], &nobody).await;
+    assert!(matches!(left, Err(Error::Cancelled)));
+    assert_eq!(nobody.asked()[1..], [format!("Password for {}", me())]);
+    let path = server.at("gone").display().to_string();
+    let why = format!("Key file not found: {path}");
+    assert_eq!(*nobody.notes.lock().unwrap(), [why]);
+
+    // A wrong password is not taken for the missing key.
+    let wrong = Person::who_types(&["a", "b", "c"]);
+    let refused = server.open(vec![host.clone()], &wrong).await;
+    assert!(matches!(refused, Err(Error::Refused { .. })));
+
+    // Nor is a stored one that is refused.
+    let kept = Person {
+        keeps: Some((me(), "not it")),
+        ..Person::default()
+    };
+    let left = server.open(vec![host.clone()], &kept).await;
+    assert!(matches!(left, Err(Error::Cancelled)));
+    let why = format!("Stored password rejected. Key file not found: {path}");
+    assert_eq!(*kept.notes.lock().unwrap(), [why]);
+
+    // One that is there and is no key stays an error.
+    fs::write(server.at("gone"), "no key").unwrap();
+    let broken = server.open(vec![host.clone()], &nobody).await;
+    assert!(matches!(broken, Err(Error::KeyFile { .. })));
+    assert_eq!(nobody.asked(), [""; 0]);
+    fs::remove_file(server.at("gone")).unwrap();
+
+    if let Some((user, password)) = account() {
+        host.user = user;
+        let person = Person::who_types(&[password]);
+        server.open(vec![host], &person).await.unwrap();
+    }
+
+    let server = Server::start("PasswordAuthentication no").unwrap();
+    let host = server.host("gone");
+    let error = server.open(vec![host], &nobody).await.err().unwrap();
+    assert_eq!(nobody.asked().len(), 1, "only the server's key");
+    let path = server.at("gone").display().to_string();
+    assert_eq!(error.to_string(), format!("{path}: key file not found"));
+}
+
 /// Its agent has more keys than a server without PAM lets anyone try. The agent is found through the
 /// environment, so the test runs itself again with one of its own.
 #[tokio::test]
@@ -1620,6 +1689,55 @@ async fn the_folder_of_a_terminal_is_found() {
     drop(wires.remove(0));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(folder(1).await.folder, RemotePath::absolute("/var/log"));
+}
+
+#[tokio::test]
+async fn a_folder_in_a_container_is_not_one_of_its_host() {
+    let begin = "unshare -rpf --mount-proc sh";
+    let can = Command::new("sh")
+        .args(["-c", &format!("{begin} -c true")])
+        .output();
+    if !can.is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: no container can be made");
+        return;
+    }
+    let Some(server) = Server::start("") else {
+        return;
+    };
+    let person = Person::default();
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let (mut wire, number) = connection.terminal(Some("/bin/sh"), SIZE).await.unwrap();
+    let outside = connection.finder(number);
+    let through = connection.finder_through(number);
+    say(&wire, "cd /usr/lib; echo at-$PWD\n");
+    until(&mut wire, "at-/usr/lib").await;
+    let front = outside.find().await.unwrap().unwrap();
+    assert_eq!(front.folder, RemotePath::absolute("/usr/lib"));
+
+    say(&wire, &format!("{begin}\n"));
+    say(&wire, "cd /etc; echo in-$PWD\n");
+    until(&mut wire, "in-/etc").await;
+    assert_eq!(outside.find().await.unwrap(), None);
+    assert!(outside.find_shell().await.unwrap().is_none());
+    let front = through.find().await.unwrap().unwrap();
+    assert_eq!(front.folder, RemotePath::absolute("/etc"));
+
+    // One more inside that has files of its own.
+    say(&wire, &format!("{begin}\n"));
+    say(&wire, "cd /usr; echo deep-$PWD\n");
+    until(&mut wire, "deep-/usr").await;
+    assert_eq!(through.find().await.unwrap(), None);
+    say(&wire, "exit\n");
+    say(&wire, "echo again-$PWD\n");
+    until(&mut wire, "again-/etc").await;
+    assert!(through.find().await.unwrap().is_some());
+
+    say(&wire, "exit\n");
+    say(&wire, "echo back-$PWD\n");
+    until(&mut wire, "back-/usr/lib").await;
+    assert!(outside.find().await.unwrap().is_some());
+    assert_eq!(through.find().await.unwrap(), None);
 }
 
 /// Passes connections on to `port`, and holds back everything for `delay` each way.

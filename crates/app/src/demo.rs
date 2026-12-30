@@ -8,6 +8,7 @@ use tty_safe::Safe;
 use tty_session::Shell;
 use tty_ssh::{Ask, Entry, Field, Kind, RemotePath, Whose};
 
+use crate::confirms::Sure;
 use crate::desktop::Desktop;
 use crate::dialogs::Dialog;
 use crate::files::FilesPanel;
@@ -23,6 +24,33 @@ use crate::usage::Monitor;
 type Scene = (&'static str, fn(&mut Window));
 
 pub const SCENES: &[Scene] = &[
+    ("import", |s| {
+        work(s);
+        s.dialog = Some(s.import_dialog(moba()));
+    }),
+    ("import-marks", |s| {
+        hosts(s);
+        if let Dialog::Confirm(confirm) = s.import_dialog(moba())
+            && let Sure::Import(hosts) = confirm.sure
+        {
+            for host in hosts {
+                s.library.bring(host);
+            }
+        }
+        let backup = s.library.by_title("backup").map(|h| h.id);
+        s.sidebar.card.shown = backup.map(|id| (id, [260.0, 330.0]));
+    }),
+    ("import-edit", |s| {
+        work(s);
+        let hosts = moba().hosts.into_iter().map(|mut host| {
+            host.import_notes = vec![format!("Key file not found: {}", host.key_file)];
+            host
+        });
+        s.dialog = hosts
+            .filter(|h| h.name == "backup")
+            .map(Dialog::for_host)
+            .next();
+    }),
     ("readme-files", |s| {
         work(s);
         calm(s);
@@ -159,6 +187,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("files-below", files_below),
     ("files-root-below", root_below),
+    ("files-lxc-below", lxc_below),
     ("select-menu", select_menu),
     ("select-beside", select_beside),
     ("files-below-folded", |s| {
@@ -1232,6 +1261,23 @@ fn tab_room() -> f32 {
     width.unwrap_or(1180.0) - 416.0
 }
 
+/// Sessions of MobaXterm, some with what can't be taken over.
+fn moba() -> tty_core::import::Imported {
+    let line = |name: &str, at: u8, command: &str, key: &str| {
+        format!(
+            "{name}= #109#0%192.0.2.{at}%22%admin%%-1%-1%{command}%%%%0%0%0%{key}%%-1%0%0%0%%1080%%0%0%1#x#0# #-1\n"
+        )
+    };
+    let text = [
+        "[Bookmarks]\nSubRep=Imported\nImgNum=41\n".to_owned(),
+        line("app-01", 21, "sudo -i", ""),
+        line("app-02", 22, "cd /srv/app__PTVIRG__ git status", ""),
+        line("backup", 23, "", r"_CurrentDrive_:\keys\backup.ppk"),
+        line("monitor", 24, "", ""),
+    ];
+    tty_core::import::mobaxterm(text.concat().as_bytes())
+}
+
 fn work(s: &mut Window) {
     hosts(s);
     s.tab_room = tab_room();
@@ -1755,6 +1801,39 @@ fn root_below(s: &mut Window) {
     }
 }
 
+/// The files of a Proxmox container, and below them what runs in it.
+fn lxc_below(s: &mut Window) {
+    guests(s);
+    s.tabs.clear();
+    s.panes.clear();
+    s.tab_room = tab_room();
+    let look = "==look 1\n==docker\n0123456789ab|cloud-db|postgres:18|Up 3 days\n\
+         0123456789ac|cloud-web|nextcloud:32|Up 3 days\n\
+         0123456789ad|cloud-cache|valkey:9|Up 3 days\n==end 0\n\
+         ==tmux\n$0 sync\n$1 upgrade\n==end 0\n==done\n";
+    let Some(host) = s.library.by_title("nas").cloned() else {
+        return;
+    };
+    let lxc = tty_core::Lxc::new("102", "nextcloud");
+    if let Some(found) = tty_core::read_look(look) {
+        s.finds.put_in(&host, lxc, found, &[]);
+    }
+    let guests = s.finds.of(&host).map(|found| found.guests.clone());
+    let guest = guests.into_iter().flatten().find(|g| g.id() == "102");
+    let Some(guest) = guest else { return };
+    let shown = screen(s, 90, 40, "root@nextcloud:~# ", None);
+    let source = Source::Guest(Box::new(host), Box::new(guest));
+    let id = s.open_picture(source, shown, None);
+    s.show_tab(0, &mut rune::Tx::default());
+    s.settings.sidebar_files = true;
+    let panel = files(s);
+    if let Some(pane) = s.panes.get_mut(&id) {
+        pane.title = "root@nextcloud: ~".into();
+        pane.files = Some(panel);
+        pane.turns = false;
+    }
+}
+
 /// Three containers of a host.
 fn three_containers(s: &mut Window) -> Vec<crate::guests::GuestId> {
     guests(s);
@@ -2112,6 +2191,40 @@ mod tests {
             shift: true,
             ..Default::default()
         };
+        // What is selected with it ends at any click for the program.
+        let marked = |run: &mut Runtime<Window>, want: bool| {
+            for _ in 0..500 {
+                run.frame(0.016);
+                run.state.take_screen(id);
+                let screen = run.state.panes[&id].screen.as_ref().unwrap();
+                if screen.rows.iter().any(|r| r.selection.is_some()) == want {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("selected is not {want}");
+        };
+        for right in [false, true] {
+            let (x, y) = at(3.0);
+            let y = y - 4.0 * cell.h;
+            run.physical_key_input_with_modifier(PhysicalInput::Modifiers(shift), None, None, None);
+            run.pointer_down(x, y);
+            run.pointer_move(x + 4.0 * cell.w, y);
+            run.frame(0.016);
+            run.pointer_up(x + 4.0 * cell.w, y);
+            marked(&mut run, true);
+            let none = PhysicalInput::Modifiers(Default::default());
+            run.physical_key_input_with_modifier(none, None, None, None);
+            run.frame(0.016);
+            if right {
+                run.secondary_down(x, y);
+                run.secondary_up(x, y);
+            } else {
+                run.pointer_down(x, y);
+                run.pointer_up(x, y);
+            }
+            marked(&mut run, false);
+        }
         let before = until(&mut run, "ready");
         run.physical_key_input_with_modifier(PhysicalInput::Modifiers(shift), None, None, None);
         run.secondary_down(x, y);
@@ -2415,6 +2528,41 @@ mod tests {
         let mut run = app.with_state(s).headless_runtime(size, Env::default());
         (0..60).for_each(|_| _ = run.frame(0.016));
         run
+    }
+
+    #[test]
+    fn below_the_files_of_a_proxmox_container_is_what_runs_in_it() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, lxc_below);
+        run.frame(0.1);
+        let s = &run.state;
+        let lines = crate::below::lines(s);
+        let opened: Vec<Source> = lines
+            .iter()
+            .filter(|row| row.selects().opens())
+            .map(|row| s.source_of(&row.selects()).unwrap())
+            .collect();
+        let names: Vec<&str> = opened
+            .iter()
+            .map(|source| match source {
+                Source::Guest(_, guest) => guest.name.as_str(),
+                Source::Mux(_, session) => session.name.as_str(),
+                _ => "",
+            })
+            .collect();
+        let all = ["sync", "upgrade", "cloud-cache", "cloud-db", "cloud-web"];
+        assert_eq!(names, all);
+        // Neither their files nor their lists are those of the host.
+        run.update(move |s, _| {
+            for source in opened {
+                let id = s.add_pane(source);
+                let pane = &s.panes[&id];
+                let inside = pane.inside().unwrap();
+                assert!(inside.starts_with("/usr/sbin/pct exec 102 --"), "{inside}");
+                assert!(pane.is_guest() && pane.machine() == "nextcloud");
+                assert_eq!(pane.spot().unwrap().lxc.as_deref(), Some("102"));
+            }
+        });
     }
 
     #[test]
@@ -3065,6 +3213,58 @@ mod tests {
             assert_eq!(turn(0.5), 12.0, "{name}");
             assert_eq!(turn(0.5), 13.0, "{name}");
         }
+    }
+
+    /// A name with a sign in it that turns text around would show the command backwards.
+    #[test]
+    fn a_name_can_not_disguise_the_command() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let run = window(&threads, |_| {});
+        let mut found = moba();
+        found.hosts.truncate(1);
+        found.hosts[0].name = format!("app\u{202e}{}", "x".repeat(5000));
+        let Dialog::Confirm(confirm) = run.state.import_dialog(found) else {
+            panic!("a question");
+        };
+        assert!(!confirm.quote.contains('\u{202e}') && confirm.quote.len() < 300);
+        assert!(confirm.quote.ends_with("x: sudo -i"));
+    }
+
+    #[test]
+    fn an_import_marks_what_needs_attention() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |_| {});
+        run.update(|s, tx| s.offer_import(moba(), tx));
+        let Some(Dialog::Confirm(confirm)) = &run.state.dialog else {
+            panic!("a question");
+        };
+        let said = "Startup commands, typed on connect:\n\
+                    app-01: sudo -i\n\
+                    app-02: cd /srv/app; git status\n\n\
+                    Needs attention, marked in the list:\n\
+                    backup: Key file not found: C:\\keys\\backup.ppk";
+        assert_eq!(
+            confirm.words,
+            "Passwords are not imported. Startup commands: 2."
+        );
+        assert_eq!(confirm.quote, said);
+        run.update(|s, tx| s.answer_sure(tx));
+        let backup = |s: &Window| s.library.by_title("backup").unwrap().clone();
+        let host = backup(&run.state);
+        assert_eq!(host.import_notes.len(), 1);
+        assert!(
+            run.state
+                .library
+                .by_title("app-01")
+                .unwrap()
+                .import_notes
+                .is_empty()
+        );
+        // Whoever saves the dialog has seen it.
+        run.update(|s, tx| s.show(Dialog::for_host(host), tx));
+        run.update(|s, tx| s.save_host(tx));
+        assert!(run.state.dialog.is_none());
+        assert!(backup(&run.state).import_notes.is_empty());
     }
 
     /// Two tabs with one pane each, and the split one: 1 | 2 over 3, then 4, then 5.

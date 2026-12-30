@@ -83,6 +83,8 @@ impl HostForm {
             key_file: of(&self.key_file),
             jump: of(&self.jump),
             start: of(&self.start),
+            // Whoever saves the dialog has seen them.
+            import_notes: Vec::new(),
             ..self.host.clone()
         };
         // People paste whole targets here.
@@ -189,6 +191,7 @@ impl Window {
         let now = self.library.host(host.id).cloned();
         let same = |now: &Host| now.leads_like(&host) && now.user == host.user;
         let leads_elsewhere = !now.as_ref().is_some_and(same);
+        let detects_again = !host.undetected && now.as_ref().is_some_and(|now| now.undetected);
         let Some(form) = self.host_form() else { return };
         if now.is_some_and(|now| now != form.opened) {
             form.error = Some(t("Host was changed in another window. Reopen this dialog").into());
@@ -208,7 +211,7 @@ impl Window {
         self.close_dialog(tx);
         self.show_in_list(host.id, tx);
         self.settle_sign_in(&host, sign);
-        if leads_elsewhere {
+        if leads_elsewhere || detects_again {
             self.visit_new(host.id);
         }
     }
@@ -269,7 +272,15 @@ pub fn view(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>) 
             .build(&l.kit, layer);
         return;
     }
-    let mut body = col().w_full().gap(14.0).child(protocols);
+    let notes = &form.host.import_notes;
+    let notes = (!notes.is_empty()).then(|| {
+        text(notes.join("\n"))
+            .font(BODY)
+            .color(l.test)
+            .wrap_anywhere()
+            .w_full()
+    });
+    let mut body = col().w_full().gap(14.0).children(notes).child(protocols);
     body = address(s, l, form, body);
     body = sign_in(s, l, form, body, layer);
     if vnc {
@@ -433,25 +444,36 @@ fn tags(s: &Window, l: &Look, form: &HostForm) -> El {
         .child(edit)
 }
 
+/// A line with a switch that needs no more words.
+fn plain(l: &Look, label: &str, on: bool, toggle: fn(&mut Host)) -> El {
+    let switch = Switch::new(on)
+        .label(label)
+        .hide_label()
+        .on_toggle(move |s: &mut Window| {
+            if let Some(form) = s.host_form() {
+                toggle(&mut form.host);
+            }
+        })
+        .build(&l.kit);
+    let words = text(label).font(BODY).color(l.text).grow(1.0);
+    let line = row().w_full().gap(12.0).items_center();
+    line.child(words).child(switch)
+}
+
 /// What only some kinds of host can switch on.
 fn switches(l: &Look, form: &HostForm, mut body: El) -> El {
     let is = |protocol: &Protocol| *protocol == form.host.protocol;
     let ssh = is(&Protocol::Ssh);
+    if ssh {
+        let toggle = |host: &mut Host| host.undetected = !host.undetected;
+        let words = t("Detect containers and VMs");
+        body = body.child(plain(l, words, !form.host.undetected, toggle));
+    }
     // Example pictures are made on a system without.
     if ssh && (tty_x11::is_here() || cfg!(feature = "demo")) {
         const WORDS: &str = later("X11 forwarding");
-        let switch = Switch::new(form.host.x11)
-            .label(t(WORDS))
-            .hide_label()
-            .on_toggle(|s: &mut Window| {
-                if let Some(form) = s.host_form() {
-                    form.host.x11 = !form.host.x11;
-                }
-            })
-            .build(&l.kit);
-        let words = text(t(WORDS)).font(BODY).color(l.text).grow(1.0);
-        let line = row().w_full().gap(12.0).items_center();
-        body = body.child(line.child(words).child(switch));
+        let toggle = |host: &mut Host| host.x11 = !host.x11;
+        body = body.child(plain(l, t(WORDS), form.host.x11, toggle));
     }
     // Example pictures are made on a system without.
     if is(&Protocol::Rdp) && (tty_rdp::is_here() || cfg!(feature = "demo")) {

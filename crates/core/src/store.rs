@@ -47,8 +47,10 @@ pub struct Paths {
     pub hosts: PathBuf,
     pub settings: PathBuf,
     pub found: PathBuf,
-    /// The hosts that are open, tab by tab.
+    /// The tabs that are open.
     pub open: PathBuf,
+    /// The same as a note for the one start after an update.
+    pub reopen: PathBuf,
     /// Encrypted, and only `tty-safe` reads it.
     pub safe: PathBuf,
     /// What opens the safe by itself, encrypted by Windows. Only `tty-safe` reads it.
@@ -96,6 +98,7 @@ impl Paths {
             settings: dir.join("settings.toml"),
             found: dir.join("found.toml"),
             open: dir.join("open.toml"),
+            reopen: dir.join("reopen.toml"),
             safe: dir.join("passwords.safe"),
             safe_key: dir.join("safe.key"),
             login: dir.join("github.login"),

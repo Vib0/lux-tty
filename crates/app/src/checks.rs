@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tty_lang::{later, t, tf};
 
+use tokio::task::AbortHandle;
 use tokio::time::{sleep, timeout};
+use tty_core::setup::lacks_key;
 use tty_core::{Host, HostId, LOOK, Protocol, TreeRow, read_look};
 use tty_safe::AccountId;
 use tty_ssh::{Ask, Connection, Error, Knock, knock};
@@ -29,6 +31,7 @@ const NEW_KEY: &str = later("Unknown host key. Connect once first");
 const WANTS_MORE: &str = later("Prompted for input. Assign an identity");
 const WANTS_ELSE: &str = later("Needs more than the stored password");
 const ELSEWHERE: &str = later("Needs an interactive sign-in");
+const NO_KEY: &str = later("Key file not found");
 const WRONG: &str = later("Stored password rejected");
 
 /// What came up while a connection had nobody to ask.
@@ -37,6 +40,8 @@ struct Quiet {
     question: OnceLock<&'static str>,
     /// Whose password the last server on the way was given.
     given: Mutex<Option<AccountId>>,
+    /// The key file of the last server on the way is not there.
+    no_key: AtomicBool,
 }
 
 impl Quiet {
@@ -79,6 +84,8 @@ pub struct Checks {
     looked: BTreeSet<HostId>,
     /// The accounts whose passwords are being sent, by host.
     trying: BTreeMap<HostId, Vec<AccountId>>,
+    /// The looks under way.
+    looks: BTreeMap<HostId, AbortHandle>,
     /// Accounts whose password a server did not take. No other one gets it before it is changed:
     /// a few wrong tries can lock an account everywhere.
     doubted: Vec<AccountId>,
@@ -206,8 +213,10 @@ impl Window {
     /// The same in words, and why there was nothing to see on it.
     pub fn about_check(&self, host: &Host) -> Option<String> {
         let trouble = self.checks.trouble.get(&host.id);
+        let trouble = trouble.filter(|_| !host.undetected);
         let trouble = trouble.map(|why| tf!("Auto check skipped. {why}", why));
-        let waits = host.look_at_start && !self.checks.looked.contains(&host.id);
+        let waits = host.look_at_start && !host.undetected;
+        let waits = waits && !self.checks.looked.contains(&host.id);
         let trouble = trouble.or_else(|| match () {
             () if !waits => None,
             () if self.waits_for_safe(host) => Some(t("Checked after safe unlock").into()),
@@ -234,6 +243,7 @@ impl Window {
     /// Whether to sign in to a host by itself now: it was chosen, and no password is missing.
     fn may_look(&self, host: &Host) -> bool {
         host.look_at_start
+            && !host.undetected
             && host.protocol == Protocol::Ssh
             && !self.checks.looked.contains(&host.id)
             && !self.waits_for_safe(host)
@@ -261,10 +271,28 @@ impl Window {
         let quiet = Arc::new(Quiet::default());
         let noted = quiet.clone();
         let ask = move |ask: Ask| {
+            // Without its key, the stored password is for the user to try: a server that wants the key
+            // would refuse it. An agent may still have the key.
+            let ask = match ask {
+                Ask::Account { host, answer } => {
+                    let no_key = lacks_key(&host);
+                    noted.no_key.store(no_key, Ordering::Relaxed);
+                    if no_key {
+                        *noted.given.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                        let _ = answer.send(None);
+                        return;
+                    }
+                    Ask::Account { host, answer }
+                }
+                ask => ask,
+            };
             // Letting go of the question ends the connection.
             let _ = match &ask {
                 Ask::NewHost { .. } => noted.question.set(NEW_KEY),
                 Ask::Secrets { .. } if ask.is_after_saved() => noted.question.set(WRONG),
+                Ask::Secrets { .. } if noted.no_key.load(Ordering::Relaxed) => {
+                    noted.question.set(NO_KEY)
+                }
                 Ask::Secrets { .. } => noted.question.set(WANTS_MORE),
                 Ask::Notice { .. } => noted.question.set(ELSEWHERE),
                 Ask::NoticeNow(_) => Ok(()),
@@ -343,9 +371,10 @@ impl Window {
             let late = |_| Err(Error::Files(t("Timed out").into()));
             timeout(LONGEST, look).await.unwrap_or_else(late)
         };
-        self.link.run(work, move |s, result, _| {
+        let task = self.link.run(work, move |s, result, _| {
             s.checks.busy.remove(&id);
             s.checks.trying.remove(&id);
+            s.checks.looks.remove(&id);
             let title = host.title();
             let inside = inside.load(Ordering::Relaxed);
             let heard = match quiet.question() {
@@ -384,6 +413,24 @@ impl Window {
             }
             s.check_next();
         });
+        self.checks.looks.insert(id, task);
+    }
+
+    /// Ends what is under way at these hosts, before it asks them anything.
+    pub fn stop_own_looks(&mut self, hosts: &BTreeSet<HostId>) {
+        let mut stopped = false;
+        for id in hosts {
+            if let Some(task) = self.checks.looks.remove(id) {
+                task.abort();
+                self.checks.busy.remove(id);
+                self.checks.trying.remove(id);
+                stopped = true;
+            }
+        }
+        if stopped {
+            // Others may have waited for them.
+            self.check_next();
+        }
     }
 
     fn stop_looking(&mut self, host: &Host, why: &str) {
@@ -423,6 +470,70 @@ mod tests {
 
     use super::*;
     use crate::state::Link;
+
+    #[test]
+    fn a_host_that_is_not_to_be_looked_at_is_left_alone_at_the_start() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let spec = AppSpec::without_init(NAME, (400.0, 300.0), crate::view::view);
+        let app = App::new(spec);
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut window = Window::new(link, None);
+        let id = window.library.put(Host {
+            address: "one.invalid".into(),
+            look_at_start: true,
+            undetected: true,
+            ..Host::default()
+        });
+        let begins = |window: &mut Window| {
+            window.checks.waiting.push_back(id);
+            window.check_next();
+            window.checks.looks.contains_key(&id)
+        };
+        assert!(!begins(&mut window));
+        window.library.host_mut(id).unwrap().undetected = false;
+        assert!(begins(&mut window));
+        // One under way ends, and no result comes of it.
+        window.library.host_mut(id).unwrap().undetected = true;
+        window.settle_undetected();
+        let checks = &window.checks;
+        assert!(checks.looks.is_empty() && checks.busy.is_empty() && checks.trying.is_empty());
+    }
+
+    #[test]
+    fn a_check_keeps_the_password_when_the_key_file_is_gone() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let spec = AppSpec::without_init(NAME, (400.0, 300.0), crate::view::view);
+        let app = App::new(spec);
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let window = Window::new(link, None);
+        let (ask, quiet) = window.quiet_asker();
+        let (answer, mut answered) = oneshot::channel();
+        let host = Box::new(Host {
+            address: "one.invalid".into(),
+            key_file: "/no/such/key".into(),
+            ..Host::default()
+        });
+        // Answered at once, without the safe.
+        ask(Ask::Account { host, answer });
+        assert!(matches!(answered.try_recv(), Ok(None)));
+        let (answer, _answered) = oneshot::channel();
+        ask(Ask::Secrets {
+            title: String::new(),
+            note: String::new(),
+            said: None,
+            fields: Vec::new(),
+            account: None,
+            answer,
+        });
+        assert_eq!(quiet.question(), Some(NO_KEY));
+        assert_eq!(quiet.given(), None);
+    }
 
     #[test]
     fn a_check_ends_where_a_server_wants_a_sign_in_elsewhere() {

@@ -19,6 +19,8 @@ Press Ctrl+Shift+P and choose "Import file…". Lux detects the format, asks bef
 
 A CSV file needs a header line, with names such as name, address, port, user, folder, tag, jump, key and protocol. Other columns are ignored.
 
+Startup commands and forwarded ports are listed before the import. Hosts with a missing key file or a gateway or key that was not imported get a warning sign in the list; rest the pointer on one for details. Saving the host removes the sign. For several hosts, select them and choose "Clear import warning" from the right-click menu.
+
 ## What is not taken over
 
 - Passwords, encrypted or not. Add them to the [password safe](passwords.md). One Identity can be set for a whole folder.

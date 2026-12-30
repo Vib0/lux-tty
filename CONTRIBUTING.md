@@ -50,7 +50,7 @@ Paths are under `crates/`.
 ## The crates
 
 - `ghostty`: safe wrapper around the engine. Its `unsafe` lives here.
-- `core`: `written.rs` reads `hosts.toml` and leaves out only the host with a wrong value, which stays in the file; `tags.rs` has the tags hosts can have; what runs on a host (`found.rs`: the script it is asked with, and reading the answer), what a machine says about its load and disks (`usage.rs`), hosts in folders, jump host routes, settings, search, atomic saves, imports (`import/`: `any` tells the formats apart, one file for each family), the whole setup as one text (`setup.rs`: what it has, how it compares, what is not taken over).
+- `core`: `written.rs` reads `hosts.toml` and leaves out only the host with a wrong value, which stays in the file; `tags.rs` has the tags hosts can have; what runs on a host (`found.rs`: the script it is asked with, and reading the answer), what a machine says about its load and disks (`usage.rs`), which tabs were open (`open.rs`), hosts in folders, jump host routes, settings, search, atomic saves, imports (`import/`: `any` tells the formats apart, one file for each family), the whole setup as one text (`setup.rs`: what it has, how it compares, what is not taken over).
 - `lang`: the languages of the interface: `t`, `tf!` for texts with values, and the Chinese table `zh.toml`.
 - `session`: a terminal on its own thread with a local or remote program. `folder.rs` (with `unsafe` for macOS) asks the system for the folder a local shell is in. `admin.rs` (with `unsafe`) opens a shell
   as administrator through UAC, in a window of its own and never in a tab: a tab would need a helper that other
@@ -99,6 +99,9 @@ it must need no password for that. `TTY_TEST_ROOT_CONTAINER` names a running con
 
 `cargo test -p tty-ssh -- --ignored how_long --nocapture` prints how long files take over a slow line. Without
 a delay every way is fast, so measure with it before and after a change. `sleep 0.6` stands in for `pct exec`.
+
+`fuzz/README.md` has how to feed broken input to the terminal and the imports. After a change to
+`scripts/engine.sh`, `scripts/engine-same.sh` compares what it built with what was there.
 
 ## Translations
 

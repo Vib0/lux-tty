@@ -32,7 +32,14 @@ exit 0"#;
 const MOST: usize = 20_000;
 /// Terminals inside each other.
 const DEEPEST: usize = 16;
-const WHERE: &str = "readlink \"/proc${1}/cwd\"";
+/// How many numbers a program has, one more for each container it is in, and its folder.
+const WHERE: &str = r#"n=0
+while read -r k v; do
+  [ "$k" = NSpid: ] && for x in $v; do n=$((n+1)); done
+done < "/proc$1/status" 2>/dev/null
+echo "$n"
+readlink "/proc$1/cwd"
+exit 0"#;
 /// Who is asking, then a line for each program: its number, whose it is, whose rights it has, its
 /// number in a container if it is in one, the signals it ignores, and what it was started with. `printf`, as
 /// some shells' `echo` makes line breaks of what is in there.
@@ -80,6 +87,9 @@ pub struct Shell {
 pub struct Finder {
     shell: ShellWay,
     terminal: Terminal,
+    /// The files are those of a container that is seen from outside, and only its folders are the
+    /// right ones: not its host's, and not those of a container in it.
+    through: bool,
 }
 
 /// How to tell a terminal from others.
@@ -103,8 +113,12 @@ struct Program {
 }
 
 impl Finder {
-    pub(crate) fn new(shell: ShellWay, terminal: Terminal) -> Finder {
-        Finder { shell, terminal }
+    pub(crate) fn new(shell: ShellWay, terminal: Terminal, through: bool) -> Finder {
+        Finder {
+            shell,
+            terminal,
+            through,
+        }
     }
 
     /// Looks again. `None` when this can't be told.
@@ -150,13 +164,21 @@ impl Finder {
             return Ok(None);
         }
         let program = RemotePath(format!("/{}", front.id).into_bytes());
-        let folder = self.shell.ask(WHERE, &[&program]).await.ok();
-        let folder = folder.map(|mut path| {
-            if path.last() == Some(&b'\n') {
-                path.pop();
-            }
-            RemotePath(path)
-        });
+        let said = self.shell.ask(WHERE, &[&program]).await?;
+        let (inner, path) = match said.iter().position(|b| *b == b'\n') {
+            Some(end) => (&said[..end], &said[end + 1..]),
+            None => return Ok(None),
+        };
+        // Elsewhere, its folder has the same name as another one here.
+        let is_here = match self.through {
+            true => inner == b"2",
+            // Old systems say nothing of containers.
+            false => inner == b"1" || inner == b"0",
+        };
+        if !is_here {
+            return Ok(None);
+        }
+        let folder = RemotePath(path.strip_suffix(b"\n").unwrap_or(path).to_vec());
         let shell = match shell {
             true => self.shell(&programs, front, first).await?,
             false => None,
@@ -164,7 +186,7 @@ impl Finder {
         let front = InFront {
             program: front.name.clone(),
             link: RemotePath(format!("/proc/{}/cwd", front.id).into_bytes()),
-            folder: folder.filter(|f| f.0.starts_with(b"/")),
+            folder: Some(folder).filter(|f| f.0.starts_with(b"/")),
         };
         Ok(Some((front, shell)))
     }

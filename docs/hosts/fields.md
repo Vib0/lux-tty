@@ -73,6 +73,7 @@ tag = "customer-a"
 | `own_window` | bool | `false` | RDP: use Windows' Remote Desktop instead of a tab |
 | `outdated` | bool | `false` | Allow old, unsafe encryption |
 | `look_at_start` | bool | `false` | SSH: sign in at every start to list containers and VMs. Needs a known server key. Set only on purpose |
+| `detect` | bool | `true` | SSH: `false` keeps Lux from ever checking for containers, VMs and sessions, `look_at_start` included |
 | `pinned` | bool | `false` | List above everything else |
 | `safe` | bool | `false` | The safe has a password for this host |
 | `id` | number | assigned | See [ids](#numbers) |
@@ -118,7 +119,8 @@ ports = [
 ### Containers
 
 Containers are detected, not listed. Only their startup line is stored, after the host's other fields. `kind` is `lxc`,
-`docker` or `podman`. `guest` is the Proxmox number or the container name. The host's `start` doesn't apply to them.
+`docker` or `podman`. `guest` is the Proxmox number or the container name, or both for a container inside a
+Proxmox one, such as `102/web`. The host's `start` doesn't apply to them.
 
 ```toml
 [[host]]

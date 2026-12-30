@@ -28,6 +28,8 @@ The files are not code signed, so Windows shows "Windows protected your PC" at t
 
 Lux checks GitHub for a new version once a day and installs it when you say so. Updates are signed, and a wrong signature is refused ([details](https://github.com/Vib0/lux-tty/blob/main/SECURITY.md#updates)). To check now, press Ctrl+Shift+P and choose "Updates…". "Look for updates every day" in Settings turns the daily check off.
 
+"Restart now" opens your tabs again afterwards, except files in the editor and hosts that are not saved, but programs that ran in them have ended.
+
 ## Removing Lux
 
 Close Lux, then remove it under installed apps, or delete the portable `Lux.exe`. These stay behind:

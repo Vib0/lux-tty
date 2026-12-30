@@ -162,6 +162,8 @@ pub(super) fn rdm(root: Node) -> Result<Imported, String> {
                 // Without it the host may not be reachable, or be another one.
                 None => {
                     out.ignored.insert(t("the SSH gateway"));
+                    host.import_notes
+                        .push(super::not_imported(t("the SSH gateway")));
                 }
             }
         }

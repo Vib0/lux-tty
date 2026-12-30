@@ -77,7 +77,7 @@ cargo build --release --locked -p tty-app
 scripts/linux-package.sh target/release/tty-app release
 ```
 
-It makes a `.deb`, a `.tar.gz` and an AppImage, and needs `squashfs-tools`. Build on the oldest system that should run it: glibc is the limit.
+It makes a `.deb`, a `.tar.gz` and an AppImage, and needs `squashfs-tools` and `zsync`. Build on the oldest system that should run it: glibc is the limit.
 Remote Desktop works on Windows only. Updates inside Lux work on Windows and macOS.
 
 ## macOS

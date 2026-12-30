@@ -1,0 +1,1 @@
+<RDCMan programVersion="2.93"><file><properties><name>Office</name></properties><group><properties><name>DC</name></properties><server><properties><displayName>One</displayName><name>dc1.example</name></properties><logonCredentials><userName>adm</userName><domain>CORP</domain></logonCredentials></server></group></file></RDCMan>

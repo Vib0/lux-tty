@@ -58,7 +58,7 @@ impl Place {
             Source::Remote(_) => Some(connection.finder(number)),
             Source::Guest(_, guest) => match guest.kind {
                 // Its programs are among those of its host.
-                GuestKind::Lxc => Some(connection.finder(number)),
+                GuestKind::Lxc => Some(connection.finder_through(number)),
                 GuestKind::Podman | GuestKind::Docker => {
                     let inside = guest.inside();
                     inside.map(|inside| connection.finder_in(&inside, &format!("{MARK}={mark}")))

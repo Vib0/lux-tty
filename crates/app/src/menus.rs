@@ -7,7 +7,7 @@ use tty_lang::{t, tf};
 
 use crate::actions::Action;
 use crate::dialogs::Dialog;
-use crate::guests::{GuestId, MuxId};
+use crate::guests::{GuestId, MuxId, Spot};
 use crate::icons;
 use crate::layout::PaneId;
 use crate::picks::Selected;
@@ -110,6 +110,15 @@ fn pin(s: &Window, hosts: &[HostId]) -> MenuItem {
     then(name, pin).icon(&icons::PIN)
 }
 
+/// Takes the mark of an import from the hosts, if one of them has it.
+fn clear_notes(s: &Window, hosts: &[HostId]) -> Option<MenuItem> {
+    let mut listed = hosts.iter().filter_map(|id| s.library.host(*id));
+    listed.find(|h| !h.import_notes.is_empty())?;
+    let hosts = hosts.to_vec();
+    let clear = move |s: &mut Window, _: &mut Tx| s.change_hosts(|l| l.clear_import_notes(&hosts));
+    Some(then(t("Clear import warning"), clear).icon(&icons::CIRCLE_ALERT))
+}
+
 /// Chooses one identity for everything selected, folders and all.
 fn pick_identity(s: &mut Window, tx: &mut Tx) {
     let hosts = s.picked_hosts();
@@ -154,6 +163,8 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                     then(t("Copy address"), move |_, tx| tx.copy(target.clone()))
                         .icon(&icons::COPY),
                 );
+            }
+            if host.protocol == Protocol::Ssh && !host.undetected {
                 menu = menu.item(
                     then(t("Detect containers and VMs"), move |s, _| s.ask_look(id))
                         .icon(&icons::REFRESH),
@@ -173,7 +184,11 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                         .icon(&icons::FILES),
                 )
                 .item(pin(s, &[id]))
-                .item(tags(s, &[id]))
+                .item(tags(s, &[id]));
+            if let Some(clear) = clear_notes(s, &[id]) {
+                menu = menu.item(clear);
+            }
+            menu = menu
                 .item(then(t("Move to…"), Window::ask_move).icon(&icons::FOLDER))
                 .separator()
                 .item(
@@ -191,7 +206,11 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let types = guest.kind != GuestKind::Vm && !guest.root;
             let name = guest.name.clone();
             let start = id.clone();
-            let (host, id) = (id.host, id.clone());
+            let spot = Spot {
+                host: id.host,
+                lxc: id.lxc.clone(),
+            };
+            let id = id.clone();
             menu = menu
                 .item(
                     then(t("Open terminal"), move |s, tx| s.open_guest(&id, tx))
@@ -202,9 +221,9 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 let ask = move |s: &mut Window, tx: &mut Tx| s.ask_container_start(&start, tx);
                 menu = menu.item(then(t("Startup command…"), ask).icon(&icons::KEYBOARD));
             }
-            menu = menu
-                .separator()
-                .item(then(t("Refresh"), move |s, _| s.ask_look(host)).icon(&icons::REFRESH));
+            menu = menu.separator().item(
+                then(t("Refresh"), move |s, _| s.ask_look(spot.clone())).icon(&icons::REFRESH),
+            );
         }
         About::Mux(id) => {
             let Some(session) = s.mux_session(id) else {
@@ -215,12 +234,18 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 Some(_) => t("Go to tab"),
                 None => t("Open terminal"),
             };
-            let (host, id) = (id.host, id.clone());
+            let spot = Spot {
+                host: id.host,
+                lxc: id.lxc.clone(),
+            };
+            let id = id.clone();
             menu = menu
                 .item(then(open, move |s, tx| s.open_mux_session(&id, tx)).icon(&icons::TERMINAL))
                 .item(then(t("Copy name"), move |_, tx| tx.copy(name.clone())).icon(&icons::COPY))
                 .separator()
-                .item(then(t("Refresh"), move |s, _| s.ask_look(host)).icon(&icons::REFRESH));
+                .item(
+                    then(t("Refresh"), move |s, _| s.ask_look(spot.clone())).icon(&icons::REFRESH),
+                );
         }
         About::Folder(path) => {
             let of = || path.clone();
@@ -244,6 +269,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .separator();
             if !s.picked_hosts().is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
+            }
+            let picked: Vec<HostId> = s.picked_hosts().iter().map(|h| h.id).collect();
+            if let Some(clear) = clear_notes(s, &picked) {
+                menu = menu.item(clear);
             }
             menu = menu
                 .item(

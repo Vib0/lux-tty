@@ -1,0 +1,70 @@
+# Feeds broken input to the terminal and the imports every night. fuzz/README.md has how to do it at home.
+#
+# Everybody can read the log of a run, so it only says which target failed, and not with what: that could be a hole
+# in the security. GitHub writes to the owner when this fails.
+name: Fuzzing
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  pull_request:
+    paths: [.github/workflows/fuzz.yml, "fuzz/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  # For the address sanitizer, which the pinned compiler has, but only lets nightly ones use.
+  RUSTC_BOOTSTRAP: 1
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [terminal, import]
+    env:
+      NAME: ${{ matrix.target }}
+      SECONDS_LONG: ${{ github.event_name == 'pull_request' && 120 || 1800 }}
+      VERSION: 0.13.2
+      SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Fetch cargo-fuzz
+        run: |
+          name=cargo-fuzz-$VERSION-x86_64-unknown-linux-musl.tar.gz
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/fuzz.tar.gz" \
+            "https://github.com/rust-fuzz/cargo-fuzz/releases/download/$VERSION/$name"
+          echo "$SHA256  $RUNNER_TEMP/fuzz.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/fuzz.tar.gz" -C ~/.cargo/bin cargo-fuzz
+      # What earlier runs found worth trying. An input that makes the target fail is never in it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
+      - run: cargo fuzz build --target "$TARGET" "$NAME"
+      - name: Fuzz
+        run: |
+          mkdir -p "fuzz/corpus/$NAME"
+          if ! cargo fuzz run --target "$TARGET" "$NAME" "fuzz/corpus/$NAME" "fuzz/seeds/$NAME" -- \
+            -dict="fuzz/$NAME.dict" -fork="$(nproc)" -max_total_time="$SECONDS_LONG" \
+            -timeout=60 -ignore_timeouts=0 -ignore_ooms=0 >"$RUNNER_TEMP/log" 2>&1
+          then
+            echo "::error::The target \"$NAME\" failed. fuzz/README.md has how to find out with what"
+            exit 1
+          fi
+          grep '^#' "$RUNNER_TEMP/log" | tail -n 1
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}

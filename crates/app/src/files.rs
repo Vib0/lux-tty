@@ -16,7 +16,7 @@ use rune::{
 use rune_kit::{Button, ButtonVariant, Menu, MenuItem, ScrollBar as _, TextInput};
 use tokio::task::AbortHandle;
 use tty_core::FileSort;
-use tty_ssh::{Entry, Error, Files, Kind, Leftover, Progress, RemotePath, Replace};
+use tty_ssh::{Entry, Error, Files, Finder, Kind, Leftover, Progress, RemotePath, Replace};
 
 use crate::dialogs::Dialog;
 use crate::icons;
@@ -26,7 +26,7 @@ use crate::menus::About;
 use crate::prompts::Then;
 use crate::root::Sudo;
 use crate::state::{Pane, Source, Window, downloads, field};
-use crate::view::{icon_button, icon_inked};
+use crate::view::{icon_button, icon_inked, pressed};
 
 const ROW: f32 = 26.0;
 /// How long the files wait for the terminal's folder when they open.
@@ -574,6 +574,10 @@ impl Window {
         let (start, seen) = (pane.start_count(), &pane.place.seen);
         let link = seen.link.clone();
         let link = link.filter(|_| by_itself && self.settings.files_follow);
+        // After a press the files go where the shell is, if that is root's.
+        let finder = pane.place.finder();
+        let finder = finder.filter(|_| !by_itself && self.settings.files_follow);
+        let visit = pane.files.as_ref().map(|p| p.visit);
         // By itself only to someone who came through sudo, and never to several at once.
         let gives = !guest && (!by_itself || seen.by_sudo && !seen.together && alone);
         // If it is wrong, it must not be sent twice.
@@ -635,6 +639,10 @@ impl Window {
             let opened = opened.await;
             let folder = match (&opened, link) {
                 (Ok(files), Some(link)) => files.resolve(&link).await.ok(),
+                (Ok(files), None) => match finder {
+                    Some(finder) => theirs(&finder, files).await,
+                    None => None,
+                },
                 _ => None,
             };
             (opened, sent, folder)
@@ -675,7 +683,15 @@ impl Window {
                 Ok(files) => {
                     s.once_free(id, tx, move |s, _| {
                         // Where they are by then.
-                        let there = s.panel(id).and_then(|p| p.folder.clone());
+                        let panel = s.panel(id);
+                        let went_on = panel.as_ref().map(|p| p.visit) != visit;
+                        let mut there = panel.and_then(|p| p.folder.clone());
+                        if let Some(folder) = folder.filter(|_| !went_on) {
+                            if let Some(pane) = s.panes.get_mut(&id) {
+                                pane.place.is_at(&folder);
+                            }
+                            there = Some(folder);
+                        }
                         s.show_opened(id, files.again(), there, true);
                         // The shell may have changed hands meanwhile, or do so later.
                         s.settle_root(id);
@@ -1740,6 +1756,8 @@ fn list(l: &'static Look, id: PaneId, panel: &FilesPanel) -> El {
         .focusable(true)
         .no_focus_ring()
         .on_key(move |s: &mut Window, event, tx| s.list_key(id, event, tx))
+        // A press beside the lines gives the keyboard back to where it came from.
+        .on_press(|s: &mut Window, tx: &mut Tx| s.refocus(tx))
         .on_secondary_press(move |s: &mut Window, at, _| {
             if let Some(panel) = s.panel(id) {
                 panel.selected.clear();
@@ -1850,6 +1868,7 @@ fn file_row(s: &Window, id: PaneId, at: usize) -> El {
     } else {
         line.hover_fill(l.hover)
     };
+    let line = pressed(line, l.press);
     line.on_press(move |s: &mut Window, tx: &mut Tx| {
         let mods = tx.mods();
         if let Some(panel) = s.panel(id) {
@@ -2015,6 +2034,17 @@ fn ago(at: u32) -> String {
         525_600..1_051_200 => t("changed 1 year ago").into(),
         n => tf!("changed {n} years ago", n = n / 525_600),
     }
+}
+
+/// Where root's shell is, if that is in front of a terminal, as after `sudo -i`. `None` while it
+/// is the user's own, also with `sudo something` running in it.
+async fn theirs(finder: &Finder, root: &Files) -> Option<RemotePath> {
+    let look = async {
+        let (front, shell) = finder.find_shell().await.ok()??;
+        shell.filter(|s| s.root)?;
+        root.resolve(&front.link).await.ok()
+    };
+    tokio::time::timeout(FIRST_FIND, look).await.ok()?
 }
 
 #[cfg(test)]
