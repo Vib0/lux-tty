@@ -26,7 +26,7 @@ scripts/packages.sh Vib0/lux-tty release
 
 - The package is called `lux-tty` because `lux` is a video downloader in Scoop's main bucket.
 - Scoop and Chocolatey fetch `Lux.exe` from the release, winget the installer `Lux-Setup.exe`
-  (`installer/lux.iss`), which releases from 0.1.4 on don't have. All compare the SHA-256.
+  (`installer/lux.iss`). All compare the SHA-256.
 - **Lux also updates itself.** The installer's entry under installed apps gets the new version then, so winget knows
   it. Chocolatey's folder is closed to people without administrator rights, so there Lux says that it can't update, and `choco upgrade`
   does it.
