@@ -166,7 +166,7 @@ it, runs the tests and draws pictures. All it makes is in `target`.
 ## The installer
 
 `installer/lux.iss` (Inno Setup 6) makes `Lux-Setup.exe` from the `Lux.exe` of the release, and
-`scripts/installer.ps1` builds it and installs and removes it once. Releases from 0.1.4 on don't include it. It installs per user, so updates inside Lux
+`scripts/installer.ps1` builds it and installs and removes it once. It installs per user, so updates inside Lux
 work as for the portable file, and `crates/update/src/installed.rs` keeps the version in Windows' list of
 installed apps. Its `AppId` never changes. It refuses to install or remove while the installed Lux runs, as
 closing it would end sessions. Under Wine it can be built and tried too: Inno Setup needs `wine32` there.

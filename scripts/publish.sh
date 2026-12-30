@@ -51,7 +51,7 @@ releases() {
 
 release() {
   local mac=Lux-mac-apple-silicon commit out newest id drafts early=() latest=(--latest)
-  local files=(Lux.exe update.toml update.sig "lux-tty-$version-linux-x64.tar.gz"
+  local files=(Lux.exe update.toml update.sig Lux-Setup.exe "lux-tty-$version-linux-x64.tar.gz"
     "lux-tty_${version}_amd64.deb" "lux-tty-$version-x86_64.AppImage" "lux-tty-$version-x86_64.AppImage.zsync" "$mac.dmg" "$mac.toml" "$mac.sig" LICENSE THIRD-PARTY.md x11-source.tar)
 
   commit=$(tagged)
@@ -74,8 +74,8 @@ release() {
     fail "Files are missing, or there are others"
   "$here/sign.sh" --check "$folder"
   "$here/sign.sh" --check "$folder" "$mac"
-  # The install scripts read it, and update.sig does not cover all of these.
-  (cd "$folder" && sha256sum Lux.exe lux-tty* "$mac.dmg" >SHA256SUMS)
+  # The installers read it, and update.sig does not cover all of these.
+  (cd "$folder" && sha256sum Lux.exe Lux-Setup.exe lux-tty* "$mac.dmg" >SHA256SUMS)
   files+=(SHA256SUMS)
 
   # Left by a run that stopped half way.

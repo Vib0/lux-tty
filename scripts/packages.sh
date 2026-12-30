@@ -1,8 +1,7 @@
 #!/bin/bash
 # Writes the files that Scoop, winget and Chocolatey install Lux with: packages.sh <owner/repository> <folder>
 #
-# <folder> is a release, with its update.toml. The files go to <folder>/packages, those for winget only if the release
-# has Lux-Setup.exe. This publishes nothing:
+# <folder> is a release, with its update.toml. The files go to <folder>/packages. This publishes nothing:
 # packaging/README.md says where each one goes.
 set -euo pipefail
 repository=$1
@@ -21,9 +20,10 @@ file=$home/releases/download/v$version/Lux.exe
 short="Terminals, files and remote desktops in one window"
 long="A small, fast alternative to MobaXterm: SSH terminals in tabs and splits, the server's files beside them,
   Remote Desktop, and an encrypted password safe. No account and no telemetry."
+setup_sha256=$(sha256sum "$folder/Lux-Setup.exe" | cut -d ' ' -f 1)
 out=$folder/packages
 rm -rf "$out"
-mkdir -p "$out/scoop" "$out/chocolatey/tools"
+mkdir -p "$out/scoop" "$out/winget" "$out/chocolatey/tools"
 
 # "lux" is a video downloader in Scoop's main bucket, so the command and the package have a longer name.
 cat >"$out/scoop/lux-tty.json" <<END
@@ -58,9 +58,6 @@ cat >"$out/scoop/lux-tty.json" <<END
 }
 END
 
-if [[ -f $folder/Lux-Setup.exe ]]; then
-mkdir -p "$out/winget"
-setup_sha256=$(sha256sum "$folder/Lux-Setup.exe" | cut -d ' ' -f 1)
 schema=https://aka.ms/winget-manifest
 manifest() { # <kind> <file>
   echo "# yaml-language-server: \$schema=$schema.$1.1.12.0.schema.json"
@@ -111,7 +108,6 @@ Tags:
 - vnc
 ReleaseNotesUrl: $home/releases/tag/v$version
 END
-fi
 
 # Older NuGet clients take no second dot, and compare what is left as text: alpha.9 becomes alpha009.
 nuget=$version

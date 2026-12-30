@@ -21,6 +21,13 @@
 AppId={{DA0928B8-B317-4DB8-BD54-CFDD50003356}
 AppName=Lux
 AppVersion={#Version}
+; Shown in the list of installed apps, and in the properties of Lux-Setup.exe.
+AppPublisher=Vib0
+AppPublisherURL=https://lux.vibo.sh
+AppSupportURL=https://github.com/Vib0/lux-tty/issues
+AppUpdatesURL=https://github.com/Vib0/lux-tty/releases
+AppCopyright=Copyright (c) 2026 Lux contributors
+VersionInfoOriginalFileName=Lux-Setup.exe
 ; The name in the list of installed apps, without the version: Lux updates itself, and keeps the version there.
 AppVerName=Lux
 UninstallDisplayName=Lux
@@ -39,8 +46,8 @@ MinVersion=10.0.17763
 CloseApplications=no
 SetupIconFile=..\crates\app\assets\icon.ico
 WizardStyle=modern
-Compression=lzma2/max
-SolidCompression=yes
+; So that virus scanners can read the Lux.exe inside. It is the same as the portable download.
+Compression=none
 OutputDir={#Source}
 OutputBaseFilename=Lux-Setup
 
