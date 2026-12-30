@@ -9,6 +9,7 @@
 
 Fast and flexible. A session manager for all your servers.
 
+<a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe"><img src="docs/art/download-windows.svg" height="52" alt="Download for Windows"></a>
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe"><img src="docs/art/download-windows-portable.svg" height="52" alt="Download for Windows, portable"></a>
 <a href="#mac"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
 <a href="#linux"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, preview"></a>
@@ -102,8 +103,8 @@ Support for many customizable themes, transparency, custom background images, bl
 
 ### Windows
 
-Download the portable [**Lux.exe**](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe), put it in a folder and start it.
-The file is not code signed: at the first start choose "More info", then "Run anyway".
+Download [**Lux-Setup.exe**](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe), or the portable [**Lux.exe**](https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe).
+The files are not code signed: at the first start choose "More info", then "Run anyway".
 
 Or with Scoop:
 
