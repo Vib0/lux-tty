@@ -243,17 +243,43 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     write_atomic(path, bytes).map_err(|e| StoreError::Io(path.to_owned(), e))
 }
 
+/// The same for a file with a secret. On Unix only the user can read it, on Windows whoever may
+/// read the folder.
+pub fn write_secret(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    write_with(path, bytes, true).map_err(|e| StoreError::Io(path.to_owned(), e))
+}
+
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_with(path, bytes, false)
+}
+
+fn write_with(path: &Path, bytes: &[u8], secret: bool) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     // Another window may save at the same moment.
-    let temp = path.with_extension(format!("toml.new{}", std::process::id()));
-    let mut file = fs::File::create(&temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let id = std::process::id();
+    let temp = match secret {
+        true => path.with_added_extension(format!("new{id}")),
+        false => path.with_extension(format!("toml.new{id}")),
+    };
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    if secret {
+        // One that is there already would keep its own permissions.
+        _ = fs::remove_file(&temp);
+        options.create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let mut file = options.open(&temp)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    fs::rename(&temp, path)
+    let done = written.and_then(|()| fs::rename(&temp, path));
+    if secret && done.is_err() {
+        _ = fs::remove_file(&temp);
+    }
+    done
 }
 
 #[cfg(test)]
@@ -264,6 +290,27 @@ mod tests {
 
     fn table(name: &str) -> Table {
         Table::from([(name.into(), 1)])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_is_only_for_the_user_even_in_place_of_another_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("password.txt");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        write_secret(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Nothing with the password stays behind when it could not be saved.
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert!(write_secret(&folder, b"new").is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

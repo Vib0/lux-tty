@@ -210,6 +210,10 @@ pub static WINDOW: Icon = icon(
     "app-window",
     r#"<rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" x="2" y="4" width="20" height="16" rx="2" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M10 4v4" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M2 8h20" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M6 4v4" />"#,
 );
+pub static SORT: Icon = icon(
+    "sort",
+    r#"<path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="m3 16 4 4 4-4M7 20V4M20 8h-5M15 10V6.5a2.5 2.5 0 0 1 5 0V10M15 14h5l-5 6h5" />"#,
+);
 /// The marks of hosts, apart in shape and not only in colour. These are the app's own.
 pub static TAG: Icon = icon(
     "tag",

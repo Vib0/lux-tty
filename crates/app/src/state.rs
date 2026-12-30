@@ -493,6 +493,7 @@ pub struct Window {
     pub library: Library,
     /// Where remote desktops show, for as long as their processes run.
     pub places: Vec<NativeView>,
+    pub stills: crate::rdp::Stills,
     /// What runs on the hosts, as far as the app has seen.
     pub finds: Finds,
     /// Which hosts answer.
@@ -569,6 +570,7 @@ impl Window {
             paths,
             library: Library::default(),
             places: Vec::new(),
+            stills: Default::default(),
             finds: Finds::default(),
             checks: Checks::default(),
             paces: BTreeMap::new(),
@@ -721,6 +723,8 @@ impl Window {
         match file.load() {
             Ok(Some(library)) => {
                 let before = std::mem::replace(&mut self.library, library);
+                // What is dragged may be something else in this one.
+                self.sidebar.moving = None;
                 self.library.repair();
                 self.stop_stray_visit();
                 self.settle_undetected();

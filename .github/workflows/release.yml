@@ -103,8 +103,6 @@ jobs:
       - run: target\release\tty-release.exe prepare target\release\tty-app.exe target\lux-release
       # The licences ask to come along with the program.
       - run: Copy-Item LICENSE, THIRD-PARTY.md target/lux-release
-      # Lux-Setup.exe, with the same Lux.exe in it.
-      - run: scripts/installer.ps1 target/lux-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lux-release

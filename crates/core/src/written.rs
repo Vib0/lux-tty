@@ -16,6 +16,7 @@ use crate::{Host, Library, Tag, TagColor, clean_tag, hides};
 pub(crate) struct Written {
     folders: BTreeSet<String>,
     closed: BTreeSet<String>,
+    order: Option<Value>,
     tag: Option<Value>,
     host: Vec<Value>,
 }
@@ -27,6 +28,9 @@ impl From<Written> for Library {
             closed: written.closed,
             ..Library::default()
         };
+        if let Some(order) = &written.order {
+            out.read_order(order);
+        }
         // Without any mention of them, there are the first ones.
         if let Some(Value::Array(tags)) = written.tag {
             out.tags = tags.iter().filter_map(described).collect();
@@ -58,9 +62,13 @@ impl Serialize for Library {
         }
         let hosts = self.hosts.iter().map(Entry::Host);
         let hosts: Vec<Entry> = hosts.chain(self.broken.iter().map(Entry::Broken)).collect();
-        let mut out = to.serialize_struct("Library", 4)?;
+        let mut out = to.serialize_struct("Library", 5)?;
         out.serialize_field("folders", &self.folders)?;
         out.serialize_field("closed", &self.closed)?;
+        let order = self.written_order();
+        if !order.is_empty() {
+            out.serialize_field("order", &order)?;
+        }
         out.serialize_field("tag", &self.tags)?;
         out.serialize_field("host", &hosts)?;
         out.end()

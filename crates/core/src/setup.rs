@@ -320,6 +320,8 @@ impl Setup {
         }
         self.library.folders = library.folders;
         self.library.closed = library.closed;
+        self.library.order = library.order;
+        self.library.pinned = library.pinned;
         self.library.tags = library.tags;
         self.library.repair();
         Ok(())
@@ -450,6 +452,7 @@ impl Setup {
             };
             out.insert(host.id, id);
         }
+        here.merge_order(&self.library, &before, &out);
         // VNC has no key to tell a server by, so its password is only for the way it was given for.
         for old in before.hosts() {
             let Some(new) = here.host(old.id).cloned() else {

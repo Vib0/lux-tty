@@ -32,7 +32,7 @@ enum Lists {
 
 pub struct Palette {
     lists: Lists,
-    query: TextEdit,
+    pub query: TextEdit,
     at: usize,
 }
 

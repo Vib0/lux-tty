@@ -2,7 +2,9 @@
 
 ## The list
 
-Folders in the sidebar hold the hosts, and the search above finds them. Select several with Ctrl or Shift to drag them to a folder, connect, move, tag or delete them. Ctrl+Z undoes a move or delete.
+Folders in the sidebar hold the hosts, and the search above finds them. Select several with Ctrl or Shift to drag, connect, move, tag or delete them. Ctrl+Z undoes a move or delete.
+
+Drag hosts and folders to any place in the list, or onto a folder to put them in. Held over a closed folder, they open it. **Sort by name** in the menu of a folder or of the empty space below the list restores the order by name.
 
 Containers, VMs, sessions and local shells can be selected with them, or by themselves. Enter opens all, up to 16. Moving, tagging and deleting are only offered while hosts and folders alone are selected.
 

@@ -2,7 +2,6 @@
 
 Lux is built with these. Their licences follow.
 
-- BIP 39 English word list (MIT, the authors of BIP 39)
 - Ghostty (libghostty-vt)
 - Highway 1.2.0, in libghostty-vt (Apache-2.0 OR BSD-3-Clause)
 - simdutf 9.0.0, in libghostty-vt (Apache-2.0 OR MIT)
@@ -399,32 +398,6 @@ Lux is built with these. Their licences follow.
 - zlib-rs 0.6.10: Zlib
 - zmij 1.0.23: MIT
 - zxcvbn 3.1.2: MIT
-
-## BIP 39 English word list (MIT, the authors of BIP 39)
-
-```
-MIT License
-
-Copyright (c) 2026 Lux contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
 
 ## Ghostty (libghostty-vt)
 

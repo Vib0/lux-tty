@@ -624,6 +624,10 @@ pub const SCENES: &[Scene] = &[
         work(s);
         s.dialog = Some(crate::safe::first_one());
     }),
+    ("offer-generated", |s| {
+        work(s);
+        s.dialog = Some(crate::safe::generated_one());
+    }),
     ("offer-change", |s| {
         identities(s);
         crate::offer::example(s, "userx", "another");
@@ -1897,6 +1901,7 @@ mod tests {
 
     use super::*;
     use crate::layout::{Layout, Split};
+    use crate::sidebar::Row;
     use crate::state::Link;
     use tty_core::NAME;
 
@@ -3016,7 +3021,7 @@ mod tests {
         let id = run.state.library.by_title("nas").unwrap().id;
         let top = |run: &Runtime<Window>, key: &str| run.presented(key).unwrap().0[1];
         let key = crate::sidebar::host_key(id);
-        run.update(move |s, _| s.change_hosts(|l| l.pin(&[id], true)));
+        run.update(move |s, _| _ = s.change_hosts(|l| l.pin(&[id], true)));
         (0..60).for_each(|_| _ = run.frame(0.016));
         assert!(top(&run, &key) < top(&run, "shells"));
         assert!(top(&run, "shells") < top(&run, "folder-Work"));
@@ -3506,7 +3511,9 @@ mod tests {
         // The button is still there for the keyboard, one step back.
         let typed = press(&[(Key::Tab, true), text(" ")]);
         assert_ne!(typed[0], "seven");
-        assert!(typed[0].len() > 20 && typed[1].is_empty(), "{typed:?}");
+        assert!(typed[0].len() == 20 && typed[1].is_empty(), "{typed:?}");
+        // From there the keyboard is on "Copy", which is enough to go on, and on nothing that types.
+        assert_eq!(press(&[text(" ")]), typed);
     }
 
     #[test]
@@ -3649,6 +3656,14 @@ mod tests {
             time("pointer over the list", &mut |run, n| {
                 run.pointer_move(100.0, 120.0 + n as f32 * 10.0);
             });
+            time("drag along the list", &mut |run, n| {
+                if n == 0 {
+                    run.pointer_move(100.0, 400.0);
+                    run.pointer_down(100.0, 400.0);
+                }
+                run.pointer_move(100.0, 120.0 + n as f32 * 10.0);
+            });
+            assert!(run.state.sidebar.moving.is_some());
         }
     }
 
@@ -4059,5 +4074,206 @@ mod tests {
         run.update(|_, _| ());
         run.frame(0.016);
         assert_eq!(run.window_ime_area(), None);
+    }
+
+    /// The list as it shows: names, folders with `/`, indented by depth, and `*` for the gap.
+    fn listed(s: &Window) -> Vec<String> {
+        use tty_core::TreeRow;
+        let rows = s.shown_rows().into_iter().filter_map(|row| {
+            let mark = if s.is_gap(&row) { "*" } else { "" };
+            let (depth, name) = match row {
+                Row::Shells { .. } => (0, "Local".to_owned()),
+                Row::Tree(TreeRow::Folder { name, depth, .. }) => (depth, format!("{name}/")),
+                Row::Tree(TreeRow::Host { id, depth }) => {
+                    (depth, s.library.host(id)?.title().to_owned())
+                }
+                _ => return None,
+            };
+            Some(format!("{}{mark}{name}", " ".repeat(depth)))
+        });
+        rows.collect()
+    }
+
+    fn settle(run: &mut Runtime<Window>) {
+        (0..30).for_each(|_| _ = run.frame(0.016));
+    }
+
+    fn host_line(run: &Runtime<Window>, name: &str) -> String {
+        crate::sidebar::host_key(run.state.library.by_title(name).unwrap().id)
+    }
+
+    #[test]
+    fn the_lines_make_room_for_a_folder_that_goes_to_the_end() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            for name in ["10.0.0.2", "pve"] {
+                let address = name.into();
+                s.library.put(Host {
+                    address,
+                    ..Host::default()
+                });
+            }
+            s.library.toggle_folder("Work");
+        });
+        let before = run.state.library.clone();
+        let first = [
+            "Local",
+            "Home/",
+            " media-pc",
+            " nas",
+            " pi",
+            "Work/",
+            "10.0.0.2",
+            "pve",
+        ];
+        assert_eq!(listed(&run.state), first);
+
+        // Between the two hosts, and from there to below them.
+        let from = part(&run, "folder-Work", 0.1, 0.5);
+        let to = part(&run, &host_line(&run, "pve"), 0.5, 0.3);
+        hold(&mut run, from, to);
+        settle(&mut run);
+        let between = [
+            "Local",
+            "Home/",
+            " media-pc",
+            " nas",
+            " pi",
+            "10.0.0.2",
+            "*Work/",
+            "pve",
+        ];
+        assert_eq!(listed(&run.state), between);
+        let gap = run.presented("folder-Work").unwrap().0;
+        let off = to.1 - (gap[1] + gap[3] / 2.0);
+        assert!(off.abs() < 30.0, "the gap is where the pointer is: {off}");
+        assert_eq!(
+            run.state.library, before,
+            "nothing moves until it is let go"
+        );
+
+        // Out of the list everything is back.
+        run.pointer_move(700.0, 400.0);
+        settle(&mut run);
+        assert_eq!(listed(&run.state)[5], "*Work/");
+        let below = part(&run, &host_line(&run, "pve"), 0.5, 2.0);
+        run.pointer_move(below.0, below.1);
+        settle(&mut run);
+        assert_eq!(listed(&run.state)[7], "*Work/");
+        // A little further down it is still the end of the list.
+        run.pointer_move(below.0, 752.0);
+        settle(&mut run);
+        assert_eq!(listed(&run.state)[7], "*Work/");
+        run.pointer_up(below.0, 752.0);
+        settle(&mut run);
+        assert!(run.state.sidebar.moving.is_none());
+        let last = [
+            "Local",
+            "Home/",
+            " media-pc",
+            " nas",
+            " pi",
+            "10.0.0.2",
+            "pve",
+            "Work/",
+        ];
+        assert_eq!(listed(&run.state), last);
+
+        run.update(|_, tx| tx.focus(crate::sidebar::LIST, false));
+        list_key(&mut run, Key::Command('z'), CTRL);
+        assert_eq!(listed(&run.state), first);
+    }
+
+    #[test]
+    fn the_middle_of_a_folder_takes_in_and_opens() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.library.toggle_folder("Work");
+        });
+        let from = part(&run, &host_line(&run, "nas"), 0.5, 0.5);
+        let work = part(&run, "folder-Work", 0.1, 0.5);
+        hold(&mut run, from, work);
+        assert!(run.state.is_held_over("Work"));
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        settle(&mut run);
+        assert!(!run.state.library.is_closed("Work"), "it opened");
+        // Given up, it is closed again.
+        run.pointer_move(700.0, 400.0);
+        run.pointer_up(700.0, 400.0);
+        settle(&mut run);
+        assert!(run.state.sidebar.moving.is_none());
+        assert!(run.state.library.is_closed("Work"));
+        assert_eq!(run.state.library.by_title("nas").unwrap().folder, "Home");
+
+        hold(&mut run, from, work);
+        run.pointer_up(work.0, work.1);
+        settle(&mut run);
+        assert_eq!(run.state.library.by_title("nas").unwrap().folder, "Work");
+        assert!(run.state.library.is_closed("Work"));
+        assert!(!run.state.library.has_order("Work"));
+    }
+
+    /// Wherever the pointer rests, the lines that step aside must not change what it is over.
+    #[test]
+    fn a_gap_stays_while_the_pointer_rests() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        for taken in [
+            "shells",
+            "folder-Work",
+            "folder-Work/Web",
+            "nas",
+            "pi",
+            "web-01",
+            "loose",
+        ] {
+            let mut run = window(&threads, |s| {
+                _ = three_containers(s);
+                s.settings.sidebar_files = false;
+                s.settings.shells_closed = true;
+                s.library.put(Host {
+                    address: "loose".into(),
+                    ..Host::default()
+                });
+                let pinned = ["db-replica", "pi"].map(|n| s.library.by_title(n).unwrap().id);
+                s.library.pin(&pinned, true);
+            });
+            let key = match taken.starts_with("folder") || taken == "shells" {
+                true => taken.to_owned(),
+                false => host_line(&run, taken),
+            };
+            let from = part(&run, &key, 0.1, 0.5);
+            hold(&mut run, from, (from.0, from.1 + 1.0));
+            let top = run.presented("host-lines").unwrap().0[1];
+            let sweep: Vec<f32> = (0..230).map(|n| top + 1.0 + n as f32 * 2.7).collect();
+            // Further down the list scrolls.
+            let sweep: Vec<f32> = sweep.into_iter().filter(|y| *y < 650.0).collect();
+            let back = sweep.iter().rev();
+            let mut seen = std::collections::BTreeSet::new();
+            for y in sweep.iter().chain(back) {
+                run.pointer_move(60.0, *y);
+                run.frame(0.016);
+                // A line may be a little higher with the room above it, so once more is fine.
+                run.pointer_move(60.1, *y);
+                run.frame(0.016);
+                let once = listed(&run.state);
+                run.pointer_move(60.0, *y);
+                run.frame(0.016);
+                assert_eq!(once, listed(&run.state), "{taken} at {y}");
+                let gaps = once.iter().filter(|line| line.contains('*')).count();
+                assert_eq!(gaps, 1, "{taken} at {y}: {once:?}");
+                seen.insert(once);
+            }
+            assert!(seen.len() > 3, "{taken} has {} places", seen.len());
+            let shown = listed(&run.state);
+            run.pointer_up(60.0, sweep[0]);
+            settle(&mut run);
+            let plain: Vec<String> = shown.iter().map(|line| line.replace('*', "")).collect();
+            let now = listed(&run.state);
+            let place = |l: &[String], s: &str| l.iter().position(|x| x == s);
+            let gap = shown.iter().position(|line| line.contains('*')).unwrap();
+            assert_eq!(place(&now, &plain[gap]), Some(gap), "{shown:?} {now:?}");
+        }
     }
 }

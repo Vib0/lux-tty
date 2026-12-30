@@ -106,7 +106,7 @@ fn pin(s: &Window, hosts: &[HostId]) -> MenuItem {
     let on = !listed.all(|h| h.pinned);
     let hosts = hosts.to_vec();
     let name = if on { t("Pin to top") } else { t("Unpin") };
-    let pin = move |s: &mut Window, _: &mut Tx| s.change_hosts(|l| l.pin(&hosts, on));
+    let pin = move |s: &mut Window, _: &mut Tx| _ = s.change_hosts(|l| l.pin(&hosts, on));
     then(name, pin).icon(&icons::PIN)
 }
 
@@ -115,8 +115,18 @@ fn clear_notes(s: &Window, hosts: &[HostId]) -> Option<MenuItem> {
     let mut listed = hosts.iter().filter_map(|id| s.library.host(*id));
     listed.find(|h| !h.import_notes.is_empty())?;
     let hosts = hosts.to_vec();
-    let clear = move |s: &mut Window, _: &mut Tx| s.change_hosts(|l| l.clear_import_notes(&hosts));
+    let clear =
+        move |s: &mut Window, _: &mut Tx| _ = s.change_hosts(|l| l.clear_import_notes(&hosts));
     Some(then(t("Clear import warning"), clear).icon(&icons::CIRCLE_ALERT))
+}
+
+fn by_name(folder: &str) -> MenuItem {
+    let folder = folder.to_owned();
+    let sort = move |s: &mut Window, tx: &mut Tx| {
+        s.change_hosts(|l| l.sort_by_name(&folder));
+        tx.animated();
+    };
+    then(t("Sort by name"), sort).icon(&icons::SORT)
 }
 
 /// Chooses one identity for everything selected, folders and all.
@@ -267,6 +277,9 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                     .icon(&icons::FOLDER_PLUS),
                 )
                 .separator();
+            if s.library.has_order(path) {
+                menu = menu.item(by_name(path));
+            }
             if !s.picked_hosts().is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
@@ -347,7 +360,11 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             menu = menu
                 .item(item(s, Action::NewHost).icon(&icons::ADD))
                 .item(then(t("Local shells…"), choose).icon(&icons::TERMINAL))
-                .item(item(s, Action::NewFolder).icon(&icons::FOLDER_PLUS))
+                .item(item(s, Action::NewFolder).icon(&icons::FOLDER_PLUS));
+            if s.library.has_order("") {
+                menu = menu.item(by_name(""));
+            }
+            menu = menu
                 .separator()
                 .item(item(s, Action::Import).icon(&icons::IMPORT));
             if cfg!(windows) {

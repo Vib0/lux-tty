@@ -56,6 +56,10 @@ fn look(parts: &str) -> String {
     format!("==look 1\n{parts}\n==done\n")
 }
 
+/// With 24-bit colours where tmux can be told of them.
+const ATTACH: &str = "/bin/sh -c 'tmux -T RGB -V >/dev/null 2>&1 && \
+    exec tmux -u -T RGB attach-session -t \"$1\"; exec tmux -u attach-session -t \"$1\"' sh";
+
 #[test]
 fn proxmox_guests_are_listed_by_number() {
     let found = read_look(PROXMOX).unwrap();
@@ -230,7 +234,7 @@ fn reads_sessions_with_odd_names() {
     );
     assert_eq!(
         found.sessions[2].command().unwrap(),
-        "tmux -u attach-session -t '$0'"
+        format!("{ATTACH} '$0'")
     );
     assert_eq!(
         found.sessions[3].command().unwrap(),
@@ -622,7 +626,7 @@ fn what_runs_in_a_container_is_only_reached_through_it() {
         }
         assert_eq!(
             work.command().unwrap(),
-            format!("{through}env TERM=xterm-256color tmux -u attach-session -t '$0'")
+            format!("{through}env TERM=xterm-256color {ATTACH} '$0'")
         );
         assert_eq!(finds.of_in(&host, Some("110")), None);
     }

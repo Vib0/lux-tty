@@ -1,15 +1,15 @@
 //! What runs on a host, or in a Proxmox container, below its files, in groups as the hosts are: sessions, then containers and
 //! virtual machines. It only needs to know which host, and how high it may be.
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col};
 use rune_kit::ScrollBar as _;
 use tty_core::{Found, Guest, GuestKind};
 use tty_lang::t;
 
 use crate::guests::{GuestId, MuxId};
-use crate::look::Look;
+use crate::look::{Look, RADIUS};
 use crate::picks::Selected;
-use crate::sidebar::{Row, arranged, height};
+use crate::sidebar::{IN_CARD, Row, arranged, height};
 use crate::state::{Pane, Window};
 
 pub const LIST: &str = "below";
@@ -17,9 +17,9 @@ pub const LIST: &str = "below";
 pub const SHARE: f32 = 0.36;
 /// With less than this it is left to the files.
 const LEAST: f32 = 100.0;
-/// The line on top, and the room above and below the rows.
-const AROUND: f32 = 1.0 + 2.0 * PAD;
-const PAD: f32 = 4.0;
+/// The room above and under the card.
+const ABOVE: f32 = 8.0;
+const UNDER: f32 = 2.0;
 /// What is stopped only shows while there is no more than this.
 const SHORT: usize = 8;
 
@@ -111,14 +111,20 @@ pub fn view(s: &Window, l: &'static Look, pane: &Pane, most: f32) -> Option<El> 
     if rows.is_empty() || most < LEAST {
         return None;
     }
+    // Under the last line there is room, but a heading goes down to the edge.
+    let end = match rows.last() {
+        Some(Row::Part { .. }) => 0.0,
+        _ => IN_CARD,
+    };
     // Ends with a whole line.
-    let mut room = AROUND;
+    let most = most - ABOVE - UNDER - end;
+    let mut high = 0.0;
     for at in 0..rows.len() {
         let more = height(&rows, at);
-        if room + more > most {
+        if high + more > most {
             break;
         }
-        room += more;
+        high += more;
     }
     let name = match rows.first() {
         Some(Row::Part { name, .. }) => *name,
@@ -128,17 +134,32 @@ pub fn view(s: &Window, l: &'static Look, pane: &Pane, most: f32) -> Option<El> 
         .key(LIST)
         .label(name)
         .w_full()
-        .h(room - AROUND)
-        .px(8.0)
+        .h(high)
         .focusable(true)
         .no_focus_ring()
         .on_key(Window::below_key)
         .scroll(ScrollSpec::default())
-        .child(arranged(s, rows))
+        .child(col().w_full().px(IN_CARD).child(arranged(s, rows)))
         .scroll_bar(&l.kit);
-    let out = col().key("below-files").w_full().h(room);
-    let line = el().w_full().h(1.0).fill(l.line);
-    Some(out.child(line).child(el().h(PAD)).child(list))
+    // Like a terminal's pane. In a dark window that lets something through, the two are too much
+    // alike, and it is a shade lighter instead.
+    let fill = match s.dark && l.pane.a < 1.0 {
+        true => l.hover,
+        false => l.pane,
+    };
+    let card = col()
+        .w_full()
+        .h(high + end)
+        .radius(RADIUS)
+        .clip_rounded(RADIUS)
+        .fill(fill)
+        .border(1.0, l.line)
+        .child(list);
+    let out = col()
+        .key("below-files")
+        .w_full()
+        .h(high + end + ABOVE + UNDER);
+    Some(out.pt(ABOVE).pb(UNDER).px(8.0).child(card))
 }
 
 impl Window {

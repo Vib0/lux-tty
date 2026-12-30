@@ -163,7 +163,8 @@ fn easy_master_passwords_are_refused() {
     assert_eq!(weakness(MASTER), None);
     let one = suggest().unwrap();
     assert_eq!(weakness(&one), None);
-    assert_eq!(one.split('-').count(), 6);
+    assert_eq!(one.len(), 20);
+    assert!(!one.contains(['I', 'l', 'O', 'o', '0', '1']));
     assert_ne!(*one, *suggest().unwrap());
 }
 

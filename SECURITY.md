@@ -23,7 +23,9 @@ identities: a name, a user name, a password, and the servers the identity signs 
 - Both come from the RustCrypto project. NCC Group audited its ChaCha20-Poly1305 in 2020 without significant
   findings. Its Argon2 has had no audit that we know of. A test compares it with a published result of
   the reference implementation.
-- A master password that is easy to guess is refused. Lux can suggest six random words (66 bits).
+- A master password that is easy to guess is refused. Lux can generate one of 20 random characters (120 bits).
+  It is not shown, only copied or saved as a text file. That file is not encrypted.
+  On Windows it can be read by whoever can read its folder.
 
 ## The master password is asked for once
 
@@ -108,7 +110,7 @@ No password manager can protect you from a PC that is already taken over.
   from that. Lux never shares drives, printers, ports, smart cards, the microphone or your location.
   **The clipboard is shared** while such a desktop is open, unless you switch it off for the host: whoever
   controls that computer can read what you copy, and put something on your clipboard. That includes a password
-  you copy from Lux's safe: it can read it in the 20 seconds it is there, and can keep it. Lux says so when you
+  you copy from Lux's safe or generate as its master password: it can read it in the 20 seconds it is there, and can keep it. Lux says so when you
   copy one. What one such desktop copies can reach the other open ones.
 - Remote Desktop in a window of its own is Windows' own program, and takes a password only from Windows'
   credential store. Lux puts it there when you connect and takes it out when Remote Desktop closes, after 30 seconds at the latest. Windows

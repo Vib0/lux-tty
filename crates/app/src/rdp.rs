@@ -2,12 +2,14 @@
 //! That one asks for the password itself, or takes the one of the host's identity, which is lent
 //! to Windows until the connection had time to start.
 
+use std::cell::Cell;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 use tty_lang::{later, t, tf};
 
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use rune::{AppHandle, Color, El, NativeView, NativeViewId, Tx, el, row};
+use rune::{AppHandle, Color, El, ImageFilter, NativeView, NativeViewId, Pixels, Tx, el, row};
 use tokio::sync::{mpsc, oneshot};
 use tty_core::Host;
 use tty_rdp::{ARGUMENT, Connect, Desktop, End, News, Order, codes};
@@ -30,6 +32,51 @@ pub struct Remote {
     pub link: Option<Desktop>,
     /// The picture is scaled to the pane, and the desktop keeps its size.
     pub scaled: bool,
+    /// What it showed when it was covered. Lies under the desktop, which hides meanwhile.
+    still: Option<Pixels>,
+}
+
+/// How long a still stays under a desktop that is back, which has to draw first.
+const BACK: Duration = Duration::from_millis(300);
+/// A window that isn't drawn tells nothing, and what covers the desktops can't wait for it.
+const DRAWN: Duration = Duration::from_millis(150);
+
+/// Where the desktops are on the way between themselves and their stills. The window can't draw over
+/// a desktop, so it hides under menus and dialogs. Those wait until the still is on the screen, or
+/// the pane would flash.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Phase {
+    #[default]
+    Live,
+    /// The stills are not on the screen yet.
+    Asked,
+    /// Something may cover the desktops.
+    Covered,
+    /// The desktops are back.
+    Back,
+}
+
+#[derive(Default)]
+pub struct Stills {
+    phase: Cell<Phase>,
+    /// Counts the changes, so that what was meant for an earlier one does nothing.
+    count: Cell<u64>,
+}
+
+impl Stills {
+    pub fn are_shown(&self) -> bool {
+        self.phase.get() == Phase::Covered
+    }
+
+    fn turn(&self, phase: Phase) -> u64 {
+        self.phase.set(phase);
+        self.count.set(self.count.get() + 1);
+        self.count.get()
+    }
+
+    fn is(&self, phase: Phase, count: u64) -> bool {
+        self.phase.get() == phase && self.count.get() == count
+    }
 }
 
 /// Holds on to a desktop's place in the window until the last process that uses it is gone, also
@@ -218,6 +265,7 @@ impl Window {
             view: view.clone(),
             link: None,
             scaled: host.scaled,
+            still: None,
         }));
         let hold = Arc::new(Hold {
             app: self.link.app.clone(),
@@ -327,6 +375,115 @@ impl Window {
             true => self.leave_remote(id, tx),
             false => self.focus_pane(id, tx),
         }
+    }
+
+    /// Whether something is about to be drawn over the desktops.
+    fn covers_desktops(&self) -> bool {
+        self.menu.is_some()
+            || self.palette.is_some()
+            || self.dialog.is_some()
+            || !self.questions.is_empty()
+            || self.carry.is_some()
+    }
+
+    /// Whether what covers the desktops has to wait for their stills. Asked each time the window is
+    /// drawn.
+    pub fn waits_for_stills(&self) -> bool {
+        let stills = &self.stills;
+        match (stills.phase.get(), self.covers_desktops()) {
+            // Nothing to wait for, also when a desktop comes up under a dialog that is there
+            // already. One that is just back may not have drawn yet, and its still is there.
+            (Phase::Live | Phase::Back, true) if !self.lacks_stills() => {
+                stills.turn(Phase::Covered);
+                false
+            }
+            (Phase::Live | Phase::Back, true) => {
+                let count = stills.turn(Phase::Asked);
+                self.link.app.update(move |s, tx| s.take_stills(count, tx));
+                self.turn_later(DRAWN, Phase::Asked, count, Window::cover);
+                true
+            }
+            (Phase::Asked, true) => true,
+            (Phase::Asked | Phase::Covered, false) => {
+                let count = stills.turn(Phase::Back);
+                self.turn_later(BACK, Phase::Back, count, |s, _| {
+                    let remotes = s.panes.values_mut().filter_map(|p| p.remote.as_mut());
+                    remotes.for_each(|r| r.still = None);
+                    s.stills.turn(Phase::Live);
+                });
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Does something after a while, if nothing changed until then.
+    fn turn_later(
+        &self,
+        wait: Duration,
+        phase: Phase,
+        count: u64,
+        then: impl FnOnce(&mut Window, &mut Tx) + Send + 'static,
+    ) {
+        let app = self.link.app.clone();
+        self.link.runtime.spawn(async move {
+            tokio::time::sleep(wait).await;
+            app.update_if(move |s, tx| {
+                let is_due = s.stills.is(phase, count);
+                if is_due {
+                    then(s, tx);
+                }
+                is_due
+            });
+        });
+    }
+
+    fn desktops_in_sight(&self) -> impl Iterator<Item = PaneId> {
+        let shown = self
+            .panes
+            .iter()
+            .filter(|(id, p)| p.is_live() && p.remote_link().is_some() && self.is_shown(**id));
+        shown.map(|(id, _)| *id)
+    }
+
+    fn lacks_stills(&self) -> bool {
+        let mut remotes = self
+            .desktops_in_sight()
+            .filter_map(|id| self.panes.get(&id)?.remote.as_ref());
+        remotes.any(|r| r.still.is_none())
+    }
+
+    /// Lets the menu or dialog in that waited, and gives it the keyboard. A key pressed meanwhile
+    /// has cancelled what it asked for itself.
+    fn cover(&mut self, tx: &mut Tx) {
+        self.stills.turn(Phase::Covered);
+        if self.dialog.is_some() || !self.questions.is_empty() {
+            tx.focus_when_shown(self.first(), false);
+        } else if self.palette.is_some() {
+            tx.focus_when_shown(crate::palette::FIELD, false);
+        }
+    }
+
+    fn take_stills(&mut self, count: u64, tx: &mut Tx) {
+        if !self.stills.is(Phase::Asked, count) {
+            return;
+        }
+        for id in self.desktops_in_sight().collect::<Vec<_>>() {
+            if let Some(remote) = self.panes.get_mut(&id).and_then(|p| p.remote.as_mut()) {
+                let still = window_of(&remote.view).and_then(tty_rdp::still);
+                remote.still = still.map(|s| Pixels::from_rgba(s.width, s.height, s.rgba));
+            }
+        }
+        // What is typed now is not meant for the pane. A menu returns the keyboard by itself and has
+        // to find it there.
+        if self.dialog.is_some() || !self.questions.is_empty() || self.palette.is_some() {
+            tx.blur();
+        }
+        tx.after_presented(move |s: &mut Window, _, tx| {
+            if s.stills.is(Phase::Asked, count) {
+                s.cover(tx);
+            }
+        });
     }
 
     /// Tells the desktop in use something.
@@ -440,7 +597,8 @@ pub fn key(id: PaneId) -> String {
     format!("remote-{}", id.0)
 }
 
-/// `covered` while something is drawn over the panes, which the desktop would hide.
+/// `covered` while something is drawn over the panes, which the desktop would hide. Its still shows
+/// then.
 pub fn view(id: PaneId, pane: &Pane, remote: &Remote, covered: bool) -> El {
     let room = el()
         .grow(1.0)
@@ -453,7 +611,13 @@ pub fn view(id: PaneId, pane: &Pane, remote: &Remote, covered: bool) -> El {
         false => el().native_view(&remote.view),
     };
     if pane.is_live() {
-        return room.child(
+        let still = remote.still.as_ref().map(|still| {
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels(still)
+                .image_filter(ImageFilter::Nearest)
+                .inert()
+        });
+        return room.children(still).child(
             desktop
                 .key(key(id))
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -604,5 +768,140 @@ mod tests {
         };
         assert_eq!(address(&host("win.example", 0)), "/v:win.example:3389");
         assert_eq!(address(&host("2001:db8::1", 3390)), "/v:[2001:db8::1]:3390");
+    }
+}
+
+/// What waits for the still of a desktop, without a real one: its process does nothing, and there is
+/// no picture to take.
+#[cfg(all(test, unix, feature = "demo"))]
+mod waiting {
+    use std::time::Instant;
+
+    use rune::{App, AppSpec, Env, Key, KeyEvent, Mods, Runtime};
+    use tty_core::NAME;
+
+    use super::*;
+    use crate::layout::Layout;
+    use crate::palette::{FIELD, Palette};
+    use crate::state::{Link, Source};
+
+    struct Desk {
+        run: Runtime<Window>,
+        id: PaneId,
+        _threads: tokio::runtime::Runtime,
+    }
+
+    impl Desk {
+        /// With a pane that is still connecting.
+        fn new() -> Desk {
+            let size = (1180.0, 760.0);
+            let threads = tokio::runtime::Runtime::new().unwrap();
+            let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+            let link = Link {
+                app: app.handle(),
+                runtime: threads.handle().clone(),
+            };
+            let mut s = Window::new(link, None);
+            let id = s.add_pane(Source::Desktop(Box::default()));
+            s.panes.get_mut(&id).unwrap().run = Run::Connecting;
+            let tab = s.new_tab(Layout::Pane(id), id);
+            s.tabs.push(tab);
+            let mut desk = Desk {
+                run: app.with_state(s).headless_runtime(size, Env::default()),
+                id,
+                _threads: threads,
+            };
+            desk.run.frame(0.02);
+            desk
+        }
+
+        fn act(&mut self, act: impl FnOnce(&mut Window, &mut Tx) + Send + 'static) {
+            self.run.update(act);
+            self.run.frame(0.02);
+        }
+
+        fn connect(&mut self) {
+            let id = self.id;
+            self.act(move |s, _| {
+                let mut command = Command::new("sleep");
+                command.arg("60");
+                let link = Desktop::start(command, Connect::default(), |_| {}).unwrap();
+                let pane = s.panes.get_mut(&id).unwrap();
+                pane.run = Run::Live;
+                pane.remote = Some(Box::new(Remote {
+                    view: NativeView::new(),
+                    link: Some(link),
+                    scaled: false,
+                    still: None,
+                }));
+            });
+        }
+
+        fn until(&mut self, what: &str, is: impl Fn(&Runtime<Window>) -> bool) {
+            let begin = Instant::now();
+            while !is(&self.run) {
+                assert!(begin.elapsed() < Duration::from_secs(10), "no {what}");
+                std::thread::sleep(Duration::from_millis(5));
+                self.run.frame(0.02);
+            }
+        }
+
+        fn types(&mut self, words: &str) {
+            for c in words.chars() {
+                let key = Key::Text(c.to_string());
+                let mods = Mods::NONE;
+                self.run.key(KeyEvent { key, mods });
+                self.run.frame(0.02);
+            }
+        }
+    }
+
+    fn open(s: &mut Window, tx: &mut Tx) {
+        s.palette = Some(Palette::default());
+        tx.focus_when_shown(FIELD, false);
+    }
+
+    fn query(run: &Runtime<Window>) -> &str {
+        &run.state.palette.as_ref().unwrap().query.text
+    }
+
+    #[test]
+    fn what_is_open_stays_when_a_desktop_connects() {
+        let mut desk = Desk::new();
+        desk.act(open);
+        desk.types("a");
+        desk.connect();
+        assert!(desk.run.presented(FIELD).is_some());
+        desk.types("b");
+        assert_eq!(query(&desk.run), "ab");
+    }
+
+    #[test]
+    fn what_waited_has_the_keyboard() {
+        let mut desk = Desk::new();
+        desk.connect();
+        desk.act(open);
+        assert!(desk.run.presented(FIELD).is_none());
+        // Cancels what the palette asked for.
+        desk.types("x");
+        desk.until("palette", |run| run.presented(FIELD).is_some());
+        desk.run.frame(0.02);
+        desk.types("ab");
+        assert!(query(&desk.run).ends_with("ab"));
+    }
+
+    #[test]
+    fn closing_too_early_does_not_leave_it_blank() {
+        let mut desk = Desk::new();
+        desk.connect();
+        desk.act(open);
+        desk.act(Window::close_palette);
+        assert_eq!(desk.run.state.stills.phase.get(), Phase::Back);
+        // There is no still yet, so this waits for one again.
+        desk.act(open);
+        assert!(desk.run.presented(FIELD).is_none());
+        desk.until("palette", |run| run.presented(FIELD).is_some());
+        desk.act(Window::close_palette);
+        desk.until("end", |run| run.state.stills.phase.get() == Phase::Live);
     }
 }

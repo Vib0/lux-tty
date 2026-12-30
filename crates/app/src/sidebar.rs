@@ -5,11 +5,11 @@ use std::rc::Rc;
 use tty_lang::{t, tf};
 
 use rune::{
-    Color, Cursor, DragPayload, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Span,
-    TextEdit, Tx, col, el, icon, row, text, text_input,
+    Color, Cursor, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Side, Span, TextEdit,
+    Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::ScrollBar as _;
-use tty_core::{Guest, GuestKind, Host, HostId, Library, MuxSession, Protocol, Tag, TreeRow};
+use tty_core::{Guest, GuestKind, Host, HostId, Item, Library, MuxSession, Protocol, Tag, TreeRow};
 use tty_session::Shell;
 
 use crate::actions::Action;
@@ -20,19 +20,24 @@ use crate::icons;
 use crate::logos;
 use crate::look::{BAR, BODY, FOLDER, Look, MEDIUM, SMALL, Under};
 use crate::menus::{About, menu_under};
+use crate::moving::{Moving, can_be_dragged, is_near_lines, takes_drops};
 use crate::peek::Card;
 use crate::picks::{Batch, Picks, Selected};
 use crate::shells;
 use crate::state::{Pane, Run, Source, Window, field};
 use crate::view::{glider, pressed};
 
-const UNDO: &str = crate::keys::shown("Ctrl+Z", "⌘Z");
+pub const UNDO: &str = crate::keys::shown("Ctrl+Z", "⌘Z");
 pub const FIELD: &str = "host-filter";
 pub const LIST: &str = "hosts";
-const ROW: f32 = 30.0;
+pub const ROW: f32 = 30.0;
 /// Above a group that is not the first.
 const ABOVE: f32 = 8.0;
+/// How much is seen of what is dragged, where it would go.
+const GAP: f32 = 0.45;
 const PILL: f32 = 22.0;
+/// Around the lines in the card below the files.
+pub const IN_CARD: f32 = 4.0;
 /// How much further to the right a line begins than its folder.
 const STEP: f32 = 14.0;
 const MARK: f32 = 11.0;
@@ -51,8 +56,8 @@ pub struct Sidebar {
     /// What was searched for when a line was last selected. Until then the search marks what
     /// Enter opens.
     picked_for: String,
-    /// The folder that hosts are being dragged over, empty for the top level.
-    over: Option<String>,
+    /// What is dragged along the list.
+    pub moving: Option<Moving>,
     /// The list before and after the last move or delete.
     undo: Option<Box<[Library; 2]>>,
     pub card: Card,
@@ -74,7 +79,7 @@ impl Default for Sidebar {
             picks: Picks::default(),
             below: Picks::default(),
             picked_for: String::new(),
-            over: None,
+            moving: None,
             undo: None,
             card: Card::default(),
             from: 0.0,
@@ -84,11 +89,6 @@ impl Default for Sidebar {
 }
 
 impl Sidebar {
-    /// Whether hosts are being dragged over a folder.
-    pub fn is_dragged_over(&self) -> bool {
-        self.over.is_some()
-    }
-
     /// Where something new goes: into the selected folder, or else to the top level.
     pub fn folder(&self) -> String {
         match self.picks.cursor() {
@@ -191,7 +191,7 @@ impl Window {
     }
 
     /// Selects one line, which the search then keeps to.
-    fn pick_line(&mut self, one: Selected) {
+    pub fn pick_line(&mut self, one: Selected) {
         self.keep_picks();
         self.picks_mut().only(one);
     }
@@ -436,13 +436,13 @@ impl Window {
         self.say_refused(refused);
     }
 
-    /// Changes the list in a way that can be taken back.
-    pub fn change_hosts<T>(&mut self, change: impl FnOnce(&mut Library) -> T) -> T {
+    /// Changes the list in a way that can be taken back. False when it was not saved, which the
+    /// user is told.
+    pub fn change_hosts<T>(&mut self, change: impl FnOnce(&mut Library) -> T) -> bool {
         let before = self.library.clone();
-        let result = change(&mut self.library);
+        change(&mut self.library);
         self.sidebar.undo = Some(Box::new([before, self.library.clone()]));
-        self.save_library();
-        result
+        self.save_library()
     }
 
     /// Gives the selected hosts a tag, or none if it has no name.
@@ -475,24 +475,12 @@ impl Window {
         if moved == 0 {
             return;
         }
-        self.change_hosts(|l| l.move_all(&batch.hosts, &batch.folders, to));
+        let saved = self.change_hosts(|l| l.move_all(&batch.hosts, &batch.folders, to));
         // Folders have other names now.
         self.sidebar.picks.clear();
-        let what = match (moved, batch.len()) {
-            (_, all) if all == moved => batch.describe(),
-            (1, _) => t("1 item").into(),
-            (n, _) => tf!("{n} items", n),
-        };
-        let place = match to {
-            "" => t("the top level"),
-            path => path.rsplit('/').next().unwrap_or(path),
-        };
-        self.say(tf!(
-            "Moved {what} to {place}. {UNDO} in the list takes it back",
-            what,
-            place,
-            UNDO
-        ));
+        if saved {
+            self.say_moved(batch, moved, to);
+        }
     }
 
     pub fn ask_delete_picks(&mut self, tx: &mut Tx) {
@@ -512,70 +500,19 @@ impl Window {
 
     pub fn delete_batch(&mut self, batch: &Batch, tx: &mut Tx) {
         tx.focus(LIST, false);
-        self.change_hosts(|l| l.remove_all(&batch.hosts, &batch.folders));
+        let saved = self.change_hosts(|l| l.remove_all(&batch.hosts, &batch.folders));
         self.stop_stray_visit();
         // What ran on them is forgotten at the next start, so that they can come back whole.
         self.sidebar.picks.clear();
+        if !saved {
+            return;
+        }
         self.say(tf!(
             "Deleted {what}. {UNDO} in the list takes it back",
             what = batch.describe(),
             UNDO
         ));
     }
-}
-
-/// Makes `line` stand for the folder `to`: what is dropped on it goes there.
-fn takes_drops(line: El, to: &str) -> El {
-    let (hovered, dropped) = (to.to_owned(), to.to_owned());
-    line.on_payload_hover(move |s: &mut Window, hover, _| {
-        if hover.left() {
-            if s.sidebar.over.as_ref() == Some(&hovered) {
-                s.sidebar.over = None;
-            }
-        } else if s.sidebar.over.as_ref() != Some(&hovered) {
-            s.sidebar.over = Some(hovered.clone());
-        }
-    })
-    .on_payload_drop_as(move |s: &mut Window, batch: &Batch, _, tx| {
-        s.sidebar.over = None;
-        s.move_batch(batch, &dropped, tx);
-    })
-}
-
-/// Lets `line` be dragged, with everything else that is selected.
-fn can_be_dragged(line: El, l: &'static Look, one: Selected) -> El {
-    let (taken, shown, begun) = (one.clone(), one.clone(), one);
-    line.draggable(move |s: &Window| {
-        let batch = s.sidebar.picks.batch_with(&taken);
-        (batch.len() > 0).then(|| DragPayload::new(batch))
-    })
-    .drag_preview(move |s: &Window| {
-        let batch = s.sidebar.picks.batch_with(&shown);
-        let name = match (batch.hosts.as_slice(), batch.folders.as_slice()) {
-            ([id], []) => s.library.host(*id).map(|h| h.title().to_owned()),
-            ([], [path]) => path.rsplit('/').next().map(str::to_owned),
-            _ => None,
-        };
-        row()
-            .h(ROW)
-            .px(10.0)
-            .items_center()
-            .radius(7.0)
-            .fill(l.kit.c.layer_02)
-            .border(1.0, l.text.alpha(0.12))
-            .child(
-                text(name.unwrap_or_else(|| batch.describe()))
-                    .font(BODY)
-                    .color(l.text),
-            )
-    })
-    .on_payload_drag_start(move |s: &mut Window, _, _| {
-        s.close_card();
-        if !s.sidebar.picks.has(&begun) {
-            s.pick_line(begun.clone());
-        }
-    })
-    .on_payload_drag_end(|s: &mut Window, _, _| s.sidebar.over = None)
 }
 
 /// A line of the list.
@@ -654,9 +591,10 @@ fn shell_rows(s: &Window, filter: &str) -> Vec<Row> {
     rows
 }
 
-/// Pinned hosts, the shells of this computer, folders, hosts, and what runs on them. A filter leaves
+/// Pinned hosts, the shells of this computer unless they were moved, folders, hosts, and what runs
+/// on them. A filter leaves
 /// only the guests that match it, and has the shells last, as Enter opens a host first.
-fn rows(s: &Window) -> Vec<Row> {
+pub fn rows(s: &Window) -> Vec<Row> {
     let filter = &s.sidebar.filter.text;
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
     let found = s.finds.indexed();
@@ -672,6 +610,7 @@ fn rows(s: &Window) -> Vec<Row> {
         return shells;
     }
     let mut rows = Vec::with_capacity(tree.len());
+    let below = s.library.below_local();
     let hosts: HashMap<_, _> = s.library.hosts().iter().map(|h| (h.id, h)).collect();
     for row in tree {
         let under = match &row {
@@ -679,7 +618,14 @@ fn rows(s: &Window) -> Vec<Row> {
             TreeRow::Host { id, depth } => hosts.get(id).map(|h| (*h, depth + 2)),
             TreeRow::Folder { .. } => None,
         };
-        if words.is_empty() && under.is_none_or(|(h, _)| !h.pinned) {
+        let is_below = match (&row, &below) {
+            (TreeRow::Host { id, .. }, Some(Item::Host(below))) => {
+                id == below && under.is_some_and(|(h, _)| !h.pinned)
+            }
+            (TreeRow::Folder { path, .. }, Some(Item::Folder(below))) => path == below,
+            _ => false,
+        };
+        if words.is_empty() && is_below {
             rows.append(&mut shells);
         }
         rows.push(Row::Tree(row));
@@ -710,12 +656,12 @@ fn rows(s: &Window) -> Vec<Row> {
 }
 
 /// How wide the sidebar is shown. The setting may be from before a Mac needed more.
-fn shown_width(s: &Window) -> f32 {
+pub fn shown_width(s: &Window) -> f32 {
     s.settings.sidebar_width.max(NARROWEST)
 }
 
 fn host_list(s: &Window, l: &'static Look, filter: &str) -> El {
-    let rows = rows(s);
+    let rows = s.shown_rows();
     let list = if s.library.is_empty() && filter.is_empty() {
         col().w_full().child(arranged(s, rows)).child(empty(l))
     } else if rows.is_empty() {
@@ -753,8 +699,13 @@ fn host_list(s: &Window, l: &'static Look, filter: &str) -> El {
             s.sidebar.picks.clear();
             s.open_menu(About::Hosts, at);
         })
-        // What is beside the lines belongs to no folder.
-        .child(takes_drops(list, "").min_h_frac(1.0).animated_changes())
+        // What is below the lines is the end of the list, which a full one has room for too.
+        .child(
+            takes_drops(list)
+                .pb(if s.sidebar.moving.is_some() { ROW } else { 0.0 })
+                .min_h_frac(1.0)
+                .animated_changes(),
+        )
         .scroll(ScrollSpec::default())
         .scroll_bar(&l.kit)
 }
@@ -797,7 +748,7 @@ pub fn view(s: &Window, leading: f32) -> El {
                 s.save_settings();
             }
         });
-    col()
+    let sidebar = col()
         .key("sidebar")
         .w(width)
         .fill(l.edge)
@@ -832,7 +783,8 @@ pub fn view(s: &Window, leading: f32) -> El {
         )
         .children(crate::update::line(s, l))
         .child(passwords(s, l))
-        .child(edge)
+        .child(edge);
+    is_near_lines(sidebar)
 }
 
 /// What the switch between hosts and files does when `turned` to the other side.
@@ -1038,21 +990,16 @@ fn down(l: &Look, left: f32, radius: f32) -> El {
 #[allow(clippy::too_many_arguments)]
 fn tree_line(
     l: &'static Look,
-    key: String,
     depth: usize,
     height: f32,
     on: Selected,
-    to: Option<&str>,
+    moves: bool,
     selected: bool,
 ) -> El {
     // A pill has its arrow further in, and still above the line down from it.
-    let pill = matches!(
-        on,
-        Selected::Folder(_) | Selected::Shells | Selected::Part(_)
-    );
+    let pill = matches!(on, Selected::Folder(_) | Selected::Shells);
     let first = if pill { 0.0 } else { 6.0 };
     let base = row()
-        .key(key)
         .w_full()
         .h(height)
         .pl(first + STEP * depth as f32)
@@ -1102,31 +1049,32 @@ fn tree_line(
         };
         down(l, left, 6.0)
     }));
-    match to {
-        Some(folder) => can_be_dragged(takes_drops(base, folder), l, on),
-        None => base,
+    match moves {
+        true => can_be_dragged(base, l, on),
+        false => base,
     }
 }
 
-/// Whether there is room above a line, as it begins something.
-fn has_room(rows: &[Row], at: usize) -> bool {
-    let begins = match &rows[at] {
-        Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. } | Row::Part { .. } => true,
-        // The hosts at the top level, right below the shells.
-        Row::Tree(TreeRow::Host { depth: 0, .. }) => {
-            at > 0 && matches!(rows[at - 1], Row::Shell(_) | Row::Shells { .. })
-        }
-        _ => false,
+/// The room above a line, if it begins something.
+fn room_above(rows: &[Row], at: usize) -> f32 {
+    let Some(before) = at.checked_sub(1).map(|before| &rows[before]) else {
+        return 0.0;
     };
-    at > 0 && begins
+    match (before, &rows[at]) {
+        // Folded, two of them are right below each other.
+        (Row::Part { .. }, Row::Part { .. }) => 0.0,
+        // So that what lights up a line stays clear of the strips.
+        (Row::Part { .. }, _) | (_, Row::Part { .. }) => IN_CARD,
+        (_, Row::Tree(TreeRow::Folder { depth: 0, .. }) | Row::Shells { .. }) => ABOVE,
+        // The hosts at the top level, right below the shells.
+        (Row::Shell(_) | Row::Shells { .. }, Row::Tree(TreeRow::Host { depth: 0, .. })) => ABOVE,
+        _ => 0.0,
+    }
 }
 
 /// How high a line is, with the room above it.
 pub fn height(rows: &[Row], at: usize) -> f32 {
-    match has_room(rows, at) {
-        true => ROW + ABOVE,
-        false => ROW,
-    }
+    ROW + room_above(rows, at)
 }
 
 /// The lines below each other, with a fine one between any two that are not folders, and room
@@ -1145,11 +1093,8 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
         .virtual_rows(
             rows.len(),
             ROW,
-            // The room above a line is around it.
-            move |_: &Window, at| match has_room(&keys, at) {
-                true => format!("room-{}", keys[at].key()).into(),
-                false => keys[at].key().into(),
-            },
+            // What has the key also has the room above the line, which comes and goes.
+            move |_: &Window, at| keys[at].key().into(),
             move |s: &Window, at| {
                 let one = rows[at].selects();
                 let lit = match &best {
@@ -1157,6 +1102,15 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
                     None => s.picks().has(&one),
                 };
                 let line = line_view(s, &rows[at], lit);
+                let line = match s.is_gap(&rows[at]) {
+                    true => line.opacity(GAP),
+                    false => line,
+                };
+                // Only a folder lights up below what is dragged, as only that takes it in.
+                let line = match s.sidebar.moving {
+                    Some(_) => line.inert(),
+                    None => line,
+                };
                 let under_folder = at == 0
                     || matches!(
                         rows[at - 1],
@@ -1169,18 +1123,25 @@ pub fn arranged(s: &Window, rows: Vec<Row>) -> El {
                     Row::Shell(_) => Some(1),
                     _ => None,
                 };
-                let has_room = has_room(&rows, at);
-                match depth {
-                    Some(depth) if !under_folder && !has_room => {
+                let room = room_above(&rows, at);
+                let line = match &rows[at] {
+                    Row::Part { .. } if at > 0 => {
+                        let above = el().pin(Some(-IN_CARD), Some(0.0), Some(-IN_CARD), None);
+                        line.child(above.h(1.0).fill(s.look_of_lists().line).inert())
+                    }
+                    _ => line,
+                };
+                let line = match depth {
+                    Some(depth) if !under_folder && room == 0.0 => {
                         // From where the names begin.
                         let left = 27.0 + STEP * depth as f32;
                         let above = el().pin(Some(left), Some(0.0), Some(0.0), None);
                         let l = s.look_of_lists();
                         line.child(above.h(1.0).fill(l.line).inert())
                     }
-                    _ if has_room => col().w_full().pt(ABOVE).child(line),
                     _ => line,
-                }
+                };
+                col().w_full().pt(room).child(line)
             },
         )
         .virtual_row_heights(move |_: &Window, at| height(&heights, at))
@@ -1235,11 +1196,9 @@ fn folder_row(
     let on = Selected::Folder(path.to_owned());
     let (toggled, asked) = (path.to_owned(), path.to_owned());
     let ink = if depth == 0 { l.text } else { l.muted };
-    let is_over = s.sidebar.over.as_deref() == Some(path);
-    let chosen = is_over || lit;
+    let chosen = s.is_held_over(path) || lit;
     let name = marked(name, &s.sidebar.filter.text, ink, l);
-    let key = format!("folder-{path}");
-    let line = tree_line(l, key, depth, ROW, on, Some(path), lit)
+    let line = tree_line(l, depth, ROW, on, true, lit)
         .role("treeitem")
         .expanded(open);
     line.child(pill(l, name, open, hosts, chosen))
@@ -1289,7 +1248,10 @@ fn pill(l: &Look, name: El, open: bool, lines: usize, chosen: bool) -> El {
 
 fn shells_row(l: &'static Look, open: bool, count: usize, lit: bool) -> El {
     let name = text(t("Local")).color(l.text);
-    group_row(l, Selected::Shells, "shells", name, open, count, lit)
+    tree_line(l, 0, ROW, Selected::Shells, true, lit)
+        .role("treeitem")
+        .expanded(open)
+        .child(pill(l, name, open, count, lit))
         .on_press(|s: &mut Window, tx: &mut Tx| {
             if !s.press_line(Selected::Shells, tx) {
                 s.fold_shells();
@@ -1300,31 +1262,47 @@ fn shells_row(l: &'static Look, open: bool, count: usize, lit: bool) -> El {
         })
 }
 
+/// The heading of a part below the files, as a strip from one side of their card to the other.
 fn part_row(l: &'static Look, part: Part, name: &str, open: bool, count: usize, lit: bool) -> El {
-    let name = text(name).color(l.text);
-    group_row(l, Selected::Part(part), part.key(), name, open, count, lit).on_press(
-        move |s: &mut Window, tx: &mut Tx| {
+    let turn = if open {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    let arrow = icon(&icons::CHEVRON_RIGHT, 13.0)
+        .color(l.faint)
+        .rotate(turn);
+    let name = text(name).font(FOLDER).color(l.text);
+    let count = (!open).then(|| text(count.to_string()).font(SMALL).color(l.faint));
+    let strip = || {
+        el().pin(Some(-IN_CARD), Some(0.0), Some(-IN_CARD), Some(0.0))
+            .inert()
+    };
+    let back = match lit {
+        true => strip().fill(l.accent.alpha(0.24)),
+        false => strip().fill(l.hover).group_fill(l.active),
+    };
+    row()
+        .w_full()
+        .h(ROW)
+        .pl(6.0)
+        .pr(8.0)
+        .gap(5.0)
+        .items_center()
+        .hover_group()
+        .press_group()
+        .role("treeitem")
+        .expanded(open)
+        .child(back)
+        .child(pressed(strip(), l.active))
+        .child(arrow)
+        .child(name.truncate().grow(1.0).min_w(0.0))
+        .children(count)
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
             if !s.press_line(Selected::Part(part), tx) {
                 s.fold_part(part);
             }
-        },
-    )
-}
-
-/// The line above a group that is no folder.
-fn group_row(
-    l: &'static Look,
-    one: Selected,
-    key: &str,
-    name: El,
-    open: bool,
-    count: usize,
-    lit: bool,
-) -> El {
-    tree_line(l, key.into(), 0, ROW, one, None, lit)
-        .role("treeitem")
-        .expanded(open)
-        .child(pill(l, name, open, count, lit))
+        })
 }
 
 fn shell_row(s: &Window, l: &'static Look, shell: &Shell, lit: bool) -> El {
@@ -1346,7 +1324,7 @@ fn shell_row(s: &Window, l: &'static Look, shell: &Shell, lit: bool) -> El {
         .truncate();
     let on = Selected::Shell(name.clone());
     let (pressed, asked, opened) = (on.clone(), on.clone(), shell.clone());
-    tree_line(l, format!("shell-{name}"), 1, ROW, on, None, lit)
+    tree_line(l, 1, ROW, on, false, lit)
         .role("treeitem")
         .child(icon(symbol, 14.0).color(brand.unwrap_or(ink)))
         .child(label.grow(1.0).min_w(0.0))
@@ -1424,11 +1402,7 @@ fn host_row(s: &Window, l: &'static Look, id: HostId, depth: usize, lit: bool) -
                 .on_press(move |s: &mut Window| s.toggle_guests(id))
         });
     let height = ROW;
-    // A pinned host is above the folders, so what is dropped on it goes to the top level.
-    let to = if host.pinned { "" } else { &host.folder };
-    let to = Some(to);
-    let line =
-        tree_line(l, host_key(id), depth, height, Selected::Host(id), to, lit).role("treeitem");
+    let line = tree_line(l, depth, height, Selected::Host(id), true, lit).role("treeitem");
     let line = line.on_hover_change(move |s: &mut Window, on, tx| s.rest_on_host(id, on, tx));
     let line = line
         .children(unfold)
@@ -1546,33 +1520,27 @@ fn guest_row(
         GuestKind::Docker => "Docker".into(),
     };
     let (selected, opened, asked) = (id.clone(), id.clone(), id.clone());
-    tree_line(
-        l,
-        id.key(),
-        depth,
-        ROW,
-        Selected::Guest(id.clone()),
-        None,
-        lit,
-    )
-    .role("treeitem")
-    .help(help)
-    .child(icon(symbol, 14.0).color(brand.unwrap_or(if open { l.accent } else { l.faint })))
-    // Containers of one project begin alike, and differ at the end.
-    .child(name.truncate_middle().grow(1.0).min_w(0.0))
-    .child(text(label).font(SMALL).color(l.faint))
-    .child(dot(l, fresh.then_some(guest.running)))
-    .on_press(move |s: &mut Window, tx: &mut Tx| {
-        s.press_line(Selected::Guest(selected.clone()), tx);
-    })
-    .on_double_press(move |s: &mut Window, tx: &mut Tx| s.open_guest(&opened, tx))
-    .on_secondary_press(move |s: &mut Window, at, _| {
-        s.line_menu(
-            Selected::Guest(asked.clone()),
-            About::Guest(asked.clone()),
-            at,
-        );
-    })
+    tree_line(l, depth, ROW, Selected::Guest(id.clone()), false, lit)
+        .role("treeitem")
+        .help(help)
+        // Beside the list, not over the lines below.
+        .help_side(Side::Right)
+        .child(icon(symbol, 14.0).color(brand.unwrap_or(if open { l.accent } else { l.faint })))
+        // Containers of one project begin alike, and differ at the end.
+        .child(name.truncate_middle().grow(1.0).min_w(0.0))
+        .child(text(label).font(SMALL).color(l.faint))
+        .child(dot(l, fresh.then_some(guest.running)))
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
+            s.press_line(Selected::Guest(selected.clone()), tx);
+        })
+        .on_double_press(move |s: &mut Window, tx: &mut Tx| s.open_guest(&opened, tx))
+        .on_secondary_press(move |s: &mut Window, at, _| {
+            s.line_menu(
+                Selected::Guest(asked.clone()),
+                About::Guest(asked.clone()),
+                at,
+            );
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1591,37 +1559,28 @@ fn mux_row(
     };
     let open = s.panes.values().any(is_open);
     let kind = session.mux.name();
-    let help = match fresh {
-        true => tf!("{kind} session", kind),
-        false => tf!("{kind} session (last check)", kind),
-    };
+    // Otherwise the line says it all.
+    let help = (!fresh).then(|| tf!("{kind} session (last check)", kind));
     let symbol = guests::session_symbol(session);
     let ink = brand(s, symbol, lit).unwrap_or(l.accent);
     let color = if open { l.accent } else { l.text };
     let name = marked(&session.name, &s.sidebar.filter.text, color, l).font(MEDIUM);
     let (selected, opened, asked) = (id.clone(), id.clone(), id.clone());
-    tree_line(
-        l,
-        id.key(),
-        depth,
-        ROW,
-        Selected::Mux(id.clone()),
-        None,
-        lit,
-    )
-    .role("treeitem")
-    .help(help)
-    .child(icon(symbol, 14.0).color(ink))
-    .child(name.truncate_middle().grow(1.0).min_w(0.0))
-    .child(text(kind).font(SMALL).color(l.faint))
-    .child(dot(l, fresh.then_some(true)))
-    .on_press(move |s: &mut Window, tx: &mut Tx| {
-        s.press_line(Selected::Mux(selected.clone()), tx);
-    })
-    .on_double_press(move |s: &mut Window, tx: &mut Tx| s.open_mux_session(&opened, tx))
-    .on_secondary_press(move |s: &mut Window, at, _| {
-        s.line_menu(Selected::Mux(asked.clone()), About::Mux(asked.clone()), at);
-    })
+    tree_line(l, depth, ROW, Selected::Mux(id.clone()), false, lit)
+        .role("treeitem")
+        .help(help.unwrap_or_default())
+        .help_side(Side::Right)
+        .child(icon(symbol, 14.0).color(ink))
+        .child(name.truncate_middle().grow(1.0).min_w(0.0))
+        .child(text(kind).font(SMALL).color(l.faint))
+        .child(dot(l, fresh.then_some(true)))
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
+            s.press_line(Selected::Mux(selected.clone()), tx);
+        })
+        .on_double_press(move |s: &mut Window, tx: &mut Tx| s.open_mux_session(&opened, tx))
+        .on_secondary_press(move |s: &mut Window, at, _| {
+            s.line_menu(Selected::Mux(asked.clone()), About::Mux(asked.clone()), at);
+        })
 }
 
 /// The colour of a logo on a line of the list, if it has one of its own.
