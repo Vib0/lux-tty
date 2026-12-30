@@ -2,7 +2,6 @@
 
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
-use tty_core::Glass;
 use tty_lang::{later, t, tf};
 
 use crate::actions::Action;
@@ -10,7 +9,7 @@ use crate::dialogs::{Dialog, primary};
 use crate::hotkeys::{self, Chord, GROUPS};
 use crate::keys::MAC;
 use crate::layout::Side;
-use crate::look::{BODY, Look, SMALL, STRONG};
+use crate::look::{BODY, Look, SMALL, STRONG, Through};
 use crate::state::Window;
 
 #[derive(Default)]
@@ -238,10 +237,10 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
 /// Blurred, so the words there don't run into the ones here.
 fn see_through(s: &Window, l: &Look, layer: &mut Vec<El>) -> Kit {
     let mut kit = l.kit.clone();
-    let solid = match s.settings.glass {
-        Glass::Off => return kit,
-        Glass::Light => 0.76,
-        Glass::Strong => 0.64,
+    let solid = match crate::themes::through(&s.settings) {
+        Through::Off => return kit,
+        Through::Light => 0.76,
+        Through::Strong => 0.64,
     };
     kit.c.layer_01 = kit.c.layer_01.alpha(solid);
     kit.c.scrim = kit.c.scrim.alpha(kit.c.scrim.a * 0.4);

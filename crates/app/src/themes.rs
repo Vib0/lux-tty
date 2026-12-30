@@ -449,10 +449,27 @@ pub fn frame(settings: &Settings) -> (bool, WindowBackdrop) {
     }
 }
 
+/// Whether the window can be transparent here. Without graphics that can do DirectX 12, built in or
+/// on a card, Windows would draw all of it in software. Rune draws a solid window without DirectX
+/// there.
+pub fn can_show_through() -> bool {
+    #[cfg(windows)]
+    {
+        static CARD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            // Where Windows does not say, Lux takes it that there is one.
+            rune::gpu::pick::dxgi_has_hardware_adapter() != Some(false)
+        });
+        *CARD
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 /// What is set to show through, whether or not the system draws it now.
 pub fn through(settings: &Settings) -> Through {
     match settings.glass {
         Glass::Off => Through::Off,
+        _ if !can_show_through() => Through::Off,
         Glass::Light => Through::Light,
         Glass::Strong => Through::Strong,
     }

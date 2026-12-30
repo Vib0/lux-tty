@@ -300,6 +300,7 @@
 "More…" = "更多…"
 "Name" = "名称"
 "Name, in {parent}" = "名称，位于 {parent}"
+"Needs DirectX 12 graphics" = "需要支持 DirectX 12 的显卡"
 "Neutral" = "中性"
 "New folder" = "新建文件夹"
 "New host" = "新建主机"
