@@ -110,6 +110,10 @@ fn look_page(s: &Window, l: &'static Look) -> Vec<El> {
             .on_pick(move |s: &mut Window, at, _| s.set_grays(Grays::ALL[at]))
             .build(&l.kit)
     });
+    let glass_needs = match crate::themes::can_show_through() {
+        true => "",
+        false => t("Needs DirectX 12 graphics"),
+    };
     let glasses = [Glass::Off, Glass::Light, Glass::Strong];
     let glass_at = glasses.iter().position(|g| *g == s.settings.glass);
     let glass = SegmentedControl::new(
@@ -135,7 +139,7 @@ fn look_page(s: &Window, l: &'static Look) -> Vec<El> {
         line(t("Accent colour"), "", crate::themes::accents(s, l)),
     ];
     rows.extend(grays.map(|grays| line(t("Tone"), "", grays)));
-    rows.push(line(t("Transparency"), "", glass));
+    rows.push(line(t("Transparency"), glass_needs, glass));
     rows.push(line(t("Coloured system icons"), "", colors));
     rows.extend(crate::background::settings(s, l));
     rows
