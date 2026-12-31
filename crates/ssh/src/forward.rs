@@ -1,16 +1,21 @@
-//! Ports of this computer that lead to a place the server can reach.
+//! Ports of this computer that lead to a place the server can reach, and ports of the server that
+//! lead to a place this computer can reach.
 //!
-//! They are open to this computer only, never to the network around it. What comes in goes over
-//! the connection that is there already, and ends with it.
+//! Those here are open to this computer only, never to the network around it. What comes in goes
+//! over the connection that is there already, and ends with it.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 use tty_lang::t;
 
+use russh::client::{ChannelOpenHandle, Msg};
+use russh::{Channel, ChannelOpenFailure};
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
@@ -23,18 +28,31 @@ const PROGRAMS: usize = 200;
 /// Before trying again when the system can't take a program, such as with too many files open.
 const PAUSE: Duration = Duration::from_millis(200);
 
+/// The server decides how often its ports are used, but not how often that is reported.
+const BETWEEN_REPORTS: Duration = Duration::from_secs(10);
+
 /// How long a program may take to say where it wants to go.
 const GREETING: Duration = Duration::from_secs(10);
-/// How long the server may take to reach the place. Until then the connection is kept.
+/// How long the server may take to reach the place, or to answer. Until then the connection is kept.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// An open port. Dropping it closes the port, and ends what goes through it.
-pub struct Tunnel {
-    task: AbortHandle,
+pub struct Tunnel(Kind);
+
+enum Kind {
+    Local(AbortHandle),
+    Remote {
+        connection: Weak<Connection>,
+        port: u16,
+        /// It can be dropped where no runtime is.
+        runtime: Handle,
+    },
 }
 
+type Refused = Arc<dyn Fn(Error) + Send + Sync>;
+
 impl Tunnel {
-    /// `refused` is called when the server can't or won't reach the place, with the reason.
+    /// `refused` is called when the place can't be reached, with the reason.
     ///
     /// The tunnel does not keep the connection: without anyone else using it, it ends.
     pub async fn open(
@@ -42,18 +60,122 @@ impl Tunnel {
         forward: &Forward,
         refused: impl Fn(Error) + Send + Sync + 'static,
     ) -> io::Result<Tunnel> {
+        if forward.remote {
+            return Tunnel::open_remote(connection, forward, Arc::new(refused)).await;
+        }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, forward.here)).await?;
         let (connection, forward) = (Arc::downgrade(connection), forward.clone());
         let task = tokio::spawn(listen(listener, connection, forward, Arc::new(refused)));
-        Ok(Tunnel {
-            task: task.abort_handle(),
-        })
+        Ok(Tunnel(Kind::Local(task.abort_handle())))
+    }
+
+    async fn open_remote(
+        connection: &Arc<Connection>,
+        forward: &Forward,
+        refused: Refused,
+    ) -> io::Result<Tunnel> {
+        if forward.is_anywhere() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let port = forward.here;
+        // Before asking, as the first program can come at once.
+        if !connection.expect(port, Remote::new(forward.clone(), refused)) {
+            return Err(io::ErrorKind::AddrInUse.into());
+        }
+        // Dropped, it takes back what was asked for.
+        let tunnel = Tunnel(Kind::Remote {
+            connection: Arc::downgrade(connection),
+            port,
+            runtime: Handle::current(),
+        });
+        match timeout(PATIENCE, connection.listen_there(port)).await {
+            Ok(Ok(())) => Ok(tunnel),
+            Ok(Err(Error::Ssh(russh::Error::RequestDenied))) => Err(io::Error::other(t(
+                "Refused by the server: port in use, or forwarding not allowed",
+            ))),
+            Ok(Err(e)) => Err(io::Error::other(e.to_string())),
+            Err(_) => Err(io::Error::other(t("the server did not answer in time"))),
+        }
     }
 }
 
 impl Drop for Tunnel {
     fn drop(&mut self) {
-        self.task.abort();
+        match &self.0 {
+            Kind::Local(task) => task.abort(),
+            Kind::Remote {
+                connection,
+                port,
+                runtime,
+            } => {
+                let Some(connection) = connection.upgrade() else {
+                    return;
+                };
+                connection.forget(*port);
+                let port = *port;
+                runtime.spawn(async move {
+                    let _ = timeout(PATIENCE, connection.stop_listening(port)).await;
+                });
+            }
+        }
+    }
+}
+
+/// The ports a server listens on for this computer.
+pub type Remotes = HashMap<u32, Remote>;
+
+/// Where a port of the server leads. Dropping it ends what goes through it.
+pub struct Remote {
+    forward: Forward,
+    refused: Refused,
+    room: Arc<Semaphore>,
+    programs: JoinSet<()>,
+}
+
+impl Remote {
+    fn new(forward: Forward, refused: Refused) -> Remote {
+        let last: Mutex<Option<Instant>> = Mutex::default();
+        let seldom = move |e| {
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            if last.is_none_or(|at| at.elapsed() >= BETWEEN_REPORTS) {
+                *last = Some(Instant::now());
+                drop(last);
+                refused(e);
+            }
+        };
+        Remote {
+            forward,
+            refused: Arc::new(seldom),
+            room: Arc::new(Semaphore::new(PROGRAMS)),
+            programs: JoinSet::new(),
+        }
+    }
+
+    /// Carries what came to the server's port. With too many at once, it is refused.
+    pub fn carry(&mut self, channel: Channel<Msg>, reply: ChannelOpenHandle) {
+        while self.programs.try_join_next().is_some() {}
+        let Ok(place) = self.room.clone().try_acquire_owned() else {
+            return;
+        };
+        let (host, port) = (self.forward.host.clone(), self.forward.port);
+        let refused = self.refused.clone();
+        self.programs.spawn(async move {
+            let _place = place;
+            let connecting = TcpStream::connect((host.as_str(), port));
+            let reason = match timeout(PATIENCE, connecting).await {
+                Ok(Ok(mut program)) => {
+                    let _ = program.set_nodelay(true);
+                    reply.accept().await;
+                    // Either side going away is how it ends, and nothing to report.
+                    let _ = copy_bidirectional(&mut channel.into_stream(), &mut program).await;
+                    return;
+                }
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => t("no answer").into(),
+            };
+            reply.reject(ChannelOpenFailure::ConnectFailed).await;
+            refused(Error::Unreachable { host, reason });
+        });
     }
 }
 
@@ -61,7 +183,7 @@ async fn listen(
     listener: TcpListener,
     connection: Weak<Connection>,
     forward: Forward,
-    refused: Arc<dyn Fn(Error) + Send + Sync>,
+    refused: Refused,
 ) {
     let room = Arc::new(Semaphore::new(PROGRAMS));
     // Dropped with this task, and then all in it end too.

@@ -194,9 +194,8 @@ pub fn ssh_config(text: &str) -> Imported {
 }
 
 /// Settings that change what a connection does, and that Lux does not have.
-const MISSING: [&str; 7] = [
+const MISSING: [&str; 6] = [
     "ForwardAgent",
-    "RemoteForward",
     "RemoteCommand",
     "LocalCommand",
     "SetEnv",
@@ -204,14 +203,18 @@ const MISSING: [&str; 7] = [
     "PKCS11Provider",
 ];
 
-/// A forwarded port in the way of the file: `[address:]port host:port`. Lux only listens on this
-/// computer, so one for others is not taken over.
-fn forward(value: &str) -> Option<Forward> {
+/// A forwarded port in the way of the file: `[address:]port host:port`. Lux only listens on
+/// localhost, so one for others is not taken over.
+fn forward(value: &str, remote: bool) -> Option<Forward> {
     let mut words = value.split_whitespace();
     let (here, to) = (words.next()?, words.next().unwrap_or(Forward::ANYWHERE));
     let (address, here) = here.rsplit_once(':').unwrap_or(("localhost", here));
     let ours = ["localhost", "127.0.0.1", "[::1]"].contains(&address);
-    Forward::parse(here, to).ok().filter(|_| ours)
+    let parse = match remote {
+        true => Forward::parse_remote,
+        false => Forward::parse,
+    };
+    parse(here, to).ok().filter(|_| ours)
 }
 
 fn host(name: &str, blocks: &[Block], ignored: &mut BTreeSet<&'static str>) -> Host {
@@ -238,10 +241,13 @@ fn host(name: &str, blocks: &[Block], ignored: &mut BTreeSet<&'static str>) -> H
         _ => String::new(),
     };
     let mut ports: Vec<Forward> = Vec::new();
+    // Marked on the host too, as something there may count on these ports.
+    let mut lost = BTreeSet::new();
     for (key, value) in settings() {
         let name = match key.as_str() {
             "localforward" => "LocalForward",
             "dynamicforward" => "DynamicForward",
+            "remoteforward" => "RemoteForward",
             _ => {
                 let missing = MISSING.iter().find(|m| m.eq_ignore_ascii_case(key));
                 let off = value.eq_ignore_ascii_case("no") || value.eq_ignore_ascii_case("none");
@@ -249,16 +255,20 @@ fn host(name: &str, blocks: &[Block], ignored: &mut BTreeSet<&'static str>) -> H
                 continue;
             }
         };
-        match forward(value) {
-            Some(port) if ports.iter().all(|p| p.here != port.here) => ports.push(port),
+        match forward(value, name == "RemoteForward") {
+            Some(port) if ports.iter().all(|p| !p.collides(&port)) => ports.push(port),
             Some(_) => {}
             None => {
                 ignored.insert(name);
+                lost.insert(name);
             }
         }
     }
+    import_notes.extend(lost.into_iter().map(super::not_imported));
+    let (remote_ports, ports) = ports.into_iter().partition(|p| p.remote);
     Host {
         ports,
+        remote_ports,
         name: name.into(),
         address,
         user: of("user").into(),

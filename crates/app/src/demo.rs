@@ -536,6 +536,10 @@ pub const SCENES: &[Scene] = &[
         work(s);
         s.picture_ports();
     }),
+    ("ports-kept", |s| {
+        work(s);
+        s.picture_kept_ports();
+    }),
     ("commands", |s| {
         work(s);
         let kept = [
@@ -3233,6 +3237,35 @@ mod tests {
         };
         assert!(!confirm.quote.contains('\u{202e}') && confirm.quote.len() < 300);
         assert!(confirm.quote.ends_with("x: sudo -i"));
+    }
+
+    #[test]
+    fn ports_of_a_host_can_be_edited_without_a_connection() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |_| {});
+        let host = tty_core::Host::parse_target("me@forwards.example").unwrap();
+        let id = run.state.library.put(host);
+        let ports = |s: &Window| {
+            s.library
+                .host(id)
+                .unwrap()
+                .forwards()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        run.update(|s, tx| s.show_host_ports(id, tx));
+        run.update(|s, tx| s.type_port(1, "2222", "localhost:22", tx));
+        let remote = tty_core::Forward::parse_remote("2222", "22").unwrap();
+        assert_eq!(ports(&run.state), [remote]);
+        // The same port on this computer is another one, but not twice.
+        run.update(|s, tx| s.type_port(0, "2222", "80", tx));
+        run.update(|s, tx| s.type_port(2, "2222", "", tx));
+        run.update(|s, tx| s.type_port(1, "2222", "23", tx));
+        assert_eq!(ports(&run.state).len(), 2);
+        run.frame(0.016);
+        click(&mut run, "port-remote-2222");
+        assert_eq!(ports(&run.state).len(), 1);
+        assert!(!ports(&run.state)[0].remote);
     }
 
     #[test]

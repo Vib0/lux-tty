@@ -37,8 +37,12 @@ impl Protocol {
 /// A port of this computer that leads to a place a host can reach.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Forward {
-    /// The port on this computer.
+    /// The port on this computer, or on the host for a remote one.
     pub here: u16,
+    /// The host listens, and the place is as this computer sees it.
+    /// In the file these are a list of their own, as older versions would open them here.
+    #[serde(skip)]
+    pub remote: bool,
     /// The place, as the host sees it. Empty: wherever each program asks to go, as a SOCKS proxy.
     pub host: String,
     pub port: u16,
@@ -68,6 +72,7 @@ impl Forward {
             };
             return Ok(Forward {
                 here,
+                remote: false,
                 host: String::new(),
                 port: 0,
             });
@@ -88,9 +93,29 @@ impl Forward {
         };
         Ok(Forward {
             here,
+            remote: false,
             host: host.into(),
             port,
         })
+    }
+
+    /// The same for a port on the host that leads to a place this computer can reach.
+    pub fn parse_remote(there: &str, to: &str) -> Result<Forward, &'static str> {
+        let forward = Forward::parse(there, to)?;
+        if forward.is_anywhere() {
+            return Err(t(
+                "Remote forwards need a target, e.g. 8080 or db.example:5432",
+            ));
+        }
+        Ok(Forward {
+            remote: true,
+            ..forward
+        })
+    }
+
+    /// Whether both listen on the same port of the same computer.
+    pub fn collides(&self, other: &Forward) -> bool {
+        (self.here, self.remote) == (other.here, other.remote)
     }
 
     /// The place, the way it is typed.
@@ -162,6 +187,12 @@ pub struct Host {
     /// Opened with every connection.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<Forward>,
+    /// The same for ports of the host that lead here.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "remote_forwards"
+    )]
+    pub remote_ports: Vec<Forward>,
     /// Typed for the user in every new terminal, such as `sudo -i`. Empty: nothing.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub start: String,
@@ -247,7 +278,34 @@ mod turned {
     }
 }
 
+fn remote_forwards<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Forward>, D::Error> {
+    let mut forwards = Vec::<Forward>::deserialize(from)?;
+    forwards.iter_mut().for_each(|f| f.remote = true);
+    Ok(forwards)
+}
+
 impl Host {
+    /// The forwarded ports of both directions.
+    pub fn forwards(&self) -> impl Iterator<Item = &Forward> {
+        self.ports.iter().chain(&self.remote_ports)
+    }
+
+    /// Keeps a forwarded port, unless it is kept already.
+    pub fn add_forward(&mut self, forward: Forward) {
+        let list = match forward.remote {
+            true => &mut self.remote_ports,
+            false => &mut self.ports,
+        };
+        if !list.contains(&forward) {
+            list.push(forward);
+        }
+    }
+
+    pub fn remove_forward(&mut self, forward: &Forward) {
+        self.ports.retain(|f| f != forward);
+        self.remote_ports.retain(|f| f != forward);
+    }
+
     /// Whether both are the same account of the same computer.
     pub fn same_place(&self, other: &Host) -> bool {
         self.protocol == other.protocol

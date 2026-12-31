@@ -115,6 +115,32 @@ fn an_ssh_config_brings_its_ports_and_says_what_it_does_not_bring() {
 }
 
 #[test]
+fn an_ssh_config_marks_hosts_whose_ports_it_does_not_bring() {
+    let found = ssh_config(
+        "Host a\n LocalForward 8080 localhost:80\n LocalForward *:9000 localhost:9000\n \
+         RemoteForward 8080 localhost:22\n RemoteForward 0.0.0.0:3333 localhost:33\n\
+         RemoteForward 1080\n\
+         Host b\n LocalForward 8080 localhost:80\n",
+    );
+    let ports: Vec<_> = found.hosts[0]
+        .forwards()
+        .map(|p| (p.here, p.remote, p.target()))
+        .collect();
+    let all = [
+        (8080, false, "localhost:80".into()),
+        (8080, true, "localhost:22".into()),
+    ];
+    assert_eq!(ports, all);
+    let notes = &found.hosts[0].import_notes;
+    assert_eq!(
+        notes[..],
+        ["Not imported: LocalForward", "Not imported: RemoteForward"]
+    );
+    assert!(found.hosts[1].import_notes.is_empty());
+    assert!(found.ignored.contains("RemoteForward"));
+}
+
+#[test]
 fn an_ssh_config_brings_the_files_it_includes() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();

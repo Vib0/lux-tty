@@ -2131,9 +2131,94 @@ fn free_port() -> u16 {
 fn forward(port: u16) -> Forward {
     Forward {
         here: free_port(),
+        remote: false,
         host: "localhost".into(),
         port,
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_of_the_server_leads_here() {
+    use tokio::io::AsyncWriteExt;
+    let Some(server) = Server::start("") else {
+        return;
+    };
+    let person = Person::default();
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let place = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let forward = Forward {
+        remote: true,
+        ..forward(place.local_addr().unwrap().port())
+    };
+    let there = ("127.0.0.1", forward.here);
+    // Closing the port ends what goes through it, and it can be opened again.
+    for _ in 0..3 {
+        let tunnel = Tunnel::open(&connection, &forward, |e| panic!("{e}")).await;
+        let tunnel = tunnel.unwrap();
+        let again = Tunnel::open(&connection, &forward, |_| ()).await;
+        let again = again.err().map(|e| e.kind());
+        assert_eq!(again, Some(std::io::ErrorKind::AddrInUse));
+        let mut one = tokio::net::TcpStream::connect(there).await.unwrap();
+        let mut other = place.accept().await.unwrap().0;
+        one.write_all(b"hello").await.unwrap();
+        assert_eq!(read_line(&mut other).await, "hello");
+        other.write_all(b"goodbye").await.unwrap();
+        assert_eq!(read_line(&mut one).await, "goodbye");
+        drop(tunnel);
+        assert_eq!(read_line(&mut one).await, "");
+        assert_eq!(read_line(&mut other).await, "");
+        let closed = async {
+            while tokio::net::TcpStream::connect(there).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let closed = tokio::time::timeout(Duration::from_secs(10), closed).await;
+        closed.expect("the server stops listening");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_of_the_server_that_does_not_work_says_so() {
+    let Some(server) = Server::start("") else {
+        return;
+    };
+    let person = Person::default();
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let nowhere = Forward {
+        remote: true,
+        ..forward(free_port())
+    };
+    let refused = move |e: Error| say.send(e.to_string()).unwrap();
+    let _tunnel = Tunnel::open(&connection, &nowhere, refused).await.unwrap();
+    let there = ("127.0.0.1", nowhere.here);
+    let mut program = tokio::net::TcpStream::connect(there).await.unwrap();
+    assert_eq!(read_line(&mut program).await, "");
+    println!("{}", said.recv().await.unwrap());
+    // The server can't fill the window with reports.
+    let mut program = tokio::net::TcpStream::connect(there).await.unwrap();
+    assert_eq!(read_line(&mut program).await, "");
+    assert!(said.try_recv().is_err());
+
+    let used = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = Forward {
+        here: used.local_addr().unwrap().port(),
+        ..nowhere.clone()
+    };
+    let taken = Tunnel::open(&connection, &taken, |_| ()).await;
+    println!("{}", taken.err().expect("the port is in use"));
+
+    let weak = Arc::downgrade(&connection);
+    drop(connection);
+    let ended = async {
+        while weak.upgrade().is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
+    ended.expect("a port does not keep the connection");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -265,7 +265,13 @@ fn is_fine(host: &Host) -> bool {
         &host.start,
         &host.tag,
     ];
-    let port = |f: &Forward| Forward::parse(&f.here.to_string(), &f.target()).as_ref() == Ok(f);
+    let port = |f: &Forward| {
+        let parse = match f.remote {
+            true => Forward::parse_remote,
+            false => Forward::parse,
+        };
+        parse(&f.here.to_string(), &f.target()).as_ref() == Ok(f)
+    };
     host.check().is_ok()
         && is_folder(&host.folder)
         && words.iter().all(|w| is_word(w))
@@ -274,7 +280,7 @@ fn is_fine(host: &Host) -> bool {
             .containers
             .iter()
             .all(|c| is_word(&c.guest) && is_word(&c.start))
-        && host.ports.iter().all(port)
+        && host.forwards().all(port)
 }
 
 /// Settings with values the program can work with.
@@ -610,6 +616,7 @@ mod tests {
                     Forward::parse("", "8080").unwrap(),
                     Forward::parse("", "socks").unwrap(),
                 ],
+                remote_ports: vec![Forward::parse_remote("2222", "22").unwrap()],
                 ..host("web", "Work/Web")
             },
             host("gate", "Work"),
@@ -658,6 +665,7 @@ mod tests {
         let web = list.by_title("web").unwrap();
         assert!(web.x11 && web.outdated && !web.safe);
         assert_eq!(web.ports.len(), 2);
+        assert!(web.remote_ports[0].remote);
     }
 
     #[test]
