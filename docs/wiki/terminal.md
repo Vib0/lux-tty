@@ -23,4 +23,10 @@ Lux shows the server's CPU, memory, disks and network. A nearly full disk turns 
 
 ## Ports
 
-Right click an SSH terminal and choose "Forward ports…" to forward a local port to a destination the server can reach, or open a SOCKS proxy with `socks`. Ports of a saved host open with each connection. They close with the last terminal of the connection, unless files from it are still open. They listen on your PC only, but every program and user on that PC can use them.
+Right click a host in the list or an SSH terminal and choose "Forward ports…":
+
+- **Local**: a port on your PC leads to a target the server can reach.
+- **Remote**: a port on the server leads to a target your PC can reach.
+- **Dynamic**: a SOCKS proxy on your PC, through the server.
+
+Ports of a saved host open with each connection. They close with the last terminal of the connection, unless files from it are still open. Local and dynamic ports listen on your PC only, but every program and user on that PC can use them. Remote ports can be used by everyone on the server, and by its network if it has `GatewayPorts yes`.

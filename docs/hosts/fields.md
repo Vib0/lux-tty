@@ -83,6 +83,7 @@ tag = "customer-a"
 | `start` | text | | Line typed into each new terminal, such as `"sudo -i"` |
 | `container` | list | | `start` per container, see [containers](#containers) |
 | `ports` | list | | See [forwarded ports](#forwarded-ports) |
+| `remote_ports` | list | | The same for ports of the server, see [forwarded ports](#forwarded-ports) |
 | `x11` | bool | `false` | Show the host's graphical programs on your PC |
 | `clipboard` | bool | `true` | RDP: share the clipboard. The remote computer can then read what you copy |
 | `own_window` | bool | `false` | RDP: use Windows' Remote Desktop instead of a tab |
@@ -120,6 +121,7 @@ address. Jump hosts must be SSH, at most 8 levels. Renaming in the file doesn't 
 ### Forwarded ports
 
 `here` is the local port. An empty `host` makes a SOCKS proxy. All three keys are required.
+In `remote_ports`, `here` is the port on the server, and `host` is as your PC sees it and can't be empty.
 
 ```toml
 [[host]]
@@ -129,6 +131,7 @@ ports = [
   { here = 5432, host = "localhost", port = 5432 },
   { here = 1080, host = "", port = 0 },
 ]
+remote_ports = [{ here = 2222, host = "localhost", port = 22 }]
 ```
 
 ### Containers

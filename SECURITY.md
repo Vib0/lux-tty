@@ -281,8 +281,8 @@ A server you connect to is not trusted, also after its key was checked.
 
 - **Its key** is compared with `~/.ssh/known_hosts` before anything is sent. A changed or revoked key ends the
   connection. Keys that a server only proves with SHA-1 are refused, as OpenSSH does.
-- **It can't open anything on your PC.** Forwarding of ports and of the SSH agent is refused, whatever the server
-  asks for, and so are graphical programs unless you switched them on for the host (see below). Lux never forwards your agent, also not to jump hosts.
+- **It can't open anything on your PC.** What comes from a port of the server is refused unless you added a remote
+  forward for that port, and graphical programs unless you switched them on for the host (see below). Lux never forwards your agent, also not to jump hosts.
 - **What it prints** goes through Ghostty's terminal engine, which is not written in Rust. It is built with its
   safety checks on, so a mistake in it ends Lux and does not corrupt its memory. `scripts/engine.sh` built the
   one in `vendor/` from its sources. Anyone can run it and compare. The names of two folders of Zig's cache end up in
@@ -470,17 +470,20 @@ whether the page is a good one: that is up to you and your browser.
 
 ## Forwarded ports
 
-- A forwarded port is open to your PC only (`127.0.0.1`), never to your network. Nothing opens unless you set
+- A local or dynamic forward is open to your PC only (`127.0.0.1`), never to your network. Nothing opens unless you set
   it up, or import hosts that have such ports: the question before an import names each of them.
 - **Every program on your PC can use it, and every other person signed in to that PC.** What they reach sees them
   as coming from the server, so it should still ask for its own password. Web pages in your browser can send
   requests to it too.
+- A remote forward opens a port on the server that leads to its one target, on your PC or in your network. **Every
+  program and user on the server can use it.** Lux asks the server to listen on `localhost`, but one with
+  `GatewayPorts yes` opens it to its network.
 - The port closes when the last terminal on that connection closes, or when you close it in the dialog.
 - After `exit`, the connection stays signed in, with its forwarded ports, while files opened from that terminal
   are open or being copied, so that they can still be saved. It ends with the last of them.
-- `socks` opens a proxy to everything the server can reach, on the same terms: only this PC, no password of its own.
+- A dynamic forward is a proxy to everything the server can reach, on the same terms: only this PC, no password of its own.
 - The ports of a saved host are in `hosts.toml`. Someone who can change that file can add one.
-- The server can't open a port on your PC. Lux has no forwarding in that direction.
+- The server can't open a port on your PC, and can't choose where a remote forward leads.
 
 ## Updates
 

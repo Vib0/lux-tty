@@ -22,6 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::{Login, Outcome, printable, secrets};
 use crate::files::Files;
+use crate::forward::{Remote, Remotes};
 use crate::known_hosts::{Records, Verdict, learn};
 use crate::place::{Finder, Terminal};
 use crate::sftp::Sftp;
@@ -32,6 +33,8 @@ use crate::{Ask, Error, Field, RemotePath, Whose, root, unreached};
 /// For a server to say who it is, once it was reached. Time a person takes to answer is not in it.
 const GREET_TIME: Duration = Duration::from_secs(30);
 const CONNECT_TIME: Duration = Duration::from_secs(15);
+/// Where a server listens. With `GatewayPorts yes` in its settings, it takes no notice.
+const LISTEN: &str = "localhost";
 const LONGEST_BANNER: usize = 16 << 10;
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// How long a script may take, and how much it may say.
@@ -56,6 +59,8 @@ struct Notes {
     banner: String,
     /// Why the connection ended.
     lost: Option<String>,
+    /// What the server listens for here, by its port.
+    remotes: Remotes,
 }
 
 type Shared = Arc<Mutex<Notes>>;
@@ -191,6 +196,23 @@ impl client::Handler for Client {
         if let Some(program) = self.gate.as_ref().and_then(|gate| gate.carry(channel)) {
             reply.accept().await;
             tokio::spawn(program);
+        }
+        Ok(())
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        _: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Error> {
+        // Dropping the reply refuses, as for every port that nobody asked for.
+        if let Some(remote) = notes(&self.notes).remotes.get_mut(&port) {
+            remote.carry(channel, reply);
         }
         Ok(())
     }
@@ -678,6 +700,34 @@ impl Connection {
         Ok(server
             .channel_open_direct_tcpip(host, port, "127.0.0.1", from)
             .await?)
+    }
+
+    /// Lets `remote` answer what comes from a port of the server. False when it has one already.
+    pub(crate) fn expect(&self, port: u16, remote: Remote) -> bool {
+        use std::collections::hash_map::Entry;
+        match notes(&self.notes).remotes.entry(port.into()) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(free) => {
+                free.insert(remote);
+                true
+            }
+        }
+    }
+
+    /// Ends what goes through a port of the server, and takes nothing more from it.
+    pub(crate) fn forget(&self, port: u16) {
+        let gone = notes(&self.notes).remotes.remove(&port.into());
+        drop(gone);
+    }
+
+    pub(crate) async fn listen_there(&self, port: u16) -> Result<(), Error> {
+        self.server().tcpip_forward(LISTEN, port.into()).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn stop_listening(&self, port: u16) -> Result<(), Error> {
+        let server = self.server();
+        Ok(server.cancel_tcpip_forward(LISTEN, port.into()).await?)
     }
 
     /// Opens the server's files.

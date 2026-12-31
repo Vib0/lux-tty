@@ -182,6 +182,10 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 let by_itself = then(t("Detect at every start"), move |s, _| s.toggle_look(id));
                 menu = menu.item(by_itself.icon(&icons::MONITOR).checked(host.look_at_start));
             }
+            if host.protocol == Protocol::Ssh {
+                let ports = move |s: &mut Window, tx: &mut Tx| s.show_host_ports(id, tx);
+                menu = menu.item(then(t("Forward ports…"), ports).icon(&icons::PORTS));
+            }
             let account = host.clone();
             let identity = move |s: &mut Window, tx: &mut Tx| {
                 s.show_safe(vec![account.clone()], tx);

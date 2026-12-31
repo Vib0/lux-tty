@@ -162,6 +162,8 @@ impl Preview {
             true => self.setup.warnings(&s.library, self.take.replace),
             false => Vec::new(),
         };
+        // First and never cut, so that a long file can't hide one.
+        let mut opens = Vec::new();
         for host in hosts {
             let name = host.title();
             if !host.start.is_empty() {
@@ -180,9 +182,17 @@ impl Preview {
                     guest
                 ));
             }
+            for p in &host.remote_ports {
+                opens.push(tf!(
+                    "{name}: remote port {port} leads to {target} from this computer",
+                    name,
+                    port = p.here,
+                    target = p.target()
+                ));
+            }
             if !host.ports.is_empty() {
                 let ports: Vec<String> = host.ports.iter().map(|p| p.here.to_string()).collect();
-                notes.push(tf!(
+                opens.push(tf!(
                     "{name}: opens port {ports} here",
                     name,
                     ports = ports.join(t(", "))
@@ -234,7 +244,8 @@ impl Preview {
         if more > 0 {
             notes.push(tf!("and {more} more", more));
         }
-        self.notes = notes.join("\n");
+        opens.append(&mut notes);
+        self.notes = opens.join("\n");
     }
 }
 

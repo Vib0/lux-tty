@@ -202,6 +202,23 @@ impl Window {
             words.push_str(&tf!(" Local ports opened on connect: {count}.", count));
         }
         section(t("Local ports opened on connect:"), ports);
+        let remotes = new.iter().flat_map(|host| {
+            let line = move |p: &Forward| {
+                tf!(
+                    "{host}: remote port {port} leads to {target} from this computer",
+                    host = title(host),
+                    port = p.here,
+                    target = p.target()
+                )
+            };
+            host.remote_ports.iter().map(line)
+        });
+        let remotes: Vec<String> = remotes.collect();
+        if !remotes.is_empty() {
+            let count = remotes.len();
+            words.push_str(&tf!(" Remote ports opened on connect: {count}.", count));
+        }
+        section(t("Remote ports opened on connect:"), remotes);
         let notes = new.iter().flat_map(|host| {
             let notes = host.import_notes.iter();
             notes.map(|note| format!("{}: {note}", title(host)))

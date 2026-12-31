@@ -175,6 +175,9 @@
 "file too large" = "文件太大"
 "{one} {two}" = "{one}{two}"
 "Local ports opened on connect:" = "连接时打开的本地端口："
+"Remote ports opened on connect:" = "连接时打开的远程端口："
+" Remote ports opened on connect: {count}." = "连接时打开的远程端口：{count} 个。"
+"{host}: remote port {port} leads to {target} from this computer" = "{host}：远程端口 {port} 从此计算机通往 {target}"
 " Previous content: {copy}." = "原内容：{copy}。"
 " Running programs and copies stop." = "正在运行的程序和复制任务将停止。"
 " Skipped, existing hosts would route through them: {names}." = "已跳过，否则现有主机会经由它们连接：{names}。"
@@ -674,12 +677,22 @@
 "{name} was not opened. {e}" = "未打开 {name}。{e}"
 
 # app/src/ports.rs
+"Add" = "添加"
+"8080 or db.example:5432" = "8080 或 db.example:5432"
+"Dynamic" = "动态"
+"Port on this computer, localhost only, to a target {server} can reach." = "此计算机上的端口（仅限 localhost），通往 {server} 可访问的目标。"
+"Port on {server} to a target this computer can reach." = "{server} 上的端口，通往此计算机可访问的目标。"
+"Port {here} already added" = "端口 {here} 已添加"
+"Remote" = "远程"
+"Remote forward to {place} failed. {e}" = "到 {place} 的远程转发失败。{e}"
+"Remote port" = "远程端口"
+"Remote port {here}" = "远程端口 {here}"
+"SOCKS proxy on this computer, localhost only, through {server}." = "此计算机上的 SOCKS 代理（仅限 localhost），经由 {server}。"
+"to {target} from this computer" = "从此计算机到 {target}"
 " Opened on every connection to {server}." = "每次连接到 {server} 时都会打开。"
-"8080, db.example:5432, or socks" = "8080、db.example:5432 或 socks"
 "Close this port" = "关闭此端口"
 "Connect to a host first" = "请先连接到一台主机"
 "Connect to a server first" = "请先连接到一台服务器"
-"Local forwards through {server}, this computer only." = "经由 {server} 的本地转发，仅限此计算机。"
 "Local port" = "本地端口"
 "Port in use" = "端口已被占用"
 "Port not permitted by the system" = "系统不允许使用此端口"
@@ -850,6 +863,7 @@
 "{name} is encrypted. Enter its export password." = "{name} 已加密。请输入导出时设置的密码。"
 "{name}: X11 forwarding" = "{name}：X11 转发"
 "{name}: opens port {ports} here" = "{name}：在此计算机上打开端口 {ports}"
+"{name}: remote port {port} leads to {target} from this computer" = "{name}：远程端口 {port} 从此计算机通往 {target}"
 "{name}: outdated encryption allowed" = "{name}：允许过时的加密算法"
 "{name}: startup command \"{start}\"" = "{name}：启动命令“{start}”"
 "{name}: startup command \"{start}\" in container {guest}" = "{name}：容器 {guest} 中的启动命令“{start}”"
@@ -1093,6 +1107,7 @@
 "Jump host {name} skipped: invalid value in the file" = "已跳过跳板机 {name}：文件中有无效的值"
 "Startup command must be one line" = "启动命令必须为一行"
 "Target required, e.g. 8080 or db.example:5432" = "需要目标，例如 8080 或 db.example:5432"
+"Remote forwards need a target, e.g. 8080 or db.example:5432" = "远程转发需要目标，例如 8080 或 db.example:5432"
 "The jump host {name} is not an SSH host" = "跳板机 {name} 不是 SSH 主机"
 "Use host:port, e.g. db.example:5432" = "请使用“主机:端口”，例如 db.example:5432"
 
@@ -1272,6 +1287,7 @@
 "{n} of {all} were not changed. {first}" = "{all} 项中有 {n} 项未更改。{first}"
 
 # ssh/src/forward.rs
+"Refused by the server: port in use, or forwarding not allowed" = "服务器已拒绝：端口已被占用，或不允许转发"
 "the server did not answer in time" = "服务器未及时响应"
 
 # ssh/src/knock.rs
