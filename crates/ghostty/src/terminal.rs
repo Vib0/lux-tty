@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use crate::input::{KeyPress, MouseEvent, MouseKind};
 use crate::screen::{
-    Attrs, Cursor, CursorShape, Fill, Found, Link, Mark, Pinned, Rgb, Row, Run, Screen, Scrollbar,
+    Attrs, Cursor, CursorShape, Fill, Found, Image, ImageLayer, ImagePixels, Link, Mark, Pinned,
+    Rgb, Row, Run, Screen, Scrollbar,
 };
 use crate::sys::{self, *};
 
@@ -15,6 +16,9 @@ const MATCHES: usize = 200_000;
 const SCROLLBACK_BYTES: usize = 24 << 20;
 /// Largest clipboard text a program may offer through OSC 52.
 const CLIPBOARD_BYTES: usize = 1 << 20;
+/// Kitty image storage limit: the 10 MB default is too small, as a single 1440p screenshot is
+/// about 15 MB.
+const KITTY_IMAGE_STORAGE: u64 = 64 << 20;
 /// Longest address a program may put behind text (OSC 8). Browsers take about as much.
 const LINK_BYTES: usize = 2048;
 
@@ -81,6 +85,16 @@ pub enum Select {
     Clear,
 }
 
+/// The terminal's current cell and pixel geometry, used to answer XTWINOPS and mode 2048
+/// size queries.
+#[derive(Clone, Copy, Default)]
+struct Geometry {
+    rows: u16,
+    columns: u16,
+    cell_width: u32,
+    cell_height: u32,
+}
+
 /// Filled by the engine's callbacks during `write`.
 #[derive(Default)]
 struct Effects {
@@ -88,6 +102,7 @@ struct Effects {
     events: Vec<Event>,
     title_changed: bool,
     directory_changed: bool,
+    geometry: Geometry,
 }
 
 /// A terminal emulator. Not `Send`: keep it on the thread that made it.
@@ -96,6 +111,13 @@ pub struct Terminal {
     render: GhosttyRenderState,
     rows: GhosttyRenderStateRowIterator,
     cells: GhosttyRenderStateRowCells,
+    images: GhosttyRenderStateImageIterator,
+    /// The last read placement list and its render-state generation; reuse the whole frame
+    /// when the generation is unchanged.
+    image_placements: Option<(u64, Arc<[Image]>)>,
+    /// Pixels decoded to RGBA and cached by `(image ID, content generation)`, reused across
+    /// placements and adjacent frames.
+    image_cache: HashMap<(u32, u64), Arc<ImagePixels>>,
     key_encoder: GhosttyKeyEncoder,
     key_event: GhosttyKeyEvent,
     mouse_encoder: GhosttyMouseEncoder,
@@ -162,6 +184,32 @@ unsafe extern "C" fn on_directory(_: GhosttyTerminal, user: *mut c_void) {
     unsafe { effects(user).directory_changed = true }
 }
 
+/// Answer XTWINOPS (CSI 14/16/18/19 t) and mode 2048 terminal size queries.
+unsafe extern "C" fn on_size(
+    _: GhosttyTerminal,
+    user: *mut c_void,
+    out: *mut GhosttySizeReportSize,
+) -> bool {
+    if out.is_null() || user.is_null() {
+        return false;
+    }
+    // SAFETY: `user` is the `Effects` registered by `Terminal::new`; geometry is a copied field.
+    let g = unsafe { (*user.cast::<Effects>()).geometry };
+    if g.rows == 0 || g.columns == 0 || g.cell_width == 0 || g.cell_height == 0 {
+        return false;
+    }
+    // SAFETY: the callback contract guarantees `out` points to a writable GhosttySizeReportSize.
+    unsafe {
+        *out = GhosttySizeReportSize {
+            rows: g.rows,
+            columns: g.columns,
+            cell_width: g.cell_width,
+            cell_height: g.cell_height,
+        };
+    }
+    true
+}
+
 unsafe extern "C" fn on_clipboard(
     _: GhosttyTerminal,
     user: *mut c_void,
@@ -225,12 +273,16 @@ fn stays_in_line(c: char) -> bool {
 
 impl Terminal {
     pub fn new(cols: u16, rows: u16, theme: &Theme) -> Option<Terminal> {
+        install_png_decoder();
         let (cols, rows) = (cols.max(2), rows.max(1));
         let mut t = Terminal {
             term: ptr::null_mut(),
             render: ptr::null_mut(),
             rows: ptr::null_mut(),
             cells: ptr::null_mut(),
+            images: ptr::null_mut(),
+            image_placements: None,
+            image_cache: HashMap::new(),
             key_encoder: ptr::null_mut(),
             key_event: ptr::null_mut(),
             mouse_encoder: ptr::null_mut(),
@@ -245,6 +297,12 @@ impl Terminal {
             cell: (8, 16),
             has_selection: false,
         };
+        t.effects.geometry = Geometry {
+            rows,
+            columns: cols,
+            cell_width: 8,
+            cell_height: 16,
+        };
         // SAFETY: each call writes one handle on success. On failure `t` drops, and `Drop` frees
         // only the handles that were made (every `free` accepts null).
         unsafe {
@@ -257,6 +315,10 @@ impl Terminal {
             check(ghostty_render_state_row_cells_new(
                 ptr::null(),
                 &mut t.cells,
+            ))?;
+            check(ghostty_render_state_image_iterator_new(
+                ptr::null(),
+                &mut t.images,
             ))?;
             check(ghostty_key_encoder_new(ptr::null(), &mut t.key_encoder))?;
             check(ghostty_key_event_new(ptr::null(), &mut t.key_event))?;
@@ -283,9 +345,21 @@ impl Terminal {
                 GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                 on_clipboard as *const c_void,
             );
+            t.set(GHOSTTY_TERMINAL_OPT_SIZE, on_size as *const c_void);
         }
         t.set_scrollback(SCROLLBACK_BYTES);
         t.set_theme(theme);
+        let limit: u64 = KITTY_IMAGE_STORAGE;
+        // SAFETY: the option reads a `uint64_t`, copied by the engine before returning.
+        unsafe {
+            t.set(
+                GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                (&raw const limit).cast(),
+            );
+        }
+        // The engine doesn't know the cell pixel size when newly created, so report defaults
+        // first; otherwise image placements have a pixel width of 0.
+        t.resize(cols, rows, 8, 16);
         Some(t)
     }
 
@@ -397,6 +471,12 @@ impl Terminal {
     pub fn resize(&mut self, cols: u16, rows: u16, cell_width: u32, cell_height: u32) {
         self.size = (cols.max(2), rows.max(1));
         self.cell = (cell_width.max(1), cell_height.max(1));
+        self.effects.geometry = Geometry {
+            rows: self.size.1,
+            columns: self.size.0,
+            cell_width: self.cell.0,
+            cell_height: self.cell.1,
+        };
         // SAFETY: plain values on a live terminal.
         unsafe {
             ghostty_terminal_resize(
@@ -669,6 +749,7 @@ impl Terminal {
             }
         }
         self.cache = cache;
+        let images = self.read_images();
 
         Screen {
             cols: self.size.0,
@@ -697,7 +778,203 @@ impl Terminal {
             },
             mouse: self.get(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING),
             alternate: self.is_alternate(),
+            images,
+            cell: self.cell,
         }
+    }
+
+    /// Read the Kitty image placements from the current render state and their decoded pixels.
+    ///
+    /// Pixels are cached by `(image ID, content generation)`; placements sharing the same image
+    /// reuse the same `Arc` instead of copying every frame. The whole placement list is cached by
+    /// render-state generation; when unchanged, the previous frame's result is reused directly
+    /// without iterating or querying FFI again.
+    fn read_images(&mut self) -> Arc<[Image]> {
+        let mut generation = 0u64;
+        // SAFETY: the render state was just updated; `generation` is the matching `uint64_t`.
+        let listed = unsafe {
+            ghostty_render_state_get(
+                self.render,
+                GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION,
+                (&raw mut generation).cast(),
+            )
+        } == GHOSTTY_SUCCESS;
+        if !listed {
+            return Arc::from([]);
+        }
+        if let Some((last, images)) = &self.image_placements
+            && *last == generation
+        {
+            return Arc::clone(images);
+        }
+
+        let mut graphics: GhosttyKittyGraphics = ptr::null_mut();
+        // SAFETY: the terminal is valid; unsupported Kitty graphics returns an error and leaves
+        // the pointer null.
+        unsafe {
+            ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,
+                (&raw mut graphics).cast(),
+            );
+        }
+        if graphics.is_null() {
+            self.image_cache.clear();
+            let images: Arc<[Image]> = Arc::from([]);
+            self.image_placements = Some((generation, Arc::clone(&images)));
+            return images;
+        }
+
+        let iterator = self.images;
+        let image_get = |key: GhosttyRenderStateImageData, out: *mut c_void| -> GhosttyResult {
+            // SAFETY: the iterator is currently on a placement, and `out` matches the key's type.
+            unsafe { ghostty_render_state_image_get(iterator, key, out) }
+        };
+        let mut images = Vec::new();
+        let mut cache: HashMap<(u32, u64), Arc<ImagePixels>> = HashMap::new();
+        // SAFETY: the render state was just updated; the image iterator was created by
+        // `Terminal::new` and stays valid until the next terminal mutation.
+        let iterated = unsafe {
+            ghostty_render_state_get(
+                self.render,
+                GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR,
+                (&raw mut self.images).cast(),
+            )
+        } == GHOSTTY_SUCCESS;
+        if iterated {
+            // SAFETY: the iterator was bound to the current render state by the call above.
+            while unsafe { ghostty_render_state_image_iterator_next(self.images) } {
+                let mut protocol: GhosttyImageProtocol = 0;
+                let mut id = 0u32;
+                let mut generation = 0u64;
+                let mut layer: GhosttyImageLayer = 0;
+                let mut z = 0i32;
+                let mut col = 0i32;
+                let mut row = 0i32;
+                let mut grid_cols = 0u32;
+                let mut grid_rows = 0u32;
+                let mut offset_x = 0u32;
+                let mut offset_y = 0u32;
+                let mut pixel_width = 0u32;
+                let mut pixel_height = 0u32;
+                let mut source_x = 0u32;
+                let mut source_y = 0u32;
+                let mut source_width = 0u32;
+                let mut source_height = 0u32;
+                let mut placement = 0u32;
+                let required = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_PROTOCOL,
+                    (&raw mut protocol).cast(),
+                ) == GHOSTTY_SUCCESS
+                    && protocol == GHOSTTY_IMAGE_PROTOCOL_KITTY
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID,
+                        (&raw mut id).cast(),
+                    ) == GHOSTTY_SUCCESS
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION,
+                        (&raw mut generation).cast(),
+                    ) == GHOSTTY_SUCCESS
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER,
+                        (&raw mut layer).cast(),
+                    ) == GHOSTTY_SUCCESS
+                    && image_get(GHOSTTY_RENDER_STATE_IMAGE_DATA_Z, (&raw mut z).cast())
+                        == GHOSTTY_SUCCESS
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL,
+                        (&raw mut col).cast(),
+                    ) == GHOSTTY_SUCCESS
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW,
+                        (&raw mut row).cast(),
+                    ) == GHOSTTY_SUCCESS
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_WIDTH,
+                        (&raw mut pixel_width).cast(),
+                    ) == GHOSTTY_SUCCESS
+                    && image_get(
+                        GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_HEIGHT,
+                        (&raw mut pixel_height).cast(),
+                    ) == GHOSTTY_SUCCESS;
+                if !required || pixel_width == 0 || pixel_height == 0 {
+                    continue;
+                }
+                // Optional fields: use 0 when missing in older versions; the app treats that as
+                // the full image.
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_GRID_COLS,
+                    (&raw mut grid_cols).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_GRID_ROWS,
+                    (&raw mut grid_rows).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_X,
+                    (&raw mut offset_x).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_Y,
+                    (&raw mut offset_y).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_X,
+                    (&raw mut source_x).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_Y,
+                    (&raw mut source_y).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_WIDTH,
+                    (&raw mut source_width).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT,
+                    (&raw mut source_height).cast(),
+                );
+                let _ = image_get(
+                    GHOSTTY_RENDER_STATE_IMAGE_DATA_KITTY_PLACEMENT_ID,
+                    (&raw mut placement).cast(),
+                );
+                let key = (id, generation);
+                let pixels = match cache
+                    .get(&key)
+                    .cloned()
+                    .or_else(|| self.image_cache.get(&key).cloned())
+                    .or_else(|| read_image_pixels(graphics, id))
+                {
+                    Some(pixels) => pixels,
+                    None => continue,
+                };
+                cache.insert(key, pixels.clone());
+                images.push(Image {
+                    id,
+                    placement,
+                    generation,
+                    layer: ImageLayer::from_raw(layer),
+                    z,
+                    col,
+                    row,
+                    grid_cols,
+                    grid_rows,
+                    offset_x,
+                    offset_y,
+                    pixel_width,
+                    pixel_height,
+                    source_x,
+                    source_y,
+                    source_width,
+                    source_height,
+                    pixels,
+                });
+            }
+        }
+        let images: Arc<[Image]> = images.into();
+        self.image_cache = cache;
+        self.image_placements = Some((generation, Arc::clone(&images)));
+        images
     }
 
     /// Reads the row the iterator is on.
@@ -833,16 +1110,22 @@ impl Terminal {
             }
         }
 
+        let len = if text.len <= buf.len() { text.len } else { 0 };
+        let raw_text = std::str::from_utf8(&buf[..len]).unwrap_or("");
+        // Kitty's Unicode placeholder U+10EEEE only positions virtual images; it must not be
+        // drawn as tofu text, nor leave text decorations such as underline/strikethrough over
+        // the image.
+        let placeholder = raw_text.starts_with('\u{10EEEE}');
         let attrs = Attrs {
             bold: style.flags & STYLE_BOLD != 0,
             italic: style.flags & STYLE_ITALIC != 0,
-            underline: style.flags & STYLE_UNDERLINE_MASK != 0,
-            strike: style.flags & STYLE_STRIKE != 0,
+            underline: !placeholder && style.flags & STYLE_UNDERLINE_MASK != 0,
+            strike: !placeholder && style.flags & STYLE_STRIKE != 0,
         };
-        let len = if text.len <= buf.len() { text.len } else { 0 };
-        let text = match std::str::from_utf8(&buf[..len]) {
-            Ok(text) if style.flags & STYLE_INVISIBLE == 0 => text,
-            _ => "",
+        let text = if !placeholder && style.flags & STYLE_INVISIBLE == 0 {
+            raw_text
+        } else {
+            ""
         };
         let mut chars = text.chars();
         match (chars.next(), chars.next()) {
@@ -1106,6 +1389,215 @@ impl Terminal {
     }
 }
 
+/// Register the PNG decoder callback with the engine. The engine's PNG support is injected at
+/// runtime and must be installed before any thread uses the engine; all terminals are created
+/// through `Terminal::new`, and `Once` ensures this happens only once.
+fn install_png_decoder() {
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        // This option takes the function pointer value itself (writing `&func` in C also yields
+        // the function address), not the variable's address.
+        let decoder: *const c_void = decode_png as *const c_void;
+        // SAFETY: no thread has used the engine yet; the callback address passed in is valid.
+        let _ = unsafe { ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, decoder) };
+    });
+}
+
+/// Decode the PNG received by the engine to RGBA8, allocating the pixel buffer directly with
+/// the allocator provided by the engine.
+unsafe extern "C" fn decode_png(
+    _userdata: *mut c_void,
+    allocator: *const GhosttyAllocator,
+    data: *const u8,
+    data_len: usize,
+    out: *mut GhosttySysImage,
+) -> bool {
+    if data.is_null() || data_len == 0 || out.is_null() {
+        return false;
+    }
+    // SAFETY: during the callback the engine guarantees `data` points to `data_len` bytes of PNG
+    // data.
+    let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let Ok(mut reader) = decoder.read_info() else {
+        return false;
+    };
+    let (width, height) = {
+        let info = reader.info();
+        (info.width, info.height)
+    };
+    let Some(count) = u64::from(width).checked_mul(u64::from(height)) else {
+        return false;
+    };
+    let Some(len) = count.checked_mul(4).and_then(|n| usize::try_from(n).ok()) else {
+        return false;
+    };
+    if width == 0 || height == 0 || len == 0 || len > isize::MAX as usize {
+        return false;
+    }
+    // SAFETY: allocated with the engine-provided allocator; the size matches the final
+    // `data_len`; return null on failure.
+    let buf = unsafe { ghostty_alloc(allocator, len) };
+    if buf.is_null() {
+        return false;
+    }
+    // SAFETY: `ghostty_alloc` returns uninitialized memory; zero the whole buffer before creating
+    // `&mut [u8]`, satisfying the slice's initialization precondition and ensuring the buffer is
+    // initialized when RGB/grayscale data is written at the front and expanded backward.
+    let pixels = unsafe {
+        std::ptr::write_bytes(buf, 0, len);
+        std::slice::from_raw_parts_mut(buf, len)
+    };
+    let frame = match reader.next_frame(pixels) {
+        Ok(frame) => frame,
+        Err(_) => {
+            // SAFETY: `buf` was allocated by the same allocator and has not been handed to the
+            // engine.
+            unsafe { ghostty_free(allocator, buf, len) };
+            return false;
+        }
+    };
+    let count = count as usize;
+    let written = frame.buffer_size();
+    let fits =
+        frame.bit_depth == png::BitDepth::Eight && frame.width == width && frame.height == height;
+    if !fits {
+        // SAFETY: same as above.
+        unsafe { ghostty_free(allocator, buf, len) };
+        return false;
+    }
+    let converted = match frame.color_type {
+        png::ColorType::Rgba => written == len,
+        png::ColorType::Rgb if written == count * 3 => {
+            for i in (0..count).rev() {
+                let (s, d) = (i * 3, i * 4);
+                let (r, g, b) = (pixels[s], pixels[s + 1], pixels[s + 2]);
+                pixels[d..d + 4].copy_from_slice(&[r, g, b, 0xff]);
+            }
+            true
+        }
+        png::ColorType::GrayscaleAlpha if written == count * 2 => {
+            for i in (0..count).rev() {
+                let (s, d) = (i * 2, i * 4);
+                let (v, a) = (pixels[s], pixels[s + 1]);
+                pixels[d..d + 4].copy_from_slice(&[v, v, v, a]);
+            }
+            true
+        }
+        png::ColorType::Grayscale if written == count => {
+            for i in (0..count).rev() {
+                let v = pixels[i];
+                let d = i * 4;
+                pixels[d..d + 4].copy_from_slice(&[v, v, v, 0xff]);
+            }
+            true
+        }
+        _ => false,
+    };
+    if !converted {
+        // SAFETY: same as above.
+        unsafe { ghostty_free(allocator, buf, len) };
+        return false;
+    }
+    // SAFETY: `out` is provided by the engine and writable during the call; hand the buffer to
+    // the engine.
+    unsafe {
+        *out = GhosttySysImage {
+            width,
+            height,
+            data: buf,
+            data_len: len,
+        };
+    }
+    true
+}
+
+/// Read one image's pixels from Kitty graphics storage and convert them to RGBA with straight
+/// alpha.
+fn read_image_pixels(graphics: GhosttyKittyGraphics, id: u32) -> Option<Arc<ImagePixels>> {
+    // SAFETY: `graphics` is the terminal's current image storage handle; the returned image
+    // handle stays valid until the next terminal mutation.
+    let image = unsafe { ghostty_kitty_graphics_image(graphics, id) };
+    if image.is_null() {
+        return None;
+    }
+    let get = |key: GhosttyKittyGraphicsImageData, out: *mut c_void| -> GhosttyResult {
+        // SAFETY: the image handle is valid, and `out` matches the key's type.
+        unsafe { ghostty_kitty_graphics_image_get(image, key, out) }
+    };
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut format: GhosttyKittyImageFormat = GHOSTTY_KITTY_IMAGE_FORMAT_RGBA;
+    let mut pixels = GhosttyString::default();
+    if get(
+        GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH,
+        (&raw mut width).cast(),
+    ) != GHOSTTY_SUCCESS
+        || get(
+            GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT,
+            (&raw mut height).cast(),
+        ) != GHOSTTY_SUCCESS
+        || get(
+            GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT,
+            (&raw mut format).cast(),
+        ) != GHOSTTY_SUCCESS
+        || get(
+            GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
+            (&raw mut pixels).cast(),
+        ) != GHOSTTY_SUCCESS
+    {
+        return None;
+    }
+    if width == 0 || height == 0 || pixels.ptr.is_null() || pixels.len == 0 {
+        return None;
+    }
+    // SAFETY: PIXELS returns a library-owned buffer readable until the next terminal mutation.
+    let bytes = unsafe { std::slice::from_raw_parts(pixels.ptr, pixels.len) };
+    let rgba = to_rgba(format, bytes, width, height)?;
+    Some(Arc::new(ImagePixels {
+        width,
+        height,
+        rgba,
+    }))
+}
+
+/// Convert the decoded pixel formats supported by Kitty into RGBA.
+fn to_rgba(
+    format: GhosttyKittyImageFormat,
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<Arc<[u8]>> {
+    let count = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
+    let fits = |per: usize| count.checked_mul(per) == Some(bytes.len());
+    match format {
+        GHOSTTY_KITTY_IMAGE_FORMAT_RGBA if fits(4) => Some(Arc::from(bytes)),
+        GHOSTTY_KITTY_IMAGE_FORMAT_RGB if fits(3) => {
+            let mut out = Vec::with_capacity(count.checked_mul(4)?);
+            for px in bytes.as_chunks::<3>().0 {
+                out.extend_from_slice(&[px[0], px[1], px[2], 0xff]);
+            }
+            Some(out.into())
+        }
+        GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA if fits(2) => {
+            let mut out = Vec::with_capacity(count.checked_mul(4)?);
+            for px in bytes.as_chunks::<2>().0 {
+                out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+            Some(out.into())
+        }
+        GHOSTTY_KITTY_IMAGE_FORMAT_GRAY if fits(1) => {
+            let mut out = Vec::with_capacity(count.checked_mul(4)?);
+            for &value in bytes {
+                out.extend_from_slice(&[value, value, value, 0xff]);
+            }
+            Some(out.into())
+        }
+        _ => None,
+    }
+}
+
 fn no_selection() -> GhosttySelection {
     let none = GhosttyGridRef {
         node: ptr::null_mut(),
@@ -1143,8 +1635,35 @@ impl Drop for Terminal {
             sys::ghostty_key_encoder_free(self.key_encoder);
             sys::ghostty_render_state_row_cells_free(self.cells);
             sys::ghostty_render_state_row_iterator_free(self.rows);
+            sys::ghostty_render_state_image_iterator_free(self.images);
             sys::ghostty_render_state_free(self.render);
             sys::ghostty_terminal_free(self.term);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixel_formats_become_rgba() {
+        assert_eq!(
+            to_rgba(GHOSTTY_KITTY_IMAGE_FORMAT_RGBA, &[1, 2, 3, 4], 1, 1).as_deref(),
+            Some(&[1, 2, 3, 4][..])
+        );
+        assert_eq!(
+            to_rgba(GHOSTTY_KITTY_IMAGE_FORMAT_RGB, &[1, 2, 3], 1, 1).as_deref(),
+            Some(&[1, 2, 3, 255][..])
+        );
+        assert_eq!(
+            to_rgba(GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA, &[9, 8], 1, 1).as_deref(),
+            Some(&[9, 9, 9, 8][..])
+        );
+        assert_eq!(
+            to_rgba(GHOSTTY_KITTY_IMAGE_FORMAT_GRAY, &[7], 1, 1).as_deref(),
+            Some(&[7, 7, 7, 255][..])
+        );
+        assert_eq!(to_rgba(GHOSTTY_KITTY_IMAGE_FORMAT_RGB, &[1, 2], 1, 1), None);
     }
 }

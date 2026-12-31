@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Color, GridRow, Key, KeyEvent, Shape, Span, TextStyle};
+use rune::{Color, GridRow, Key, KeyEvent, Pixels, Shape, Span, TextStyle};
 use tty_core::{contrast, luminance, mix};
-use tty_ghostty::{self as engine, Attrs, KeyPress, Pinned, Rgb, Row, Screen};
+use tty_ghostty::{self as engine, Attrs, Image, ImageLayer, KeyPress, Pinned, Rgb, Row, Screen};
 
 use crate::boxes;
 
@@ -53,40 +53,130 @@ pub struct Paint {
     pub current: Color,
 }
 
+#[derive(Clone)]
+struct DrawnRow {
+    _row: Arc<Row>,
+    shown: Rc<GridRow>,
+    background: Option<Rc<GridRow>>,
+}
+
 /// The drawn rows of a screen. A row that did not change keeps its shaped text.
 #[derive(Default)]
 pub struct Rows {
-    made: HashMap<*const Row, (Arc<Row>, Rc<GridRow>)>,
+    /// Whether cell background fills were separated into `backgrounds` so `BelowText` images
+    /// can be composited between cell backgrounds and text glyphs.
+    split_backgrounds: bool,
+    made: HashMap<*const Row, DrawnRow>,
     pub shown: Vec<Rc<GridRow>>,
+    pub backgrounds: Vec<Rc<GridRow>>,
 }
 
 impl Rows {
     pub fn update(&mut self, screen: &Screen, cell: Cell, paint: Paint) {
         let light = luminance(number(screen.bg)) > luminance(number(screen.fg));
         let ground = light.then_some(screen.bg);
-        let mut old = std::mem::take(&mut self.made);
-        self.shown = screen
-            .rows
+        let split = screen
+            .images
             .iter()
-            .map(|row| {
-                let key = Arc::as_ptr(row);
-                let made = old.remove(&key).or_else(|| self.made.get(&key).cloned());
-                let made = made.unwrap_or_else(|| {
-                    (
-                        row.clone(),
-                        Rc::new(draw(row, color(screen.fg), ground, cell, paint)),
-                    )
-                });
-                let shown = made.1.clone();
-                self.made.insert(key, made);
-                shown
-            })
-            .collect();
+            .any(|image| image.layer == ImageLayer::BelowText);
+        if self.split_backgrounds != split {
+            self.made.clear();
+            self.split_backgrounds = split;
+        }
+        let mut old = std::mem::take(&mut self.made);
+        self.shown.clear();
+        self.backgrounds.clear();
+        self.shown.reserve(screen.rows.len());
+        if split {
+            self.backgrounds.reserve(screen.rows.len());
+        }
+        for row in &screen.rows {
+            let key = Arc::as_ptr(row);
+            let made = old.remove(&key).or_else(|| self.made.get(&key).cloned());
+            let made = made.unwrap_or_else(|| DrawnRow {
+                _row: row.clone(),
+                shown: Rc::new(draw(row, color(screen.fg), ground, cell, paint, !split)),
+                background: split.then(|| Rc::new(draw_backgrounds(row, cell))),
+            });
+            self.shown.push(made.shown.clone());
+            if let Some(bg) = &made.background {
+                self.backgrounds.push(bg.clone());
+            }
+            self.made.insert(key, made);
+        }
     }
 
     /// Forgets the drawn rows, for another font size or other colours.
     pub fn clear(&mut self) {
         self.made.clear();
+        self.backgrounds.clear();
+        self.split_backgrounds = false;
+    }
+}
+
+/// A terminal inline image ready to draw: engine placement data plus Rune's pixel handle.
+pub struct ShownImage {
+    pub image: Image,
+    pub pixels: Pixels,
+}
+
+/// Inline images (Kitty graphics) to draw on the current screen, in draw order.
+#[derive(Default)]
+pub struct Images {
+    /// The last processed terminal image list; the same `Arc` means the terminal side is unchanged.
+    source: Option<Arc<[Image]>>,
+    /// Textures cached by `(image ID, content generation)`, reused across adjacent frames and
+    /// multiple placements of the same image.
+    made: HashMap<(u32, u64), Pixels>,
+    pub shown: Vec<ShownImage>,
+}
+
+impl Images {
+    /// Drop cached textures and the draw list.
+    pub fn clear(&mut self) {
+        self.source = None;
+        self.made.clear();
+        self.shown.clear();
+    }
+
+    /// Update the cache from the latest screen. Stable sort by layer, then z; within a layer,
+    /// preserve the engine's order.
+    pub fn update(&mut self, screen: &Screen) {
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, &screen.images))
+        {
+            return;
+        }
+        self.source = Some(Arc::clone(&screen.images));
+        let mut made: HashMap<(u32, u64), Pixels> = HashMap::with_capacity(screen.images.len());
+        let mut shown = Vec::with_capacity(screen.images.len());
+        for image in screen.images.iter() {
+            let (w, h) = (image.pixels.width, image.pixels.height);
+            let expected = u64::from(w)
+                .checked_mul(u64::from(h))
+                .and_then(|n| n.checked_mul(4))
+                .and_then(|n| usize::try_from(n).ok());
+            if w == 0 || h == 0 || expected != Some(image.pixels.rgba.len()) {
+                continue;
+            }
+            let key = (image.id, image.generation);
+            let pixels = match made.get(&key).or_else(|| self.made.get(&key)).cloned() {
+                // Share the same RGBA buffer with the terminal side so Rune does not copy the
+                // whole image on upload.
+                None => Pixels::from_shared(w, h, Arc::clone(&image.pixels.rgba)),
+                Some(pixels) => pixels,
+            };
+            made.insert(key, pixels.clone());
+            shown.push(ShownImage {
+                image: image.clone(),
+                pixels,
+            });
+        }
+        shown.sort_by_key(|placed| (placed.image.layer.order(), placed.image.z));
+        self.made = made;
+        self.shown = shown;
     }
 }
 
@@ -110,8 +200,25 @@ fn legible(ink: Rgb, ground: Option<Rgb>) -> Rgb {
         .map_or(ink, Rgb::hex)
 }
 
+/// Draws only the explicit cell background fills of `row`, for compositing beneath `BelowText`
+/// images.
+fn draw_backgrounds(row: &Row, cell: Cell) -> GridRow {
+    let mut out = GridRow::new(String::new(), Vec::new(), cell.style);
+    for fill in &row.fills {
+        out = out.fill(fill.start, fill.end, color(fill.color));
+    }
+    out
+}
+
 /// `ground` is the background to keep text legible on, where it has no other of its own.
-fn draw(row: &Row, fg: Color, ground: Option<Rgb>, cell: Cell, paint: Paint) -> GridRow {
+fn draw(
+    row: &Row,
+    fg: Color,
+    ground: Option<Rgb>,
+    cell: Cell,
+    paint: Paint,
+    include_fills: bool,
+) -> GridRow {
     let ink_at = |col: u16, ink: Rgb| {
         let filled = row.fills.iter().any(|f| (f.start..f.end).contains(&col));
         color(legible(ink, ground.filter(|_| !filled)))
@@ -193,8 +300,10 @@ fn draw(row: &Row, fg: Color, ground: Option<Rgb>, cell: Cell, paint: Paint) -> 
         .byte_order(true)
         .wraps(row.wraps)
         .shape(lines);
-    for fill in &row.fills {
-        out = out.fill(fill.start, fill.end, color(fill.color));
+    if include_fills {
+        for fill in &row.fills {
+            out = out.fill(fill.start, fill.end, color(fill.color));
+        }
     }
     if let Some((start, end)) = row.selection {
         out = out.fill(start, end, paint.selection);
@@ -340,6 +449,120 @@ pub fn cell(font_size: f32, scale: f32, fonts: u64, name: &str) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tty_ghostty::ImagePixels;
+
+    fn pictured(id: u32, layer: ImageLayer, z: i32) -> Image {
+        Image {
+            id,
+            placement: 0,
+            generation: 1,
+            layer,
+            z,
+            col: 0,
+            row: 0,
+            grid_cols: 1,
+            grid_rows: 1,
+            offset_x: 0,
+            offset_y: 0,
+            pixel_width: 1,
+            pixel_height: 1,
+            source_x: 0,
+            source_y: 0,
+            source_width: 1,
+            source_height: 1,
+            pixels: Arc::new(ImagePixels {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 0, 0, 255].into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn images_sort_by_layer_and_z_and_skip_empty_ones() {
+        let screen = Screen {
+            images: vec![
+                pictured(1, ImageLayer::AboveText, 0),
+                pictured(2, ImageLayer::BelowText, 5),
+                pictured(3, ImageLayer::BelowText, -2),
+                pictured(4, ImageLayer::BelowBackground, 0),
+                pictured(5, ImageLayer::AboveText, -9),
+                Image {
+                    pixels: Arc::new(ImagePixels {
+                        width: 0,
+                        height: 0,
+                        rgba: Vec::new().into(),
+                    }),
+                    ..pictured(6, ImageLayer::AboveText, 0)
+                },
+            ]
+            .into(),
+            ..Screen::default()
+        };
+        let mut images = Images::default();
+        images.update(&screen);
+        let ids: Vec<u32> = images.shown.iter().map(|s| s.image.id).collect();
+        assert_eq!(ids, [4, 3, 2, 5, 1]);
+        images.clear();
+        assert!(images.shown.is_empty());
+        assert!(images.source.is_none());
+        images.update(&screen);
+        assert_eq!(images.shown.len(), 5);
+    }
+
+    #[test]
+    fn rows_split_and_merge_backgrounds_when_below_text_toggles() {
+        let row = Arc::new(Row {
+            text: "ab".into(),
+            fills: vec![tty_ghostty::Fill {
+                start: 0,
+                end: 2,
+                color: Rgb(0, 0, 255),
+            }],
+            ..Row::default()
+        });
+        let cell = Cell {
+            w: 10.0,
+            h: 20.0,
+            px: 1.0,
+            style: TextStyle::new(14.0, 400.0),
+        };
+        let paint = Paint {
+            selection: Color::srgb_u8(0, 128, 255),
+            found: Color::srgb_u8(255, 255, 0),
+            current: Color::srgb_u8(255, 128, 0),
+        };
+        let mut screen = Screen {
+            cols: 2,
+            rows: vec![row.clone()],
+            ..Screen::default()
+        };
+        let mut rows = Rows::default();
+        rows.update(&screen, cell, paint);
+        assert!(rows.backgrounds.is_empty());
+        let first_shown = Rc::clone(&rows.shown[0]);
+
+        screen.images = Arc::from([pictured(1, ImageLayer::BelowText, -1)]);
+        rows.update(&screen, cell, paint);
+        assert_eq!(rows.backgrounds.len(), 1);
+        assert!(
+            !Rc::ptr_eq(&first_shown, &rows.shown[0]),
+            "cached row with baked fills must be rebuilt when splitting backgrounds"
+        );
+        let split_shown = Rc::clone(&rows.shown[0]);
+        let split_bg = Rc::clone(&rows.backgrounds[0]);
+        rows.update(&screen, cell, paint);
+        assert!(Rc::ptr_eq(&split_shown, &rows.shown[0]));
+        assert!(Rc::ptr_eq(&split_bg, &rows.backgrounds[0]));
+
+        screen.images = Arc::from([]);
+        rows.update(&screen, cell, paint);
+        assert!(rows.backgrounds.is_empty());
+        assert!(
+            !Rc::ptr_eq(&split_shown, &rows.shown[0]),
+            "cached row without fills must be rebuilt when merging backgrounds back"
+        );
+    }
 
     #[test]
     fn columns_are_as_wide_as_the_text_from_the_first_picture() {

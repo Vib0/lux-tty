@@ -4,12 +4,14 @@ use std::time::Duration;
 use tty_lang::{t, tf};
 
 use rune::{
-    Color, Cursor, Drag, El, Key, KeyEvent, Phase, PointerButton, PointerPress, Tx, WheelEvent,
-    col, el, grid, icon, row, text,
+    Color, Cursor, Drag, El, Key, KeyEvent, Phase, PixelsWrap, PointerButton, PointerPress, Tx,
+    WheelEvent, col, el, grid, icon, row, text,
 };
 use rune_kit::{Button, ButtonVariant};
 use tty_core::HostId;
-use tty_ghostty::{CursorShape, MouseButton, MouseEvent, MouseKind, Point, Screen, Scroll, Select};
+use tty_ghostty::{
+    CursorShape, ImageLayer, MouseButton, MouseEvent, MouseKind, Point, Screen, Scroll, Select,
+};
 use tty_session::Session;
 
 use crate::actions::Action;
@@ -340,15 +342,9 @@ fn terminal(
         })
     };
     if let Some(screen) = &pane.screen {
-        let shown = grid(screen.cols, cell.w, cell.h, pane.rows.shown.clone())
-            .absolute(TERM_PAD, TERM_PAD)
-            .color(term::color(screen.fg));
-        let shown = match screen.cursor {
-            Some(at) => shown.grid_caret(at.col, at.row),
-            None => shown,
-        };
+        let viewport = terminal_viewport(&pane.rows, &pane.images, screen, cell);
         base = base
-            .child(shown)
+            .child(viewport)
             .children(caret(screen, pane, cell, focused, typed));
         if s.typing == Some(id) && pane.is_live() {
             base = base.children(input_method(l, screen, pane, cell));
@@ -362,6 +358,154 @@ fn terminal(
         base = base.children(crate::find::bar(l, id, pane));
     }
     base
+}
+
+/// A single image placement's position (in points) in the terminal viewport and the full
+/// source image mapped into element coordinates.
+/// `rect` may extend past the element bounds, showing only the region selected by `source_*`.
+pub(crate) struct PictureBox {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub rect: [f32; 4],
+}
+
+/// Convert the engine's pixel geometry into Rune point layout and a source crop rectangle.
+fn picture_box(
+    image: &tty_ghostty::Image,
+    cell: term::Cell,
+    cell_px: (u32, u32),
+) -> Option<PictureBox> {
+    let (cell_px_w, cell_px_h) = cell_px;
+    if cell_px_w == 0 || cell_px_h == 0 {
+        return None;
+    }
+    let sx = cell.w / cell_px_w as f32;
+    let sy = cell.h / cell_px_h as f32;
+    if !sx.is_finite() || !sy.is_finite() || sx <= 0.0 || sy <= 0.0 {
+        return None;
+    }
+    let w = image.pixel_width as f32 * sx;
+    let h = image.pixel_height as f32 * sy;
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return None;
+    }
+    let x = image.col as f32 * cell.w + image.offset_x as f32 * sx;
+    let y = image.row as f32 * cell.h + image.offset_y as f32 * sy;
+    let source = &image.pixels;
+    if source.width == 0 || source.height == 0 {
+        return None;
+    }
+    // A width/height of 0 means the full image, clamped to the range remaining after
+    // `source_x`/`source_y`, so malformed data with `PixelsWrap::Extend` cannot stretch
+    // edge pixels beyond the element.
+    let sw = match image.source_width == 0 {
+        true => source.width,
+        false => image.source_width,
+    };
+    let sh = match image.source_height == 0 {
+        true => source.height,
+        false => image.source_height,
+    };
+    let sw = sw.min(source.width.saturating_sub(image.source_x));
+    let sh = sh.min(source.height.saturating_sub(image.source_y));
+    if sw == 0 || sh == 0 {
+        return None;
+    }
+    // Map the full source image into the target coordinate system: `source_*` selects the
+    // visible part of the element, `pixels_wrap` clips anything outside it, and the GPU
+    // handles scaling.
+    let kx = w / sw as f32;
+    let ky = h / sh as f32;
+    let rect = [
+        -(image.source_x as f32) * kx,
+        -(image.source_y as f32) * ky,
+        source.width as f32 * kx,
+        source.height as f32 * ky,
+    ];
+    if !(kx.is_finite() && ky.is_finite() && rect.iter().all(|v| v.is_finite())) {
+        return None;
+    }
+    Some(PictureBox { x, y, w, h, rect })
+}
+
+/// Composite the terminal grid and inline images inside a viewport-clipped container in
+/// Kitty layer order: `BelowBackground → cell background → BelowText → text → AboveText`.
+fn terminal_viewport(
+    rows: &term::Rows,
+    images: &term::Images,
+    screen: &Screen,
+    cell: term::Cell,
+) -> El {
+    let shown = grid(screen.cols, cell.w, cell.h, rows.shown.clone())
+        .key("term-text")
+        .absolute(0.0, 0.0)
+        .color(term::color(screen.fg));
+    let shown = match screen.cursor {
+        Some(at) => shown.grid_caret(at.col, at.row),
+        None => shown,
+    };
+    // Image placements may partly scroll out of the viewport (negative rows/columns) or
+    // extend past the grid, so put the grid contents in a clipping container the same size
+    // as the terminal area to avoid drawing over TERM_PAD margins and adjacent UI.
+    let mut viewport = el()
+        .key("term-viewport")
+        .absolute(TERM_PAD, TERM_PAD)
+        .size(
+            f32::from(screen.cols) * cell.w,
+            screen.rows.len() as f32 * cell.h,
+        )
+        .clip_rounded(0.0)
+        .children(pictures(images, screen, cell, ImageLayer::BelowBackground));
+    if !rows.backgrounds.is_empty() {
+        viewport = viewport.child(
+            grid(screen.cols, cell.w, cell.h, rows.backgrounds.clone())
+                .key("term-backgrounds")
+                .absolute(0.0, 0.0)
+                .inert(),
+        );
+    }
+    viewport
+        .children(pictures(images, screen, cell, ImageLayer::BelowText))
+        .child(shown)
+        .children(pictures(images, screen, cell, ImageLayer::AboveText))
+}
+
+/// Draw inline images (Kitty graphics) in the terminal, selecting only placements in `layer`.
+fn pictures(
+    images: &term::Images,
+    screen: &Screen,
+    cell: term::Cell,
+    layer: ImageLayer,
+) -> Vec<El> {
+    images
+        .shown
+        .iter()
+        .enumerate()
+        .filter_map(|(at, placed)| {
+            let image = &placed.image;
+            if image.layer != layer {
+                return None;
+            }
+            let place = picture_box(image, cell, screen.cell)?;
+            Some(
+                el().key(format!(
+                    "term-image-{at}-{}-{}-{}-{}-{}-{}",
+                    image.id,
+                    image.placement,
+                    image.col,
+                    image.row,
+                    image.z,
+                    image.layer.order()
+                ))
+                .absolute(place.x, place.y)
+                .size(place.w, place.h)
+                .inert()
+                .pixels_wrap(&placed.pixels, place.rect, PixelsWrap::Extend),
+            )
+        })
+        .collect()
 }
 
 /// Says over what a pane shows how its program is doing, when it is not running.
@@ -1072,5 +1216,340 @@ impl Window {
                 s.pull_on(id);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tty_ghostty::{Image, ImagePixels};
+
+    fn cell() -> term::Cell {
+        term::Cell {
+            w: 10.0,
+            h: 20.0,
+            px: 1.0,
+            style: rune::TextStyle::new(14.0, 400.0),
+        }
+    }
+
+    fn image() -> Image {
+        Image {
+            id: 1,
+            placement: 1,
+            generation: 1,
+            layer: ImageLayer::AboveText,
+            z: 0,
+            col: 0,
+            row: 0,
+            grid_cols: 1,
+            grid_rows: 1,
+            offset_x: 0,
+            offset_y: 0,
+            pixel_width: 44,
+            pixel_height: 40,
+            source_x: 0,
+            source_y: 0,
+            source_width: 2,
+            source_height: 2,
+            pixels: Arc::new(ImagePixels {
+                width: 2,
+                height: 2,
+                rgba: vec![0; 16].into(),
+            }),
+        }
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn picture_box_maps_cells_offsets_and_pixels() {
+        let mut img = image();
+        (img.col, img.row) = (3, 2);
+        img.offset_x = 11;
+        let place = picture_box(&img, cell(), (11, 20)).expect("has geometry");
+        assert!(near(place.x, 40.0), "x={}", place.x);
+        assert!(near(place.y, 40.0), "y={}", place.y);
+        assert!(near(place.w, 40.0), "w={}", place.w);
+        assert!(near(place.h, 40.0), "h={}", place.h);
+        assert!(
+            place
+                .rect
+                .iter()
+                .zip([0.0, 0.0, 40.0, 40.0])
+                .all(|(&a, b)| near(a, b)),
+            "{:?}",
+            place.rect
+        );
+    }
+
+    #[test]
+    fn picture_box_crops_the_source_rectangle() {
+        let mut img = image();
+        (img.source_x, img.source_y) = (1, 1);
+        (img.source_width, img.source_height) = (1, 1);
+        img.pixel_width = 40;
+        img.pixel_height = 40;
+        let place = picture_box(&img, cell(), (10, 20)).expect("has geometry");
+        assert!(near(place.w, 40.0) && near(place.h, 40.0));
+        assert!(
+            place
+                .rect
+                .iter()
+                .zip([-40.0, -40.0, 80.0, 80.0])
+                .all(|(&a, b)| near(a, b)),
+            "{:?}",
+            place.rect
+        );
+    }
+
+    #[test]
+    fn picture_box_falls_back_to_the_whole_source() {
+        let mut img = image();
+        (img.source_width, img.source_height) = (0, 0);
+        img.pixel_width = 40;
+        img.pixel_height = 40;
+        let place = picture_box(&img, cell(), (10, 20)).expect("has geometry");
+        assert!(
+            place
+                .rect
+                .iter()
+                .zip([0.0, 0.0, 40.0, 40.0])
+                .all(|(&a, b)| near(a, b)),
+            "{:?}",
+            place.rect
+        );
+    }
+
+    #[test]
+    fn picture_box_rejects_missing_geometry() {
+        let img = image();
+        assert!(picture_box(&img, cell(), (0, 0)).is_none());
+        let mut no_pixels = img.clone();
+        no_pixels.pixel_width = 0;
+        assert!(picture_box(&no_pixels, cell(), (11, 20)).is_none());
+        let mut empty = img;
+        empty.pixels = Arc::new(ImagePixels {
+            width: 0,
+            height: 0,
+            rgba: Vec::new().into(),
+        });
+        assert!(picture_box(&empty, cell(), (11, 20)).is_none());
+    }
+
+    #[test]
+    fn picture_box_zero_source_size_starts_after_source_offset() {
+        let mut img = image();
+        (img.source_x, img.source_y) = (1, 1);
+        (img.source_width, img.source_height) = (0, 0);
+        img.pixel_width = 40;
+        img.pixel_height = 40;
+        let place = picture_box(&img, cell(), (10, 20)).expect("has geometry");
+        assert!(
+            place
+                .rect
+                .iter()
+                .zip([-40.0, -40.0, 80.0, 80.0])
+                .all(|(&a, b)| near(a, b)),
+            "{:?}",
+            place.rect
+        );
+    }
+
+    #[test]
+    fn picture_box_clamps_the_source_rectangle() {
+        let mut img = image();
+        (img.source_x, img.source_width) = (1, 9);
+        (img.source_y, img.source_height) = (1, 9);
+        img.pixel_width = 40;
+        img.pixel_height = 40;
+        let place = picture_box(&img, cell(), (10, 20)).expect("has geometry");
+        assert!(
+            place
+                .rect
+                .iter()
+                .zip([-40.0, -40.0, 80.0, 80.0])
+                .all(|(&a, b)| near(a, b)),
+            "{:?}",
+            place.rect
+        );
+        let mut outside = img;
+        outside.source_x = 2;
+        assert!(picture_box(&outside, cell(), (10, 20)).is_none());
+    }
+
+    #[test]
+    fn layers_composite_below_background_fills_below_text_text_and_above_text() {
+        use rune::render::cpu_boot::{CpuPainter, Scene, Target};
+        use rune::{App, AppSpec, Env};
+        use tty_ghostty::{Rgb, Terminal, Theme};
+
+        let theme = Theme {
+            fg: Rgb(255, 255, 255),
+            bg: Rgb(0, 0, 0),
+            cursor: Rgb(255, 255, 255),
+            ansi: [
+                Rgb(0, 0, 0),
+                Rgb(200, 0, 0),
+                Rgb(0, 200, 0),
+                Rgb(200, 200, 0),
+                Rgb(0, 0, 255), // SGR 44 blue background
+                Rgb(200, 0, 200),
+                Rgb(0, 200, 200),
+                Rgb(255, 255, 255),
+                Rgb(128, 128, 128),
+                Rgb(255, 0, 0),
+                Rgb(0, 255, 0),
+                Rgb(255, 255, 0),
+                Rgb(0, 0, 255),
+                Rgb(255, 0, 255),
+                Rgb(0, 255, 255),
+                Rgb(255, 255, 255),
+            ],
+        };
+        let mut t = Terminal::new(5, 1, &theme).expect("terminal");
+        t.resize(5, 1, 10, 20);
+        // Set all 5 columns to an explicit blue cell background (SGR 44).
+        // Col 0: space (BelowBackground red under blue cell bg -> stays blue)
+        // Col 1: Kitty virtual placement U+10EEEE (BelowText green over blue cell bg -> green)
+        // Col 2: space (BelowText semi-transparent red over blue cell bg -> blended purple)
+        // Col 3: white solid block '█' (BelowText green under white glyph -> white)
+        // Col 4: white solid block '█' (AboveText yellow over white glyph -> yellow)
+        let write_rgba = |t: &mut Terminal, id: u32, extra: &str, rgba: [u8; 4]| {
+            // 4 raw RGBA bytes -> 8 base64 bytes via simple encoder.
+            const LUT: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let [a, b, c, d] = rgba;
+            let b64 = [
+                LUT[(a >> 2) as usize],
+                LUT[(((a & 3) << 4) | (b >> 4)) as usize],
+                LUT[(((b & 15) << 2) | (c >> 6)) as usize],
+                LUT[(c & 63) as usize],
+                LUT[(d >> 2) as usize],
+                LUT[((d & 3) << 4) as usize],
+                b'=',
+                b'=',
+            ];
+            let b64 = std::str::from_utf8(&b64).unwrap();
+            let seq = format!("\x1b_Gf=32,s=1,v=1,q=2,i={id},{extra};{b64}\x1b\\");
+            t.write(seq.as_bytes());
+        };
+        // Col 0: BelowBackground (z = -2_000_000_000), opaque red.
+        t.write(b"\x1b[1;1H");
+        write_rgba(&mut t, 1, "a=T,c=1,r=1,C=1,z=-2000000000", [255, 0, 0, 255]);
+        // Col 1: Virtual placement (U=1 => BelowText, z=-1), opaque green.
+        write_rgba(&mut t, 42, "a=T,U=1,c=1,r=1", [0, 255, 0, 255]);
+        // Col 2: BelowText (z=-1), semi-transparent red (alpha=128) over blue bg.
+        t.write(b"\x1b[1;3H");
+        write_rgba(&mut t, 3, "a=T,c=1,r=1,C=1,z=-1", [255, 0, 0, 128]);
+        // Col 3: BelowText (z=-1), opaque green under white text.
+        t.write(b"\x1b[1;4H");
+        write_rgba(&mut t, 4, "a=T,c=1,r=1,C=1,z=-1", [0, 255, 0, 255]);
+        // Col 4: AboveText (z=1), opaque yellow over white text.
+        t.write(b"\x1b[1;5H");
+        write_rgba(&mut t, 5, "a=T,c=1,r=1,C=1,z=1", [255, 255, 0, 255]);
+        // Paint row 0 with SGR 44 blue background across all 5 cells + virtual placeholder at col 1
+        // + white full-block glyphs at cols 3 and 4. Hide cursor so it doesn't paint over col 4.
+        t.write(b"\x1b[?25l\x1b[1;1H\x1b[44;97m ");
+        t.write("\x1b[38;5;42m\u{10EEEE}\u{0305}\u{0305}".as_bytes());
+        t.write("\x1b[97m \u{2588}\u{2588}\x1b[0m".as_bytes());
+
+        let screen = t.screen();
+        let cell = cell();
+        let paint = term::Paint {
+            selection: Color::srgb_u8(0, 128, 255).alpha(0.32),
+            found: Color::srgb_u8(255, 255, 0).alpha(0.3),
+            current: Color::srgb_u8(255, 128, 0).alpha(0.5),
+        };
+        let mut rows = term::Rows::default();
+        rows.update(&screen, cell, paint);
+        let mut images = term::Images::default();
+        images.update(&screen);
+        assert!(
+            !rows.backgrounds.is_empty(),
+            "BelowText images must activate the split background layer"
+        );
+
+        struct Fixture {
+            screen: Screen,
+            rows: term::Rows,
+            images: term::Images,
+            cell: term::Cell,
+        }
+        let width = (TERM_PAD * 2.0 + 5.0 * cell.w) as u32;
+        let height = (TERM_PAD * 2.0 + cell.h) as u32;
+        let app = App::new(AppSpec {
+            fonts: crate::FONTS,
+            families: (crate::fonts::INTERFACE, crate::fonts::BUILT_IN),
+            ..AppSpec::without_init(
+                "layer-test",
+                (width as f32, height as f32),
+                |s: &Fixture, _| {
+                    el().w_full()
+                        .h_full()
+                        .fill(Color::BLACK)
+                        .child(terminal_viewport(&s.rows, &s.images, &s.screen, s.cell))
+                },
+            )
+        });
+        let mut rt = app
+            .with_state(Fixture {
+                screen,
+                rows,
+                images,
+                cell,
+            })
+            .headless_runtime((width as f32, height as f32), Env::default());
+        rt.frame(0.016);
+        let mut buf = vec![0u8; (width * height * 4) as usize];
+        let core = rt.core();
+        let scene = Scene::new(
+            &core.instances,
+            &core.text.atlas,
+            &core.images,
+            (width, height),
+            core.clear_color(),
+        )
+        .srgb_blend(core.srgb_blend());
+        CpuPainter::new(1)
+            .paint(&scene, &mut Target::new(&mut buf, width, height))
+            .expect("CPU paint");
+
+        // `CpuPainter` writes BGRA8; sample the center of each column inside `TERM_PAD`.
+        let sample_rgb = |col: usize| {
+            let x = (TERM_PAD + col as f32 * cell.w + cell.w * 0.5) as usize;
+            let y = (TERM_PAD + cell.h * 0.5) as usize;
+            let off = (y * width as usize + x) * 4;
+            (buf[off + 2], buf[off + 1], buf[off])
+        };
+
+        let (r0, g0, b0) = sample_rgb(0);
+        assert!(
+            r0 < 20 && g0 < 20 && b0 > 230,
+            "col 0 BelowBackground must stay beneath blue cell fill, got ({r0},{g0},{b0})"
+        );
+        let (r1, g1, b1) = sample_rgb(1);
+        assert!(
+            r1 < 20 && g1 > 230 && b1 < 20,
+            "col 1 virtual placement (BelowText) must draw over blue cell fill, got ({r1},{g1},{b1})"
+        );
+        let (r2, g2, b2) = sample_rgb(2);
+        assert!(
+            r2 > 90 && g2 < 20 && b2 > 90,
+            "col 2 translucent BelowText red must blend over blue cell fill, got ({r2},{g2},{b2})"
+        );
+        let (r3, g3, b3) = sample_rgb(3);
+        assert!(
+            r3 > 220 && g3 > 220 && b3 > 220,
+            "col 3 white glyph must draw over BelowText green, got ({r3},{g3},{b3})"
+        );
+        let (r4, g4, b4) = sample_rgb(4);
+        assert!(
+            r4 > 230 && g4 > 230 && b4 < 20,
+            "col 4 AboveText yellow must draw over white glyph, got ({r4},{g4},{b4})"
+        );
     }
 }

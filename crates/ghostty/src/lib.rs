@@ -19,6 +19,7 @@ mod terminal;
 
 pub use input::{Key, KeyPress, Mods, MouseButton, MouseEvent, MouseKind};
 pub use screen::{
-    Attrs, Cursor, CursorShape, Fill, Found, Link, Mark, Pinned, Rgb, Row, Run, Screen, Scrollbar,
+    Attrs, Cursor, CursorShape, Fill, Found, Image, ImageLayer, ImagePixels, Link, Mark, Pinned,
+    Rgb, Row, Run, Screen, Scrollbar,
 };
 pub use terminal::{Event, Point, Scroll, Select, Terminal, Theme};
