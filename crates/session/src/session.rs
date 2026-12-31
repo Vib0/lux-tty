@@ -58,12 +58,18 @@ type Tell = Box<dyn Fn(Update) + Send>;
 
 /// Ends a sequence that the last program was cut off in.
 const CUT_OFF: &[u8] = b"\x18\x1b\\";
+/// Aborts an unfinished chunked Kitty graphics upload (`m=1`) without committing it or deleting
+/// any stored image (ID 0 never matches a stored image, and `a=d` drops in-flight loading state).
+const KITTY_ABORT: &[u8] = b"\x1b_Ga=d,d=i,i=0,q=2\x1b\\";
+/// Briefly visits the alternate screen via mode 47 (preserving primary text, cursor and images)
+/// to abort any unfinished Kitty upload left behind before the old program returned to primary.
+const ALT_KITTY_ABORT: &[u8] = b"\x1b[?47h\x1b_Ga=d,d=i,i=0,q=2\x1b\\\x1b[?47l";
 /// Leaves the screen of a full-screen program. On the usual one it would move the cursor up into
 /// what was printed.
 const FULL_SCREEN_OFF: &[u8] = b"\x1b[?1049l";
 /// Ends whatever else the last program left on, such as the mouse or a colour. What it printed stays.
 const LEFT_ON: &[u8] = b"\x1b[!p\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\
-    \x1b[?1006l\x1b[?2004l\x1b[<99u\x1b[>4m\x1b[?25h\x1b[0m\x1b(B\x0f";
+    \x1b[?1006l\x1b[?2004l\x1b[?2048l\x1b[<99u\x1b[>4m\x1b[?25h\x1b[0m\x1b(B\x0f";
 
 #[derive(Default)]
 struct Shared {
@@ -303,8 +309,12 @@ impl Worker {
         self.terminal.scroll(Scroll::Bottom);
         self.terminal.select(Select::Clear);
         self.terminal.write(CUT_OFF);
+        self.terminal.write(KITTY_ABORT);
         if self.terminal.is_alternate() {
             self.terminal.write(FULL_SCREEN_OFF);
+            self.terminal.write(KITTY_ABORT);
+        } else {
+            self.terminal.write(ALT_KITTY_ABORT);
         }
         self.terminal.write(LEFT_ON);
         self.terminal
@@ -438,6 +448,10 @@ impl Worker {
                 self.size = size;
                 let (width, height) = (size.cell_width.into(), size.cell_height.into());
                 self.terminal.resize(size.cols, size.rows, width, height);
+                // Resizing under mode 2048 produces an in-band size report; send it to the
+                // program immediately instead of waiting for the next output.
+                let replies = self.terminal.take_replies();
+                self.reply(replies);
                 let _ = self.wire.input.send(ToProgram::Resize(size));
             }
             Command::Scroll(scroll) => self.terminal.scroll(scroll),

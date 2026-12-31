@@ -3,7 +3,7 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use tty_session::terminal::{Key, KeyPress, Mods, Rgb, Select, Theme};
+use tty_session::terminal::{Key, KeyPress, Mods, Rgb, Screen, Select, Theme};
 use tty_session::{End, Session, Shell, Size, Update, spawn_local};
 
 const SIZE: Size = Size {
@@ -26,6 +26,8 @@ struct Run {
     session: Session,
     updates: Receiver<Update>,
     text: String,
+    screen: Option<Screen>,
+    ended: Option<End>,
 }
 
 /// Runs a script in `sh`.
@@ -41,6 +43,8 @@ fn run(script: &str) -> Run {
         session,
         updates,
         text: String::new(),
+        screen: None,
+        ended: None,
     }
 }
 
@@ -53,8 +57,24 @@ impl Run {
         if let Some(screen) = self.session.take_screen() {
             let rows: Vec<&str> = screen.rows.iter().map(|r| r.text.trim_end()).collect();
             self.text = rows.join("\n");
+            self.screen = Some(screen);
+        }
+        if let Update::Ended(end) = &update {
+            self.ended = Some(end.clone());
         }
         update
+    }
+
+    fn again(&mut self, script: &str) {
+        let shell = Shell {
+            args: vec!["-c".into(), script.into()],
+            ..Shell::at("/bin/sh")
+        };
+        let wire = spawn_local(&shell, SIZE).unwrap();
+        let (tx, updates) = channel();
+        self.session.again(wire, move |u| drop(tx.send(u)));
+        self.updates = updates;
+        self.ended = None;
     }
 
     fn until_text(&mut self, text: &str) {
@@ -64,8 +84,12 @@ impl Run {
     }
 
     fn until_end(&mut self) -> End {
+        if let Some(end) = self.ended.take() {
+            return end;
+        }
         loop {
             if let Update::Ended(end) = self.next() {
+                self.ended = None;
                 return end;
             }
         }
@@ -255,4 +279,201 @@ fn text_waits_for_the_program_to_be_ready() {
     );
     run.session.text_when_ready("sudo -i\r".into());
     run.until_text("<sudo -i>");
+}
+
+#[test]
+fn tells_programs_the_terminal_takes_kitty_images() {
+    let mut run = run("printf '%s %s\\n' \"$TERM_PROGRAM\" \"$TERM\"");
+    run.until_text("lux xterm-256color");
+}
+
+#[test]
+fn mode_2048_reports_resize_while_the_program_waits() {
+    let mut run = run(
+        "stty -echo -icanon min 1 time 0; printf '\\033[?2048hREADY'; \
+         head -c 39 | od -An -tx1 | tr -d ' \\n'; echo",
+    );
+    run.until_text("READY");
+    run.session.resize(Size {
+        cols: 100,
+        rows: 30,
+        ..SIZE
+    });
+    let want = "1b5b34383b33303b3130303b3438303b38303074";
+    while !run.text.contains(want) {
+        run.next();
+    }
+    assert!(
+        run.text.contains("1b5b34383b32343b38303b3338343b36343074"),
+        "{}",
+        run.text
+    );
+}
+
+#[test]
+fn again_cancels_unfinished_kitty_upload_without_dropping_old_images() {
+    // Completed blue image i=40, then an unfinished 2-pixel chunked upload i=47 (m=1).
+    let mut run = run(
+        "printf '\\033_Ga=T,f=24,s=1,v=1,c=1,r=1,i=40,p=1,q=2;AAD/\\033\\\\\\r\\n'; \
+         printf '\\033_Ga=T,f=24,s=2,v=1,c=1,r=1,i=47,p=1,C=1,m=1;/wAA\\033\\\\'",
+    );
+    assert_eq!(run.until_end(), End::Exited(0));
+
+    // New program sends an independent green 1x1 image i=42 and echoes the Kitty reply it gets.
+    run.again(
+        "stty -echo -icanon min 1 time 0; \
+         printf '\\033_Ga=T,f=24,s=1,v=1,c=1,r=1,i=42,p=1,C=1;AP8A\\033\\\\'; \
+         dd bs=64 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'; echo ' DONE'",
+    );
+    run.until_text("DONE");
+    assert_eq!(run.until_end(), End::Exited(0));
+
+    // Reply must be `ESC _ G i=42,p=1;OK ESC \` (hex for `i=42,p=1;OK`).
+    let ok_42 = "693d34322c703d313b4f4b";
+    let ok_47 = "693d3437";
+    assert!(run.text.contains(ok_42), "missing i=42 OK: {}", run.text);
+    assert!(!run.text.contains(ok_47), "leaked old i=47: {}", run.text);
+
+    let screen = run.screen.as_ref().expect("screen");
+    let find = |id: u32| screen.images.iter().find(|img| img.id == id);
+    let old = find(40).expect("completed old image should stay visible");
+    assert_eq!(old.pixels.rgba.as_ref(), [0, 0, 255, 255]);
+    assert!(
+        find(47).is_none(),
+        "unfinished old image must not be committed"
+    );
+    let new = find(42).expect("new program image should appear");
+    assert_eq!((new.pixels.width, new.pixels.height), (1, 1));
+    assert_eq!(new.pixels.rgba.as_ref(), [0, 255, 0, 255]);
+
+    // Also verify a full-length pending `m=1` upload is aborted rather than committed on `again`.
+    run.again("printf '\\033_Ga=T,f=24,s=1,v=1,c=1,r=1,i=48,p=1,C=1,m=1;/wAA\\033\\\\'");
+    assert_eq!(run.until_end(), End::Exited(0));
+    run.again("echo AFTER_FULL_PENDING");
+    run.until_text("AFTER_FULL_PENDING");
+    assert_eq!(run.until_end(), End::Exited(0));
+    let screen = run.screen.as_ref().expect("screen");
+    assert!(
+        screen.images.iter().all(|img| img.id != 48),
+        "pending full-length m=1 image must be aborted, not committed"
+    );
+}
+
+#[test]
+fn again_cancels_unfinished_alternate_screen_kitty_upload_from_both_screens() {
+    // Both paths:
+    // 1. Old program leaves an unfinished `m=1` upload on the alternate screen and switches back
+    //    to the primary screen before exiting (tested across modes 1049, 1047 and 47).
+    // 2. Old program exits while still on the alternate screen.
+    let cases = [
+        ("1049", true),
+        ("1047", true),
+        ("47", true),
+        ("1049", false),
+    ];
+    for (mode, leaves_alt) in cases {
+        let leave = if leaves_alt {
+            format!("\\033[?{mode}l")
+        } else {
+            String::new()
+        };
+        // Completed primary image i=40 + primary text, then unfinished upload i=47 on alt screen.
+        let old_script = format!(
+            "printf 'PRIMARY_KEEP\\r\\n\\033_Ga=T,f=24,s=1,v=1,c=1,r=1,i=40,p=1,q=2;AAD/\\033\\\\'; \
+             printf '\\033[?{mode}h\\033_Ga=T,f=24,s=2,v=1,c=1,r=1,i=47,p=1,C=1,m=1;/wAA\\033\\\\{leave}'"
+        );
+        let mut run = run(&old_script);
+        assert_eq!(run.until_end(), End::Exited(0));
+
+        // New program enters the alternate screen, sends an independent green 1x1 image i=42,
+        // echoes the Kitty reply, and stays on the alternate screen long enough to inspect it.
+        run.again(
+            "stty -echo -icanon min 1 time 0; \
+             printf '\\033[?1049h\\033_Ga=T,f=24,s=1,v=1,c=1,r=1,i=42,p=1,C=1;AP8A\\033\\\\'; \
+             dd bs=64 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'; echo ' ALT_DONE'; \
+             read _",
+        );
+        run.until_text("ALT_DONE");
+
+        // Reply must be `i=42,p=1;OK` (hex `693d34322c703d313b4f4b`), never old `i=47` (`693d3437`).
+        let ok_42 = "693d34322c703d313b4f4b";
+        let old_47 = "693d3437";
+        assert!(
+            run.text.contains(ok_42),
+            "mode={mode} leaves_alt={leaves_alt}: missing i=42 OK in {}",
+            run.text
+        );
+        assert!(
+            !run.text.contains(old_47),
+            "mode={mode} leaves_alt={leaves_alt}: leaked old i=47 in {}",
+            run.text
+        );
+        let screen = run.screen.as_ref().expect("alt screen");
+        assert_eq!(
+            screen.images.len(),
+            1,
+            "mode={mode} leaves_alt={leaves_alt}: {:?}",
+            screen.images
+        );
+        let img = &screen.images[0];
+        assert_eq!(img.id, 42);
+        assert_eq!((img.pixels.width, img.pixels.height), (1, 1));
+        assert_eq!(img.pixels.rgba.as_ref(), [0, 255, 0, 255]);
+
+        // Unblock and return to primary: primary text and completed image i=40 must remain intact.
+        run.session.text("\r".into());
+        assert_eq!(run.until_end(), End::Exited(0));
+        run.again("echo BACK_PRIMARY");
+        run.until_text("BACK_PRIMARY");
+        assert_eq!(run.until_end(), End::Exited(0));
+        assert!(
+            run.text.contains("PRIMARY_KEEP"),
+            "mode={mode} leaves_alt={leaves_alt}: lost primary text: {}",
+            run.text
+        );
+        let screen = run.screen.as_ref().expect("primary screen");
+        let kept = screen
+            .images
+            .iter()
+            .find(|img| img.id == 40)
+            .unwrap_or_else(|| panic!("mode={mode} leaves_alt={leaves_alt}: lost primary i=40"));
+        assert_eq!(kept.pixels.rgba.as_ref(), [0, 0, 255, 255]);
+    }
+}
+
+#[test]
+fn again_turns_off_mode_2048_until_the_new_program_asks() {
+    let mut run = run("printf '\\033[?2048hOLD'");
+    run.until_text("OLD");
+    assert_eq!(run.until_end(), End::Exited(0));
+
+    // New program does not enable mode 2048: resizing must not inject a size report into stdin.
+    run.again("printf 'READY\\n'; IFS= read -r line; printf 'GOT:%s\\n' \"$line\"");
+    run.until_text("READY");
+    run.session.resize(Size {
+        cols: 100,
+        rows: 30,
+        ..SIZE
+    });
+    run.session.text("plain\r".into());
+    run.until_text("GOT:plain");
+    assert_eq!(run.until_end(), End::Exited(0));
+    assert!(!run.text.contains("48;30;100"), "{}", run.text);
+
+    // Re-subscribing after `again` must still report subsequent resizes promptly.
+    run.again(
+        "stty -echo -icanon min 1 time 0; printf '\\033[?2048hSUB'; \
+         head -c 39 | od -An -tx1 | tr -d ' \\n'; echo",
+    );
+    run.until_text("SUB");
+    run.session.resize(Size {
+        cols: 90,
+        rows: 28,
+        ..SIZE
+    });
+    // `ESC [ 4 8 ; 2 8 ; 9 0 ; 4 4 8 ; 7 2 0 t`
+    let want = "1b5b34383b32383b39303b3434383b37323074";
+    while !run.text.contains(want) {
+        run.next();
+    }
 }

@@ -7,3 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 links = "ghostty-vt"
+
+[dependencies]
+png = "0.17"
+
+[dev-dependencies]
+base64 = "0.23"
+flate2 = "1"

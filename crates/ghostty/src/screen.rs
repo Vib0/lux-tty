@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::sys::{self, GhosttyImageLayer};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
@@ -98,6 +100,92 @@ pub struct Row {
     pub wraps: bool,
 }
 
+/// Decoded pixels of a Kitty image: sRGB RGBA8 with straight alpha, rows from top to bottom.
+pub struct ImagePixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<[u8]>,
+}
+
+impl std::fmt::Debug for ImagePixels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImagePixels")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("bytes", &self.rgba.len())
+            .finish()
+    }
+}
+
+/// What an image is drawn on top of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageLayer {
+    /// Below the cell background (Kitty's very negative z values).
+    #[default]
+    BelowBackground,
+    /// Above the cell background, below text.
+    BelowText,
+    /// Above text.
+    AboveText,
+}
+
+impl ImageLayer {
+    /// Convert from the layer number reported by libghostty.
+    pub(crate) fn from_raw(layer: GhosttyImageLayer) -> Self {
+        if layer == sys::GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND {
+            ImageLayer::BelowBackground
+        } else if layer == sys::GHOSTTY_IMAGE_LAYER_ABOVE_TEXT {
+            ImageLayer::AboveText
+        } else {
+            ImageLayer::BelowText
+        }
+    }
+
+    /// Drawing order: smaller values are drawn first.
+    pub fn order(self) -> u8 {
+        match self {
+            ImageLayer::BelowBackground => 0,
+            ImageLayer::BelowText => 1,
+            ImageLayer::AboveText => 2,
+        }
+    }
+}
+
+/// A Kitty image placement in the current viewport.
+///
+/// Coordinates and pixel sizes come from Ghostty's render state: `col` / `row` are viewport
+/// cell positions (may be negative, meaning partly outside the viewport); `offset_x` /
+/// `offset_y` are pixel offsets from the cell's top-left corner; `pixel_width` /
+/// `pixel_height` are the pixel size to draw for the whole placement; and `source_*` is the
+/// source rectangle to crop from the full image and scale to that size.
+///
+/// Currently only the current static frame in storage is drawn; Kitty animation does not yet
+/// drive `animation_tick`.
+#[derive(Clone, Debug)]
+pub struct Image {
+    /// Image storage ID (Kitty `i=`).
+    pub id: u32,
+    /// Placement ID (Kitty `p=`), 0 when omitted.
+    pub placement: u32,
+    /// Image content generation; changes only when the pixels change.
+    pub generation: u64,
+    pub layer: ImageLayer,
+    pub z: i32,
+    pub col: i32,
+    pub row: i32,
+    pub grid_cols: u32,
+    pub grid_rows: u32,
+    pub offset_x: u32,
+    pub offset_y: u32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub source_x: u32,
+    pub source_y: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+    pub pixels: Arc<ImagePixels>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorShape {
     #[default]
@@ -147,4 +235,34 @@ pub struct Screen {
     /// The program asked for mouse events.
     pub mouse: bool,
     pub alternate: bool,
+    /// Inline images (Kitty graphics) in the current viewport. Shared by generation like rows;
+    /// reused when unchanged.
+    pub images: Arc<[Image]>,
+    /// Cell pixel size used by the engine during `resize`, for converting placement geometry
+    /// to points.
+    pub cell: (u32, u32),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_layers_come_from_engine_values() {
+        assert_eq!(
+            ImageLayer::from_raw(sys::GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND),
+            ImageLayer::BelowBackground
+        );
+        assert_eq!(
+            ImageLayer::from_raw(sys::GHOSTTY_IMAGE_LAYER_BELOW_TEXT),
+            ImageLayer::BelowText
+        );
+        assert_eq!(
+            ImageLayer::from_raw(sys::GHOSTTY_IMAGE_LAYER_ABOVE_TEXT),
+            ImageLayer::AboveText
+        );
+        assert_eq!(ImageLayer::BelowBackground.order(), 0);
+        assert_eq!(ImageLayer::BelowText.order(), 1);
+        assert_eq!(ImageLayer::AboveText.order(), 2);
+    }
 }

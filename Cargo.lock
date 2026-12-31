@@ -3959,6 +3959,11 @@ dependencies = [
 [[package]]
 name = "tty-ghostty"
 version = "0.1.5"
+dependencies = [
+ "base64",
+ "flate2",
+ "png",
+]
 
 [[package]]
 name = "tty-lang"
