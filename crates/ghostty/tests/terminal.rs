@@ -953,6 +953,33 @@ fn decodes_multi_pixel_rgb_gray_interlaced_and_rejects_truncated_png() {
 }
 
 #[test]
+fn a_png_with_a_broken_palette_is_refused() {
+    use base64::Engine as _;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write as _;
+    let mut broken = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = [1u32.to_be_bytes(), 1u32.to_be_bytes()].concat();
+    ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
+    broken.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+    // Two bytes, where a colour takes three.
+    broken.extend_from_slice(&png_chunk(b"PLTE", &[1, 2]));
+    broken.extend_from_slice(&png_chunk(b"tRNS", &[0]));
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&[0, 0]).unwrap();
+    broken.extend_from_slice(&png_chunk(b"IDAT", &encoder.finish().unwrap()));
+    broken.extend_from_slice(&png_chunk(b"IEND", &[]));
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&broken);
+    let mut t = terminal(10, 3);
+    t.write(format!("\x1b_Gf=100,a=T,i=61;{b64}\x1b\\still here").as_bytes());
+    let replies = String::from_utf8(t.take_replies()).unwrap();
+    assert!(replies.contains("EINVAL"), "{replies:?}");
+    let screen = t.screen();
+    assert!(screen.images.is_empty());
+    assert!(screen.rows[0].text.starts_with("still here"));
+}
+
+#[test]
 fn kitty_unicode_placeholder_drops_text_decorations_only() {
     let red = [255, 0, 0, 255];
     let png = png_of(1, 1, png::ColorType::Rgba, &red);
