@@ -155,6 +155,7 @@ pub struct Pane {
     pub connection: Option<Arc<Connection>>,
     pub screen: Option<Screen>,
     pub rows: Rows,
+    pub images: term::Images,
     /// What the program calls itself.
     pub title: String,
     pub directory: String,
@@ -217,6 +218,7 @@ impl Pane {
             connection: None,
             screen: None,
             rows: Rows::default(),
+            images: term::Images::default(),
             title: String::new(),
             directory: String::new(),
             place: Place::default(),
@@ -1015,6 +1017,7 @@ impl Window {
         pane.turns = false;
         pane.rows
             .update(&screen, self.cell(), paint(self.look_of_terminals()));
+        pane.images.update(&screen);
         pane.screen = Some(screen);
         self.panes.insert(id, pane);
         if let (Some(across), Some(from)) = (beside, self.focused()) {
@@ -1032,6 +1035,7 @@ impl Window {
         let (cell, look) = (self.cell(), self.look_of_terminals());
         if let Some(pane) = self.panes.get_mut(&id) {
             pane.rows.update(&screen, cell, paint(look));
+            pane.images.update(&screen);
             pane.screen = Some(screen);
         }
     }
@@ -1693,6 +1697,7 @@ impl Window {
         if let Some(pane) = self.panes.get_mut(&id) {
             // The session keeps what was printed, for when it works.
             pane.screen = None;
+            pane.images.clear();
             (pane.desktop, pane.gate, pane.remote) = (None, None, None);
             pane.run = Run::Failed { title, detail };
             pane.unreached = false;
@@ -1826,6 +1831,7 @@ impl Window {
             return false;
         };
         pane.rows.update(&screen, cell, paint(look));
+        pane.images.update(&screen);
         let folder = match pane.is_local() {
             true => crate::here::prompted(&screen),
             false => None,

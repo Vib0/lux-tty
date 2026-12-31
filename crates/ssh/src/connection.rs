@@ -488,6 +488,10 @@ impl Connection {
         channel
             .request_pty(false, "xterm-256color", cols, rows, width, height, &modes)
             .await?;
+        // Best effort: if the server accepts TERM_PROGRAM, remote programs (such as croft) can
+        // recognize Kitty graphics. The default sshd AcceptEnv usually rejects it silently; the
+        // pty still works, and remote programs mostly rely on TERM anyway.
+        let _ = channel.set_env(false, "TERM_PROGRAM", "lux").await;
         // A container has its own idea of where windows go, so only the server's own shell asks.
         let windows = match &self.gate {
             Some(gate) if command.is_none() => ask_for_windows(&mut channel, gate).await?,
