@@ -393,7 +393,7 @@ impl Window {
             title: t("Import a Ghostty theme").into(),
             ..Default::default()
         };
-        tx.open_file(options, |s: &mut Window, picked, tx| {
+        crate::picker::open_file(&self.link, tx, options, |s: &mut Window, picked, tx| {
             let path = match picked {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
@@ -457,7 +457,7 @@ pub fn can_show_through() -> bool {
     {
         static CARD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
             // Where Windows does not say, Lux takes it that there is one.
-            rune::gpu::pick::dxgi_has_hardware_adapter() != Some(false)
+            !crate::start::is_solid() && rune::gpu::pick::dxgi_has_hardware_adapter() != Some(false)
         });
         *CARD
     }

@@ -882,13 +882,15 @@ impl Window {
             directory: downloads(),
             ..Default::default()
         };
-        tx.open_folder(options, move |s: &mut Window, picked, _| match picked {
-            Ok(Some(_)) if s.panel(id).is_some_and(|p| p.root != root) => {
-                s.say(t("Download cancelled: file user changed"));
+        crate::picker::open_folder(&self.link, tx, options, move |s: &mut Window, picked, _| {
+            match picked {
+                Ok(Some(_)) if s.panel(id).is_some_and(|p| p.root != root) => {
+                    s.say(t("Download cancelled: file user changed"));
+                }
+                Ok(Some(to)) => s.copy(id, Copy::Down { items, to }, Replace::Never),
+                Ok(None) => {}
+                Err(e) => s.say(tf!("Folder dialog failed. {e}", e)),
             }
-            Ok(Some(to)) => s.copy(id, Copy::Down { items, to }, Replace::Never),
-            Ok(None) => {}
-            Err(e) => s.say(tf!("Folder dialog failed. {e}", e)),
         });
     }
 
@@ -900,16 +902,18 @@ impl Window {
         // The folder in sight when this was asked for is the one that is meant.
         let place = |p: &mut FilesPanel| (p.folder.clone(), p.root);
         let meant = self.panel(id).map(place);
-        tx.open_files(options, move |s: &mut Window, picked, _| match picked {
-            Ok(Some(items)) => {
-                if s.panel(id).map(place) == meant {
-                    s.upload(id, items);
-                } else {
-                    s.say(t("Upload cancelled: folder changed"));
+        crate::picker::open_files(&self.link, tx, options, move |s: &mut Window, picked, _| {
+            match picked {
+                Ok(Some(items)) => {
+                    if s.panel(id).map(place) == meant {
+                        s.upload(id, items);
+                    } else {
+                        s.say(t("Upload cancelled: folder changed"));
+                    }
                 }
+                Ok(None) => {}
+                Err(e) => s.say(tf!("File dialog failed. {e}", e)),
             }
-            Ok(None) => {}
-            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
         });
     }
 

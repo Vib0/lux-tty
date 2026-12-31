@@ -110,14 +110,19 @@ impl Window {
             title: t("Background image").into(),
             ..options
         };
-        tx.open_file(options, |s: &mut Window, picked, _| match picked {
-            Ok(Some(path)) => match path.to_str() {
-                Some(path) => s.use_background(path.to_owned()),
-                None => s.say(t("Image not readable")),
+        crate::picker::open_file(
+            &self.link,
+            tx,
+            options,
+            |s: &mut Window, picked, _| match picked {
+                Ok(Some(path)) => match path.to_str() {
+                    Some(path) => s.use_background(path.to_owned()),
+                    None => s.say(t("Image not readable")),
+                },
+                Ok(None) => {}
+                Err(e) => s.say(tf!("The file dialog did not open. {e}", e)),
             },
-            Ok(None) => {}
-            Err(e) => s.say(tf!("The file dialog did not open. {e}", e)),
-        });
+        );
     }
 
     /// Takes over an image if it can be shown. Otherwise all stays as it is.
