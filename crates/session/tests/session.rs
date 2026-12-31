@@ -284,7 +284,7 @@ fn text_waits_for_the_program_to_be_ready() {
 #[test]
 fn tells_programs_the_terminal_takes_kitty_images() {
     let mut run = run("printf '%s %s\\n' \"$TERM_PROGRAM\" \"$TERM\"");
-    run.until_text("ghostty xterm-256color");
+    run.until_text("lux xterm-256color");
 }
 
 #[test]

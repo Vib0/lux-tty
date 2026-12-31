@@ -200,7 +200,7 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
     // detect it through TERM_PROGRAM). Only direct transfer (with runtime PNG decoding) is
     // enabled; file/temp/shm media and animations are not. Tools that depend on those features
     // and pick their path purely from TERM_PROGRAM may fall back or fail.
-    command.env("TERM_PROGRAM", "ghostty");
+    command.env("TERM_PROGRAM", "lux");
     // A Mac tells programs from the Dock nothing about the language, and shells take text for ASCII.
     let says = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     if cfg!(target_os = "macos") && !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(says) {
