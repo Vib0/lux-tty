@@ -25,6 +25,8 @@ pub struct HostForm {
     name: TextEdit,
     folder: TextEdit,
     pub key_file: TextEdit,
+    /// Which question for a key file is this form's. A dialog does not keep other forms away.
+    asked: u64,
     jump: TextEdit,
     start: TextEdit,
     /// For a new host: whether it may be one of this computer's shells, and whether those show.
@@ -46,6 +48,7 @@ impl HostForm {
             host.port.to_string()
         };
         HostForm {
+            asked: 0,
             address: field(&host.address),
             port: field(&port),
             user: field(&host.user),
@@ -217,7 +220,12 @@ impl Window {
     }
 }
 
-pub fn pick_key_file(tx: &mut Tx) {
+pub fn pick_key_file(s: &mut Window, tx: &mut Tx) {
+    let number = s.id();
+    match s.host_form() {
+        Some(form) => form.asked = number,
+        None => return,
+    }
     let directory = std::env::home_dir()
         .map(|h| h.join(".ssh"))
         .filter(|d| d.is_dir());
@@ -226,8 +234,9 @@ pub fn pick_key_file(tx: &mut Tx) {
         directory,
         ..Default::default()
     };
-    tx.open_file(options, |s: &mut Window, picked, _| {
-        if let (Ok(Some(path)), Some(form)) = (picked, s.host_form()) {
+    crate::picker::open_file(&s.link, tx, options, move |s: &mut Window, picked, _| {
+        let form = s.host_form().filter(|f| f.asked == number);
+        if let (Ok(Some(path)), Some(form)) = (picked, form) {
             form.key_file = field(&path.to_string_lossy());
         }
     });
@@ -381,7 +390,7 @@ fn sign_in(s: &Window, l: &'static Look, form: &HostForm, mut body: El, layer: &
     if ssh && form.sign == SignIn::KeyFile {
         let pick = Button::new(t("Choose…"))
             .variant(ButtonVariant::Neutral)
-            .on_press(|_: &mut Window, tx: &mut Tx| pick_key_file(tx))
+            .on_press(pick_key_file)
             .build(&l.kit);
         let key = input(l, &form.key_file, t("Key file"), "", |f| &mut f.key_file);
         let line = row()

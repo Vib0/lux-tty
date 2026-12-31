@@ -139,10 +139,12 @@ impl Window {
             file_name: Some(version.place.path.local_name()),
             ..Default::default()
         };
-        tx.save_file(options, move |s: &mut Window, picked, _| match picked {
-            Ok(Some(path)) => s.write_version(number, &path),
-            Ok(None) => {}
-            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
+        crate::picker::save_file(&self.link, tx, options, move |s: &mut Window, picked, _| {
+            match picked {
+                Ok(Some(path)) => s.write_version(number, &path),
+                Ok(None) => {}
+                Err(e) => s.say(tf!("File dialog failed. {e}", e)),
+            }
         });
     }
 

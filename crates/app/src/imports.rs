@@ -22,7 +22,7 @@ impl Window {
                 .into(),
             ..Default::default()
         };
-        tx.open_file(options, |s: &mut Window, picked, tx| {
+        crate::picker::open_file(&self.link, tx, options, |s: &mut Window, picked, tx| {
             let path = match picked {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
@@ -69,25 +69,30 @@ impl Window {
             file_name: Some("hosts.csv".into()),
             ..Default::default()
         };
-        tx.save_file(options, |s: &mut Window, picked, _| match picked {
-            Ok(Some(path)) => {
-                // With the mark that tells Excel which letters these are.
-                let table = format!("\u{feff}{}", import::export(&s.library));
-                match std::fs::write(&path, table) {
-                    Ok(()) => {
-                        let missing = s.not_exported();
-                        s.say(tf!(
-                            "Hosts exported to {path}{missing}",
-                            path = path.display(),
-                            missing
-                        ));
+        crate::picker::save_file(
+            &self.link,
+            tx,
+            options,
+            |s: &mut Window, picked, _| match picked {
+                Ok(Some(path)) => {
+                    // With the mark that tells Excel which letters these are.
+                    let table = format!("\u{feff}{}", import::export(&s.library));
+                    match std::fs::write(&path, table) {
+                        Ok(()) => {
+                            let missing = s.not_exported();
+                            s.say(tf!(
+                                "Hosts exported to {path}{missing}",
+                                path = path.display(),
+                                missing
+                            ));
+                        }
+                        Err(e) => s.say(format!("{}: {e}", path.display())),
                     }
-                    Err(e) => s.say(format!("{}: {e}", path.display())),
                 }
-            }
-            Ok(None) => {}
-            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
-        });
+                Ok(None) => {}
+                Err(e) => s.say(tf!("File dialog failed. {e}", e)),
+            },
+        );
     }
 
     pub fn import_ssh_config(&mut self, tx: &mut Tx) {

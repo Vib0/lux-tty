@@ -44,6 +44,7 @@ mod pace;
 mod palette;
 mod pane;
 mod peek;
+mod picker;
 mod picks;
 mod place;
 mod ports;
@@ -58,6 +59,7 @@ mod setup;
 mod shells;
 mod sidebar;
 mod signin;
+mod start;
 mod state;
 mod tags;
 mod term;
@@ -154,6 +156,7 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
             }
         })
         .on_quit(|s, _| s.remember_at_end())
+        .on_open_failed(|_, error, _| start::failed(error))
         .on_close_request(|s, tx| match s.may_close(tx) {
             true => CloseResponse::Close,
             false => CloseResponse::Defer,
@@ -161,6 +164,11 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
 }
 
 fn main() {
+    // The one that asks the desktop for a file dialog. It holds nothing, and stays open to it.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().skip(1).eq([picker::helper::ARGUMENT]) {
+        return picker::helper::run();
+    }
     // Before anything secret is in it.
     tty_safe::shield_process();
     // Lux starts itself again for each remote desktop in a tab. That one does nothing else, and
@@ -189,7 +197,7 @@ fn main() {
         .enable_all()
         .build()
         .expect("the system can start threads");
-    app(runtime.handle().clone(), Paths::user()).run();
+    start::run(|| app(runtime.handle().clone(), Paths::user()).try_run());
     // A disk in the network that is gone may never answer.
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 }

@@ -103,7 +103,7 @@ impl Window {
                 let Some(form) = self.host_form() else { return };
                 form.sign = sign;
                 if sign == SignIn::KeyFile && form.key_file.text.is_empty() {
-                    crate::hostform::pick_key_file(tx);
+                    crate::hostform::pick_key_file(self, tx);
                 }
             }
             _ => {}

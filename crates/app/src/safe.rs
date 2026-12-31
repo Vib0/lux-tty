@@ -982,23 +982,25 @@ impl Window {
             file_name: Some(format!("lux-{purpose}-password-{now}.txt")),
             ..Default::default()
         };
-        tx.save_file(options, move |s: &mut Window, picked, _| match picked {
-            // The file may be in place of one with a password that is still in use.
-            Ok(Some(_)) if !of(s).is_some_and(|twice| twice.has(&password)) => {
-                s.say(t("Not saved: the password is no longer in use"));
-            }
-            Ok(Some(path)) => match tty_core::write_secret(&path, password.as_bytes()) {
-                Ok(()) => {
-                    if let Some(twice) = of(s) {
-                        twice.keep(Kept::Safely);
-                    }
-                    let path = path.display();
-                    s.say(tf!("Saved unencrypted as {path}", path));
+        crate::picker::save_file(&self.link, tx, options, move |s: &mut Window, picked, _| {
+            match picked {
+                // The file may be in place of one with a password that is still in use.
+                Ok(Some(_)) if !of(s).is_some_and(|twice| twice.has(&password)) => {
+                    s.say(t("Not saved: the password is no longer in use"));
                 }
-                Err(e) => s.say(e.to_string()),
-            },
-            Ok(None) => {}
-            Err(e) => s.say(tf!("File dialog failed. {e}", e)),
+                Ok(Some(path)) => match tty_core::write_secret(&path, password.as_bytes()) {
+                    Ok(()) => {
+                        if let Some(twice) = of(s) {
+                            twice.keep(Kept::Safely);
+                        }
+                        let path = path.display();
+                        s.say(tf!("Saved unencrypted as {path}", path));
+                    }
+                    Err(e) => s.say(e.to_string()),
+                },
+                Ok(None) => {}
+                Err(e) => s.say(tf!("File dialog failed. {e}", e)),
+            }
         });
     }
 

@@ -323,17 +323,22 @@ impl Window {
             file_name: Some(format!("lux-setup-{}.{kind}", crate::sessions::today())),
             ..Default::default()
         };
-        tx.save_file(options, move |s: &mut Window, picked, tx| match picked {
-            Ok(Some(path)) => match sealed {
-                Some((parcel, password)) => s.seal_setup(path, parcel, password),
-                None => {
-                    let done = tty_core::write(&path, text.as_bytes());
-                    s.exported(&path, done.map_err(|e| e.to_string()), tx);
-                }
+        crate::picker::save_file(
+            &self.link,
+            tx,
+            options,
+            move |s: &mut Window, picked, tx| match picked {
+                Ok(Some(path)) => match sealed {
+                    Some((parcel, password)) => s.seal_setup(path, parcel, password),
+                    None => {
+                        let done = tty_core::write(&path, text.as_bytes());
+                        s.exported(&path, done.map_err(|e| e.to_string()), tx);
+                    }
+                },
+                Ok(None) => {}
+                Err(e) => s.setup_failed(tf!("File dialog failed. {e}", e)),
             },
-            Ok(None) => {}
-            Err(e) => s.setup_failed(tf!("File dialog failed. {e}", e)),
-        });
+        );
     }
 
     fn seal_setup(&mut self, path: PathBuf, parcel: Parcel, password: Zeroizing<String>) {
