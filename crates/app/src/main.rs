@@ -52,6 +52,7 @@ mod rdp;
 mod replace;
 mod root;
 mod safe;
+mod saved;
 mod sessions;
 mod settings;
 mod setup;

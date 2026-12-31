@@ -261,7 +261,11 @@ impl Window {
                 self.ask_delete_picks(tx);
             }
             Key::Delete => match cursor {
-                Some(Selected::Shell(name)) if !several => self.hide_shell(&name),
+                Some(Selected::Shell(name)) if !several => match self.is_session(&name) {
+                    // A saved one is in no list to be left out of, so it can only be deleted.
+                    true => self.ask_delete_session(&name, tx),
+                    false => self.hide_shell(&name),
+                },
                 _ => self.ask_delete_picks(tx),
             },
             Key::Command('z') => self.undo_hosts(),

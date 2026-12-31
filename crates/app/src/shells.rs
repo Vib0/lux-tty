@@ -2,7 +2,7 @@
 //! are listed.
 
 use rune::{El, Icon, col, icon, row, text};
-use rune_kit::{MenuItem, Switch};
+use rune_kit::{Button, ButtonVariant, MenuItem, Switch};
 use tty_lang::{t, tf};
 use tty_session::{Shell, can_be_admin, local_shells, open_as_admin};
 
@@ -33,7 +33,7 @@ pub fn matching<'a>(s: &'a Window, filter: &str) -> Vec<&'a Shell> {
 }
 
 fn is_listed(s: &Window, shell: &Shell) -> bool {
-    !s.settings.hidden_shells.contains(&shell.name)
+    shell.saved.is_some() || !s.settings.hidden_shells.contains(&shell.name)
 }
 
 /// What the menu for a new tab begins with: the usual shell, the other listed ones, and PowerShell as
@@ -58,7 +58,7 @@ pub fn to_open(s: &Window) -> Vec<MenuItem> {
     let shells = usual.iter().cloned().chain(others).enumerate();
     let admin = s.shells.iter().find(|shell| {
         // The first one is the newest.
-        can_be_admin(shell) && shell.name.ends_with("PowerShell")
+        shell.saved.is_none() && can_be_admin(shell) && shell.name.ends_with("PowerShell")
     });
     let admin = admin.map(|shell| {
         let name = shell.name.clone();
@@ -78,6 +78,7 @@ impl Window {
         // Those two name shells by their place in the list. Example pictures have shells of their own.
         if !cfg!(feature = "demo") && self.menu.is_none() && self.palette.is_none() {
             self.shells = local_shells();
+            self.list_sessions();
             self.drop_gone_picks();
         }
     }
@@ -138,6 +139,14 @@ pub fn choice(s: &Window, l: &'static Look) -> El {
     let none = || text(t("No shells found")).font(SMALL).color(l.muted);
     col()
         .w_full()
-        .children(s.shells.iter().map(line))
+        .children(s.shells.iter().filter(|sh| sh.saved.is_none()).map(line))
         .children(s.shells.is_empty().then(none))
+        .child(
+            row().pt(8.0).child(
+                Button::new(t("New local session…"))
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(Window::new_session)
+                    .build(&l.kit),
+            ),
+        )
 }

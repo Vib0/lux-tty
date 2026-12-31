@@ -328,39 +328,41 @@ fn sessions_page(s: &Window, l: &'static Look) -> Vec<El> {
 /// The shells of this computer, with the one in use.
 fn shell_list(s: &Window, l: &'static Look) -> El {
     let used = s.default_shell().map(|shell| shell.name);
-    col()
-        .w_full()
-        .gap(1.0)
-        .children(s.shells.iter().map(|shell| {
-            let on = used.as_ref() == Some(&shell.name);
-            let name = shell.name.clone();
-            let mark = crate::shells::symbol(shell);
-            let plain = if on { l.accent } else { l.faint };
-            row()
-                .key(format!("use-{name}"))
-                .w_full()
-                .h(28.0)
-                .px(8.0)
-                .gap(9.0)
-                .items_center()
-                .radius(6.0)
-                .hover_fill(l.hover)
-                .cursor(Cursor::Default)
-                .role("radio")
-                .checked(on)
-                .child(icon(mark, 14.0).color(crate::logos::ink(s, mark, Under::Card, plain)))
-                .child(
-                    text(name.as_str())
-                        .font(BODY)
-                        .color(if on { l.text } else { l.muted })
-                        .grow(1.0),
-                )
-                .children(on.then(|| text(t("In use")).font(SMALL).color(l.accent)))
-                .on_press(move |s: &mut Window| {
-                    s.settings.shell.clone_from(&name);
-                    s.save_settings();
-                })
-        }))
+    col().w_full().gap(1.0).children(
+        s.shells
+            .iter()
+            .filter(|sh| sh.saved.is_none())
+            .map(|shell| {
+                let on = used.as_ref() == Some(&shell.name);
+                let name = shell.name.clone();
+                let mark = crate::shells::symbol(shell);
+                let plain = if on { l.accent } else { l.faint };
+                row()
+                    .key(format!("use-{name}"))
+                    .w_full()
+                    .h(28.0)
+                    .px(8.0)
+                    .gap(9.0)
+                    .items_center()
+                    .radius(6.0)
+                    .hover_fill(l.hover)
+                    .cursor(Cursor::Default)
+                    .role("radio")
+                    .checked(on)
+                    .child(icon(mark, 14.0).color(crate::logos::ink(s, mark, Under::Card, plain)))
+                    .child(
+                        text(name.as_str())
+                            .font(BODY)
+                            .color(if on { l.text } else { l.muted })
+                            .grow(1.0),
+                    )
+                    .children(on.then(|| text(t("In use")).font(SMALL).color(l.accent)))
+                    .on_press(move |s: &mut Window| {
+                        s.settings.shell.clone_from(&name);
+                        s.save_settings();
+                    })
+            }),
+    )
 }
 
 /// Production hosts and what is asked of hosts.

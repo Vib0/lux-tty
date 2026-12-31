@@ -46,6 +46,8 @@ Leave out `--dry-run` to write. It needs Python 3.11 or newer.
 
 The "Local" group lists this computer's shells and WSL distributions. Right click one to remove it. Add it again with "New host…", "Local". The + button asks what to open, and Ctrl+Shift+T (⌘T on a Mac) opens the default shell. PowerShell and Command Prompt can also open as administrator, in their own window.
 
+"New local session…" (right click "Local", or "New host…", "Local") saves a shell with a name, a start folder and a startup command. Sessions are not part of an exported setup.
+
 ## Pinned hosts
 
 "Pin to top" in a host's menu keeps it above everything else, while it also stays in its folder. This works for several selected hosts too.

@@ -16,6 +16,7 @@ use crate::offer::Offer;
 use crate::ports::PortsForm;
 use crate::prompts::{Prompt, SudoForm};
 use crate::safe::SafeForm;
+use crate::saved::SessionForm;
 use crate::setup::SetupForm;
 use crate::state::Window;
 use crate::tags::TagsForm;
@@ -43,6 +44,7 @@ pub enum Dialog {
     Sudo(Box<SudoForm>),
     Setup(Box<SetupForm>),
     Tags(Box<TagsForm>),
+    Session(Box<SessionForm>),
     /// To save what was typed to sign in.
     Offer(Box<Offer>),
 }
@@ -169,6 +171,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         Some(Dialog::Setup(form)) => crate::setup::view(s, l, form, layer),
         Some(Dialog::Offer(offer)) => crate::offer::view(s, l, offer, layer),
         Some(Dialog::Tags(form)) => crate::tags::view(s, l, form, layer),
+        Some(Dialog::Session(form)) => crate::saved::session_view(s, l, form, layer),
         Some(Dialog::Sudo(form)) => crate::prompts::sudo_view(s, l, form, layer),
         None => {
             if let Some(question) = s.questions.front() {

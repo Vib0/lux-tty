@@ -341,19 +341,31 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let (opened, hidden) = (shell.clone(), name.clone());
             let open = move |s: &mut Window, tx: &mut Tx| s.open_shell(Some(opened.clone()), tx);
             menu = menu.item(then(t("Open"), open).icon(&icons::PLAY));
-            if tty_session::can_be_admin(shell) {
-                let name = name.clone();
-                let open = move |s: &mut Window, _: &mut Tx| s.open_admin(&name);
-                menu = menu.item(then(t("Open as administrator"), open).icon(&icons::SHIELD));
+            if shell.saved.is_some() {
+                let (edited, gone) = (name.clone(), name.clone());
+                let edit = move |s: &mut Window, tx: &mut Tx| s.edit_session(&edited, tx);
+                let delete = move |s: &mut Window, tx: &mut Tx| s.ask_delete_session(&gone, tx);
+                menu = menu
+                    .item(then(t("Edit…"), edit).icon(&icons::PENCIL))
+                    .separator()
+                    .item(then(t("Delete…"), delete).icon(&icons::TRASH).danger(true));
+            } else {
+                if tty_session::can_be_admin(shell) {
+                    let name = name.clone();
+                    let open = move |s: &mut Window, _: &mut Tx| s.open_admin(&name);
+                    menu = menu.item(then(t("Open as administrator"), open).icon(&icons::SHIELD));
+                }
+                let hide = move |s: &mut Window, _: &mut Tx| s.hide_shell(&hidden);
+                menu = menu
+                    .separator()
+                    .item(then(t("Remove"), hide).icon(&icons::TRASH).danger(true));
             }
-            let hide = move |s: &mut Window, _: &mut Tx| s.hide_shell(&hidden);
-            menu = menu
-                .separator()
-                .item(then(t("Remove"), hide).icon(&icons::TRASH).danger(true));
         }
         About::Shells => {
             let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);
-            menu = menu.item(then(t("Local shells…"), choose).icon(&icons::TERMINAL));
+            menu = menu
+                .item(then(t("Local shells…"), choose).icon(&icons::TERMINAL))
+                .item(then(t("New local session…"), Window::new_session).icon(&icons::ADD));
         }
         About::Hosts => {
             let choose = |s: &mut Window, tx: &mut Tx| s.show(Dialog::local_shells(), tx);

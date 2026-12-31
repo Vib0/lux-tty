@@ -28,7 +28,7 @@ pub use open::{OpenPart, OpenTab, OpenTabs};
 pub use order::{Item, Spot};
 pub use settings::{
     Accent, Appearance, Blur, EditorKeys, FileSort, Glass, Grays, ImageArea, ImageFit,
-    LanguageChoice, Settings,
+    LanguageChoice, LocalSession, Settings,
 };
 pub use store::{Paths, Shared, StoreError, load, save, write, write_secret};
 pub use tags::{Tag, TagColor, clean_tag};
