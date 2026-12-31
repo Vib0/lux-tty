@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{Arc, Once};
 
@@ -1420,7 +1421,8 @@ unsafe extern "C" fn decode_png(
     let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let Ok(mut reader) = decoder.read_info() else {
+    // The decoder panics on some broken pictures, and a panic must not leave this callback.
+    let Ok(Ok(mut reader)) = catch_unwind(AssertUnwindSafe(|| decoder.read_info())) else {
         return false;
     };
     let (width, height) = {
@@ -1449,9 +1451,9 @@ unsafe extern "C" fn decode_png(
         std::ptr::write_bytes(buf, 0, len);
         std::slice::from_raw_parts_mut(buf, len)
     };
-    let frame = match reader.next_frame(pixels) {
-        Ok(frame) => frame,
-        Err(_) => {
+    let frame = match catch_unwind(AssertUnwindSafe(|| reader.next_frame(pixels))) {
+        Ok(Ok(frame)) => frame,
+        _ => {
             // SAFETY: `buf` was allocated by the same allocator and has not been handed to the
             // engine.
             unsafe { ghostty_free(allocator, buf, len) };
