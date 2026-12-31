@@ -17,7 +17,7 @@ use tty_core::{
 };
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
-use tty_session::{End, Session, Shell, Size, Update, Wire, local_shells, spawn_local};
+use tty_session::{End, Session, Shell, Size, ToProgram, Update, Wire, local_shells, spawn_local};
 use tty_ssh::{Ask, Connection, Display, Error, Leftover, Pipe, RemotePath};
 
 use crate::actions::Action;
@@ -1450,6 +1450,10 @@ impl Window {
             match result {
                 Ok((connection, wire, number, new)) => {
                     if let Some(pane) = s.panes.get_mut(&id) {
+                        // The window may have changed since, as one that opens maximized does.
+                        if let Some(now) = pane.size.filter(|now| *now != size) {
+                            let _ = wire.input.send(ToProgram::Resize(now));
+                        }
                         pane.place = Place::new(&pane.source, &connection, number, &mark(id));
                         if pane.kept.is_some() {
                             pane.place.begin_anew();
