@@ -17,9 +17,10 @@ sha256=$(value sha256)
 owner=${repository%/*}
 home=https://github.com/$repository
 file=$home/releases/download/v$version/Lux.exe
-short="Terminals, files and remote desktops in one window"
-long="A small, fast alternative to MobaXterm: SSH terminals in tabs and splits, the server's files beside them,
-  Remote Desktop, and an encrypted password safe. No account and no telemetry."
+short="Modern SSH terminal with SFTP, RDP, VNC and X11 built in"
+long="Fast and flexible: SSH terminals in tabs and splits, the server's files beside them, Remote Desktop, VNC,
+  X11 and an encrypted password safe. No account and no telemetry."
+released=$(date -u -r "$folder/update.toml" +%F)
 setup_sha256=$(sha256sum "$folder/Lux-Setup.exe" | cut -d ' ' -f 1)
 out=$folder/packages
 rm -rf "$out"
@@ -60,12 +61,12 @@ END
 
 schema=https://aka.ms/winget-manifest
 manifest() { # <kind> <file>
-  echo "# yaml-language-server: \$schema=$schema.$1.1.12.0.schema.json"
+  echo "# yaml-language-server: \$schema=$schema.$1.1.28.0.schema.json"
   echo "PackageIdentifier: $owner.Lux"
   echo "PackageVersion: $version"
   cat
   echo "ManifestType: $1"
-  echo "ManifestVersion: 1.12.0"
+  echo "ManifestVersion: 1.28.0"
 }
 manifest version >"$out/winget/$owner.Lux.yaml" <<END
 DefaultLocale: en-US
@@ -77,6 +78,7 @@ MinimumOSVersion: 10.0.17763.0
 InstallerType: inno
 Scope: user
 UpgradeBehavior: install
+ReleaseDate: $released
 ProductCode: '{DA0928B8-B317-4DB8-BD54-CFDD50003356}_is1'
 # What the installer says while Lux is open.
 ExpectedReturnCodes:
@@ -93,7 +95,7 @@ Publisher: $owner
 PublisherUrl: https://github.com/$owner
 PublisherSupportUrl: $home/issues
 PackageName: Lux
-PackageUrl: $home
+PackageUrl: https://lux.vibo.sh
 License: MIT
 LicenseUrl: $home/blob/v$version/LICENSE
 ShortDescription: $short
@@ -124,8 +126,8 @@ cat >"$out/chocolatey/lux-tty.nuspec" <<END
     <authors>$owner</authors>
     <owners>$owner</owners>
     <iconUrl>https://cdn.jsdelivr.net/gh/$repository@v$version/docs/art/icon.png</iconUrl>
-    <projectUrl>$home</projectUrl>
-    <packageSourceUrl>$home/tree/main/packaging</packageSourceUrl>
+    <projectUrl>https://lux.vibo.sh</projectUrl>
+    <packageSourceUrl>$home/blob/main/scripts/packages.sh</packageSourceUrl>
     <projectSourceUrl>$home</projectSourceUrl>
     <bugTrackerUrl>$home/issues</bugTrackerUrl>
     <docsUrl>$home/blob/v$version/docs/wiki/index.md</docsUrl>
@@ -153,12 +155,14 @@ cat >"$out/chocolatey/tools/chocolateyInstall.ps1" <<END
     ChecksumType64 = 'sha256'
 }
 Get-ChocolateyWebFile @download
-# Without this, a terminal that starts Lux waits until it closes.
-New-Item "\$program.gui" -ItemType File -Force | Out-Null
+# "lux" is another package's command, so this one is lux-tty, as in Scoop.
+New-Item "\$program.ignore" -ItemType File -Force | Out-Null
+Install-BinFile -Name 'lux-tty' -Path \$program -UseStart
 \$menu = [Environment]::GetFolderPath('CommonPrograms')
 Install-ChocolateyShortcut -ShortcutFilePath (Join-Path \$menu 'Lux.lnk') -TargetPath \$program
 END
 cat >"$out/chocolatey/tools/chocolateyUninstall.ps1" <<'END'
+Uninstall-BinFile -Name 'lux-tty' -Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Definition) 'Lux.exe')
 $menu = [Environment]::GetFolderPath('CommonPrograms')
 Remove-Item (Join-Path $menu 'Lux.lnk') -ErrorAction SilentlyContinue
 END

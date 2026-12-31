@@ -55,12 +55,12 @@ jobs:
           $link = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Lux.lnk'
           choco install lux-tty --pre --yes --no-progress --source "$PWD\package"
           if ($LASTEXITCODE -ne 0) { throw 'It does not install' }
-          foreach ($file in $program, $link, "$env:ChocolateyInstall\bin\Lux.exe") {
+          foreach ($file in $program, $link, "$env:ChocolateyInstall\bin\lux-tty.exe") {
             if (-not (Test-Path $file)) { throw "$file is missing" }
           }
           choco uninstall lux-tty --yes
           if ($LASTEXITCODE -ne 0) { throw 'It does not uninstall' }
-          foreach ($file in $program, $link) {
+          foreach ($file in $program, $link, "$env:ChocolateyInstall\bin\lux-tty.exe") {
             if (Test-Path $file) { throw "$file was left behind" }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
