@@ -521,6 +521,8 @@ pub struct Window {
     /// How many dialogs there were, to tell them apart.
     pub asked: u64,
     pub scale: f32,
+    /// How large the window is, for the next start.
+    pub size: crate::size::Size,
     pub tabs: Vec<Tab>,
     pub active: usize,
     /// How wide the place for the tabs is. A guess until the first layout, as a picture has only one.
@@ -589,6 +591,7 @@ impl Window {
             background: Background::default(),
             asked: 0,
             scale: 1.0,
+            size: Default::default(),
             tabs: Vec::new(),
             active: 0,
             tab_room: 800.0,

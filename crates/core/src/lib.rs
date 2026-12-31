@@ -11,6 +11,7 @@ mod store;
 mod tags;
 mod theme;
 pub mod usage;
+mod window_size;
 mod written;
 
 include!("name.rs");
@@ -37,3 +38,4 @@ pub use theme::{
     save_theme,
 };
 pub use usage::Usage;
+pub use window_size::WindowSize;
