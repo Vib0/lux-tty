@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use tty_lang::tf;
+use tty_lang::{t, tf};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::sync::mpsc;
@@ -20,6 +20,16 @@ pub struct Shell {
     pub args: Vec<String>,
     /// The Linux distribution it is in, such as `ubuntu`. Empty: none, or not known.
     pub system: String,
+    /// Set for one the user saved, which goes by its own name.
+    pub saved: Option<Saved>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// Where it starts. Empty: the home folder.
+    pub folder: String,
+    /// Typed once it has started.
+    pub start: String,
 }
 
 impl Shell {
@@ -29,6 +39,7 @@ impl Shell {
             program: program.into(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             system: String::new(),
+            saved: None,
         }
     }
 
@@ -185,13 +196,29 @@ fn say_folder(shell: &Shell, command: &mut CommandBuilder) {
     }
 }
 
-/// Starts `shell` in the user's home folder.
+/// Starts `shell` in its folder, or else in the user's.
 pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
+    // A saved session whose shell is not on this computer.
+    if shell.program.as_os_str().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            t("Shell not found"),
+        ));
+    }
     let pair = native_pty_system()
         .openpty(pty_size(size))
         .map_err(io::Error::other)?;
     let mut command = CommandBuilder::new(&shell.program);
-    command.args(&shell.args);
+    let folder = shell.saved.as_ref().map_or("", |saved| &saved.folder);
+    match shell.linux() {
+        // The folder is one of the distribution's, or one of Windows that WSL translates.
+        Some(distribution) if !folder.is_empty() => {
+            command.args(["--cd", folder, "-d", distribution]);
+        }
+        _ => {
+            command.args(&shell.args);
+        }
+    }
     #[cfg(windows)]
     say_folder(shell, &mut command);
     command.env("TERM", "xterm-256color");
@@ -207,7 +234,14 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
             command.env_remove(name);
         }
     }
-    if let Some(home) = std::env::home_dir() {
+    if !folder.is_empty() && shell.linux().is_none() {
+        // Without this it would start in the home folder, where the command may not belong.
+        if !Path::new(folder).is_dir() {
+            let gone = tf!("Folder not found: {path}", path = folder);
+            return Err(io::Error::new(io::ErrorKind::NotFound, gone));
+        }
+        command.cwd(folder);
+    } else if let Some(home) = std::env::home_dir() {
         command.cwd(home);
     }
     let mut child = pair
@@ -294,6 +328,26 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_session_does_not_start_elsewhere_than_in_its_folder() {
+        let saved = Saved {
+            folder: "/no/such/folder".into(),
+            start: String::new(),
+        };
+        let shell = Shell {
+            saved: Some(saved),
+            ..Shell::at("/bin/sh")
+        };
+        let size = Size {
+            rows: 24,
+            cols: 80,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let why = spawn_local(&shell, size).err().expect("not started");
+        assert_eq!(why.kind(), io::ErrorKind::NotFound);
+    }
 
     #[test]
     fn shells_are_listed_once_and_only_those_people_work_in() {

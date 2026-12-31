@@ -614,6 +614,7 @@ impl Window {
             last_id: 0,
         };
         s.load();
+        s.list_sessions();
         s.reopen_tabs();
         s
     }
@@ -776,13 +777,20 @@ impl Window {
         if let Err(StoreError::Changed(_)) = result
             && let Ok(Some(theirs)) = file.load::<Settings>()
         {
-            // The commands are the user's work. The rest is as good from here.
+            // Commands and sessions are the user's work. The rest is as good from here.
+            for session in theirs.local_sessions {
+                let ours = &mut self.settings.local_sessions;
+                if ours.iter().all(|s| s.name != session.name) {
+                    ours.push(session);
+                }
+            }
             for command in theirs.commands {
                 if !self.settings.commands.contains(&command) {
                     self.settings.commands.push(command);
                 }
             }
             result = file.save(&self.settings);
+            self.list_sessions();
         }
         if let Err(e) = result {
             self.say(tf!("The settings were not saved. {e}", e));
@@ -799,6 +807,7 @@ impl Window {
             sidebar_files: ours.sidebar_files,
             ..theirs
         };
+        self.list_sessions();
         self.settle_visits();
         self.settle_language();
         if keys_differ {
@@ -1171,13 +1180,16 @@ impl Window {
         if !wanted.is_empty() {
             // All distributions were one shell of that name until 0.1.0.
             let is_wanted = |s: &&Shell| {
+                if s.saved.is_some() {
+                    return false;
+                }
                 let wsl = || s.program.ends_with("wsl.exe");
                 s.name == *wanted || *wanted == "WSL" && wsl()
             };
             let known = self.shells.iter().find(is_wanted);
             return Some(known.cloned().unwrap_or_else(|| Shell::at(wanted)));
         }
-        self.shells.first().cloned()
+        self.shells.iter().find(|s| s.saved.is_none()).cloned()
     }
 
     pub fn open_shell(&mut self, shell: Option<Shell>, tx: &mut Tx) {
@@ -1335,6 +1347,9 @@ impl Window {
                         }
                     }
                     self.attach(id, wire);
+                    if let (Some(pane), Some(saved)) = (self.panes.get(&id), &shell.saved) {
+                        begin(pane, &saved.start);
+                    }
                     self.bring_files(id);
                 }
                 Err(e) => self.fail(
@@ -1436,7 +1451,7 @@ impl Window {
                     s.attach(id, wire);
                     if let Some(pane) = s.panes.get(&id) {
                         if own {
-                            begin(pane, &host);
+                            begin(pane, &host.start);
                         } else {
                             s.begin_in_container(pane, &host);
                         }
@@ -1908,6 +1923,7 @@ impl Window {
     /// Takes over all settings at once, such as those of another computer.
     pub fn use_settings(&mut self, new: Settings, tx: &mut Tx) {
         self.settings = new;
+        self.list_sessions();
         self.settle_language();
         self.hotkeys_changed(tx);
         self.settle_memory();
@@ -1971,10 +1987,10 @@ fn first_line(error: &StoreError) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// Types what a host is set to begin with.
-fn begin(pane: &Pane, host: &Host) {
-    if let (Some(session), false) = (&pane.session, host.start.is_empty()) {
-        session.text(format!("{}\r", host.start));
+/// Types what a host or a saved session is set to begin with.
+fn begin(pane: &Pane, start: &str) {
+    if let (Some(session), false) = (&pane.session, start.is_empty()) {
+        session.text(format!("{start}\r"));
     }
 }
 

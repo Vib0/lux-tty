@@ -389,7 +389,7 @@ mod tests {
     use std::path::Path;
 
     use rune::{App, AppSpec, Env, Runtime};
-    use tty_core::{Host, Paths};
+    use tty_core::{Host, LocalSession, Paths};
 
     use super::*;
     use crate::state::{Link, Tab};
@@ -567,6 +567,39 @@ $1 main
         OpenTabs::default().leave(&paths.reopen).unwrap();
         assert!(window(&threads, dir.path()).state.tabs.is_empty());
         assert_all(&window(&threads, dir.path()).state);
+    }
+
+    #[test]
+    fn a_saved_local_session_is_listed_by_its_name_and_comes_back() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = window(&threads, dir.path());
+        let taken = old.state.shells[0].name.clone();
+        let session = |name: &str| LocalSession {
+            name: name.into(),
+            folder: "~".into(),
+            start: "make run".into(),
+            ..LocalSession::default()
+        };
+        // A shell's name, and one twice, as only a hand-written file has them.
+        old.state.settings.local_sessions = vec![session("work"), session(&taken), session("work")];
+        old.state.list_sessions();
+        let saved = old.state.shells.iter().filter(|s| s.saved.is_some());
+        let saved: Vec<_> = saved.cloned().collect();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].program, old.state.shells[0].program);
+        assert_eq!(saved[0].saved.as_ref().unwrap().start, "make run");
+
+        push(&mut old.state, vec![Source::Local(saved[0].clone())]);
+        old.state.settings.reopen = true;
+        old.state.save_settings();
+        old.state.remember_tabs();
+        let new = window(&threads, dir.path());
+        assert_eq!(names(&new.state), [["work"]]);
+
+        // One that was deleted stays closed.
+        old.state.delete_session("work");
+        assert!(window(&threads, dir.path()).state.tabs.is_empty());
     }
 
     #[test]

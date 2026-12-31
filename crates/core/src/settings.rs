@@ -283,6 +283,8 @@ pub struct Settings {
     pub log_sessions: bool,
     /// Commands kept to be typed again.
     pub commands: Vec<String>,
+    /// Shells of this computer that were set up to be opened again.
+    pub local_sessions: Vec<LocalSession>,
     /// The local shell. Empty: the system's.
     pub shell: String,
     /// Local shells that are not listed with the hosts, by name.
@@ -343,6 +345,7 @@ impl Default for Settings {
             reopen: false,
             log_sessions: false,
             commands: Vec::new(),
+            local_sessions: Vec::new(),
             shell: String::new(),
             hidden_shells: Vec::new(),
             shells_closed: false,
@@ -351,6 +354,18 @@ impl Default for Settings {
             hotkeys: BTreeMap::new(),
         }
     }
+}
+
+/// A shell of this computer with a name, a folder to start in and a command to begin with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalSession {
+    pub name: String,
+    /// By name, as in the list. Empty: the default one.
+    pub shell: String,
+    /// Empty: the home folder.
+    pub folder: String,
+    pub start: String,
 }
 
 impl Settings {

@@ -31,6 +31,7 @@ pub struct Confirm {
 pub enum Sure {
     DeleteHosts(Batch),
     DeleteTheme(String),
+    DeleteSession(String),
     DeleteFiles(PaneId, Vec<Entry>),
     Replace(PaneId, Copy),
     Paste(Vec<PaneId>, String),
@@ -96,6 +97,14 @@ impl Dialog {
         let (title, sure) = (
             tf!("Delete the theme {name}?", name),
             Sure::DeleteTheme(name.into()),
+        );
+        Dialog::confirm(title, t("This cannot be undone."), t("Delete"), true, sure)
+    }
+
+    pub fn delete_session(name: &str) -> Dialog {
+        let (title, sure) = (
+            tf!("Delete the session {name}?", name),
+            Sure::DeleteSession(name.into()),
         );
         Dialog::confirm(title, t("This cannot be undone."), t("Delete"), true, sure)
     }
@@ -349,6 +358,7 @@ impl Window {
         match confirm.sure {
             Sure::DeleteHosts(batch) => self.delete_batch(&batch, tx),
             Sure::DeleteTheme(name) => self.delete_theme(&name),
+            Sure::DeleteSession(name) => self.delete_session(&name),
             Sure::DeleteFiles(id, items) => self.delete_remote(id, items),
             Sure::Replace(id, copy) => {
                 let how = match confirm.choice {
