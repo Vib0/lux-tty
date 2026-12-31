@@ -159,6 +159,8 @@ pub struct Pane {
     /// What the program calls itself.
     pub title: String,
     pub directory: String,
+    /// Typed first in each new shell, to begin in the folder Lux was started for.
+    pub enter: Option<String>,
     pub place: Place,
     pub files: Option<FilesPanel>,
     /// The sidebar has yet to turn for this pane. Only its first connection does that, so one that
@@ -221,6 +223,7 @@ impl Pane {
             images: term::Images::default(),
             title: String::new(),
             directory: String::new(),
+            enter: None,
             place: Place::default(),
             files: None,
             turns: true,
@@ -1458,6 +1461,7 @@ impl Window {
                     s.attach(id, wire);
                     if let Some(pane) = s.panes.get(&id) {
                         if own {
+                            begin(pane, pane.enter.as_deref().unwrap_or_default());
                             begin(pane, &host.start);
                         } else {
                             s.begin_in_container(pane, &host);

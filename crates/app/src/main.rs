@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod arguments;
 mod arrange;
 mod attached;
 mod background;
@@ -120,6 +121,14 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     window.watch_updates();
     window.open_remembered();
     window.check_hosts();
+    // Example pictures have arguments of their own.
+    if !cfg!(feature = "demo") {
+        let wanted = arguments::read(start::arguments());
+        window
+            .link
+            .app
+            .update(move |s, tx| s.open_wanted(wanted, tx));
+    }
     let appearance = window.settings.appearance;
     let (transparent, backdrop) = themes::frame(&window.settings);
     #[cfg(target_os = "macos")]
