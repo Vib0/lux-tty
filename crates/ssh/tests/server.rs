@@ -2202,9 +2202,12 @@ async fn a_port_of_the_server_that_does_not_work_says_so() {
     assert_eq!(read_line(&mut program).await, "");
     assert!(said.try_recv().is_err());
 
+    // With IPv6, the server listens on both addresses, and one that is free is enough for it.
     let used = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = used.local_addr().unwrap().port();
+    let _used_too = TcpListener::bind(("::1", port));
     let taken = Forward {
-        here: used.local_addr().unwrap().port(),
+        here: port,
         ..nowhere.clone()
     };
     let taken = Tunnel::open(&connection, &taken, |_| ()).await;
