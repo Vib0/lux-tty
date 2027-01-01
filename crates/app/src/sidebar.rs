@@ -786,6 +786,7 @@ pub fn view(s: &Window, leading: f32) -> El {
                 .child(body),
         )
         .children(crate::update::line(s, l))
+        .children(crate::news::line(s, l))
         .child(passwords(s, l))
         .child(edge);
     is_near_lines(sidebar)

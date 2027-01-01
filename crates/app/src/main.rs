@@ -40,6 +40,7 @@ mod mark;
 mod menus;
 mod moving;
 mod nano;
+mod news;
 mod offer;
 mod outside;
 mod pace;
@@ -116,10 +117,12 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         app: app.handle(),
         runtime,
     };
+    let ran_before = news::ran_before(paths.as_ref());
     // Read before the window opens, so it opens in the right colours.
     let mut window = Window::new(link, paths);
     window.size = size::Size::opened_with(saved);
     window.watch_updates();
+    window.check_news(ran_before);
     window.open_remembered();
     window.check_hosts();
     window.sweep_copies();
