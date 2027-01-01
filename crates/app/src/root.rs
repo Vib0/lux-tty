@@ -1285,6 +1285,70 @@ mod tests {
         }
     }
 
+    /// The name of a folder is the server's word, or that of anyone who may make one there.
+    #[test]
+    fn a_copy_of_a_tab_begins_in_its_folder_and_runs_nothing() {
+        let kind = std::env::var("TTY_TEST_SUDO").unwrap_or_default();
+        let Some(mut desk) = desk(&kind) else { return };
+        let (first, tab) = (desk.id, desk.run.state.tabs[0].id);
+        desk.run.state.known_hosts_file = Some(desk.dir.path().join("known_hosts"));
+        desk.line("D=$(mktemp -d); cd $D; echo at $PWD.");
+        let found = |s: &Window| s.menu.as_ref().and_then(|m| m.found.clone());
+        let menu = |desk: &mut Desk| {
+            desk.wait(500);
+            let at = rune::PointerPress { x: 9.0, y: 9.0 };
+            let about = crate::menus::About::Tab(tab);
+            desk.run.update(move |s, _| s.open_menu(about, at));
+        };
+        for bad in [
+            r"x\047; touch ran; \047",
+            r"x\ntouch ran\n",
+            r"x\041\041",
+            r"\303\251",
+            "gone",
+        ] {
+            desk.line(&format!("cd $D; N=$(printf '{bad}.'); mkdir \"${{N%.}}\""));
+            desk.line("cd \"${N%.}\"; pwd");
+            if bad == "gone" {
+                desk.line("rmdir $D/gone");
+            }
+            menu(&mut desk);
+            desk.wait(1500);
+            assert_eq!(found(&desk.run.state), None, "{bad}");
+        }
+        desk.line("mkdir \"$D/a b;\\$(touch ran)\"; cd \"$D/a b;\\$(touch ran)\"");
+        menu(&mut desk);
+        desk.until("the folder", |s, _| found(s).is_some());
+        let at = found(&desk.run.state).unwrap();
+        let folder = at.folder.clone();
+        assert!(folder.ends_with("/a b;$(touch ran)"), "{folder}");
+        // A startup command would lead elsewhere, and a folder of another session is refused.
+        let pane = desk.run.state.panes.get_mut(&first).unwrap();
+        let Source::Remote(host) = &mut pane.source else {
+            panic!("not a host");
+        };
+        host.start = "cd /; touch ran".into();
+        desk.run.update(move |s, tx| {
+            let old = crate::menus::At {
+                start: at.start + 1,
+                ..at.clone()
+            };
+            s.duplicate_tab_in(tab, &old, tx);
+            assert_eq!(s.tabs.len(), 1);
+            s.duplicate_tab_in(tab, &at, tx);
+        });
+        desk.id = desk.run.state.focused().unwrap();
+        assert_ne!(desk.id, first);
+        desk.until("the copy", |s, id| s.panes[&id].is_live());
+        desk.wait(500);
+        desk.line("pwd | sed 's/^/in /'; ls -a | wc -l | sed 's/$/ files/'");
+        desk.sees("$(touch ran)");
+        desk.sees("2 files");
+        let parent = Path::new(&folder).parent().unwrap();
+        assert!(!parent.join("ran").exists());
+        let _ = fs::remove_dir_all(parent);
+    }
+
     /// `TTY_TEST_ROOT_CONTAINER` has the name of one that runs, and that only root sees.
     #[test]
     fn containers_of_root_show_while_its_files_do() {
