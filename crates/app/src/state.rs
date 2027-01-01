@@ -513,6 +513,8 @@ pub struct Window {
     pub known_hosts_file: Option<PathBuf>,
     pub safe: Keeper,
     pub updates: Updates,
+    /// An update that the sidebar still says something about.
+    pub news: bool,
     pub settings: Settings,
     /// How far down everything is, below the title bar that a Mac slides over a full screen.
     pub lowered: f32,
@@ -592,6 +594,7 @@ impl Window {
             known_hosts_file: std::env::home_dir().map(|h| h.join(".ssh").join("known_hosts")),
             safe: Keeper::at(safe),
             updates: Updates::at(login),
+            news: false,
             settings: Settings::default(),
             lowered: 0.0,
             versions: Versions::default(),

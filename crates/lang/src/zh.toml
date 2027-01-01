@@ -1456,6 +1456,12 @@
 "{option} needs a host" = "{option} 需要指定主机"
 "{option} needs a value" = "{option} 需要一个值"
 
+# app/src/news.rs
+"Dismiss" = "忽略"
+"Release notes" = "发行说明"
+"What's new" = "新功能"
+"What's new in {version}" = "{version} 版本的新功能"
+
 # app/src/outside.rs
 "Edit in {name}" = "用 {name} 编辑"
 "Open in {name}" = "用 {name} 打开"

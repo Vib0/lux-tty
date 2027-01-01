@@ -853,6 +853,22 @@ fn app_page(s: &Window, l: &'static Look) -> Vec<Line> {
     rows.push(line(t("Backup"), "", setup).also(&[t("Import…"), t("Export…")]));
     rows.push(Line::head(""));
     rows.extend(updates.into_iter().flatten());
+    let notes = row()
+        .key("release-notes")
+        .h(28.0)
+        .px(12.0)
+        .gap(7.0)
+        .items_center()
+        .radius(14.0)
+        .fill(l.hover)
+        .hover_fill(l.active)
+        .role("button")
+        .label(t("Release notes"))
+        .child(icon(&icons::GITHUB, 13.0).color(l.muted))
+        .child(text(t("Open")).font(BODY).color(l.text))
+        .on_press(Window::show_news);
+    let words = [t("What's new"), "GitHub"];
+    rows.push(line(t("Release notes"), "", notes).also(&words));
     let expert = switch(l, s.settings.expert, t("Expert mode"), |s| {
         s.settings.set_expert(!s.settings.expert);
         // It may have been found in the search while its page is open.
