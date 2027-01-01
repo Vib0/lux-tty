@@ -484,6 +484,7 @@ fn tab_base(id: u64, on: bool, height: f32) -> El {
         .no_window_drag()
         .hover_group()
         .on_press(move |s: &mut Window, tx: &mut Tx| s.press_root(id, tx))
+        .on_secondary_press(move |s: &mut Window, at, _| s.open_menu(About::Tab(id), at))
         .on_middle_press(move |s: &mut Window, tx: &mut Tx| close_tab(s, id, tx))
 }
 
