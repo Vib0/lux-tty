@@ -393,7 +393,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tty-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "directories",
  "roxmltree",
@@ -414,14 +414,14 @@ dependencies = [
 
 [[package]]
 name = "tty-ghostty"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "png",
 ]
 
 [[package]]
 name = "tty-lang"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "unicode-ident"
