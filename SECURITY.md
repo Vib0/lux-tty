@@ -71,6 +71,10 @@ No password manager can protect you from a PC that is already taken over.
 - **Earlier versions of edited files** stay in memory until Lux closes, also of files opened as root and when the
   safe locks. Lux never writes them to a file by itself, and they are not in the logs or the exported setup. "Clear"
   in their list wipes them. As with the text in an open editor, Windows may put them into its page file.
+- **Files open in an external editor** are copied to this computer, into a folder only your user can read. Lux deletes
+  the copy when its tab is closed, and at the next start if it was ended before that. What the other program keeps of a
+  file, such as a history or backups, is up to that program. It is started directly, not through a shell, and an
+  imported setup can't set it.
 - With "Master password at every start", it locks after 15 minutes without use (5 minutes to an hour, in Settings),
   when Windows locks, and when Lux closes. Windows is asked every three seconds. Open terminals stay open. Otherwise
   the safe stays open for connecting, and at the same moments Lux closes the view of the safe, takes a copied

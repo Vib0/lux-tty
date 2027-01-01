@@ -22,6 +22,7 @@ Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host
 | Show files on connect | on |
 | Files follow terminal folder | on |
 | [Files follow sudo](files.md#files-follow-sudo) (root's files while the shell is root) | off |
+| [External editor](files.md#external-editor) (preview) | none |
 | Editor keys | Normal (or Vim, nano) |
 | Keep .bak on save (`name.bak` on the server) | off |
 | Master password at every start | off |

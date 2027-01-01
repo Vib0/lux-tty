@@ -426,6 +426,15 @@ impl Files {
         }
     }
 
+    /// Where a file is for other programs, if it is on this computer.
+    pub fn on_disk(&self, path: &RemotePath) -> Option<PathBuf> {
+        let Way::Local(disk) = &*self.way else {
+            return None;
+        };
+        let at = disk.at(path).ok()?;
+        Some(if cfg!(windows) { disk::usual(at) } else { at })
+    }
+
     /// The same for another list, which has uploads of its own.
     pub fn again(&self) -> Files {
         Files {
@@ -1360,6 +1369,10 @@ fn local_name(name: &str) -> String {
 /// Whether this computer accepts it as the name of a file, and all its programs can use that.
 pub fn is_name_here(name: &str) -> bool {
     local_name(name) == name
+}
+
+pub(crate) fn is_name_on_windows(name: &str) -> bool {
+    name_on(true, name) == name
 }
 
 fn name_on(windows: bool, name: &str) -> String {

@@ -54,6 +54,14 @@ Double click a text file of up to 2 MB. Open files are listed under the tabs of 
 
 Editor keys can be normal, [Vim or nano](shortcuts.md). Find and replace is included. Lux warns if the file changed since you opened it.
 
+### External editor
+
+This is a preview. [Report a problem](https://github.com/Vib0/lux-tty/issues/new?template=bug.yml) if something goes wrong.
+
+Choose a program such as VS Code or Notepad++ under "External editor" in Settings, Files. Double click and `lux name` then open files there. The right-click menu has both editors.
+
+The file opens as a copy on your PC, and Lux uploads it each time you save, as root if it was opened as root. Lux asks first if the file changed on the server meanwhile. Uploads run until you close the file's tab in Lux, which also deletes the copy. New files and files the program can't open use Lux's editor. Files of a local terminal open in place, without a copy.
+
 ### Earlier versions
 
 The clock above the text lists the versions your saves replaced. Restore one or save it to your PC. "Earlier file versions…" (Ctrl+Shift+P) lists all files.

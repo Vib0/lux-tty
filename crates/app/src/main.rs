@@ -41,6 +41,7 @@ mod menus;
 mod moving;
 mod nano;
 mod offer;
+mod outside;
 mod pace;
 mod palette;
 mod pane;
@@ -121,6 +122,7 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     window.watch_updates();
     window.open_remembered();
     window.check_hosts();
+    window.sweep_copies();
     // Example pictures have arguments of their own.
     if !cfg!(feature = "demo") {
         let wanted = arguments::read(start::arguments());
@@ -173,6 +175,7 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         .on_window_geometry(Window::window_changed)
         .on_placement(Window::window_placed)
         .on_quit(|s, _| {
+            s.drop_copies();
             s.remember_size();
             s.remember_at_end();
         })

@@ -240,6 +240,8 @@ pub struct Settings {
     /// The files are open as root while the shell in front is root's.
     pub files_follow_sudo: bool,
     pub files_sort: FileSort,
+    /// The program that files open in. Empty: the built-in editor. It stays on this computer.
+    pub external_editor: String,
     pub editor_keys: EditorKeys,
     /// The first save of a file in the editor leaves the old one beside it, as `name.bak`. Without
     /// this it is only there while saving.
@@ -326,6 +328,7 @@ impl Default for Settings {
             files_follow: true,
             files_follow_sudo: false,
             files_sort: FileSort::Name,
+            external_editor: String::new(),
             editor_keys: EditorKeys::Normal,
             leave_backups: false,
             frame_prod: true,

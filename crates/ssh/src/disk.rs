@@ -458,6 +458,26 @@ fn verbatim(path: &str) -> String {
     }
 }
 
+/// A path as all programs know it, unless it would mean another file that way.
+pub fn usual(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) else {
+        return path;
+    };
+    let share = text.strip_prefix(r"UNC\");
+    let mut names = share.unwrap_or(text).split('\\');
+    // `C:`, which is no name.
+    if share.is_none() {
+        names.next();
+    }
+    if !names.all(crate::files::is_name_on_windows) {
+        return path;
+    }
+    match share {
+        Some(share) => format!(r"\\{share}").into(),
+        None => text.into(),
+    }
+}
+
 const DRIVE: Meta = Meta {
     kind: Kind::Folder,
     link: false,
@@ -502,6 +522,17 @@ fn under_windows(name: &str, path: &RemotePath) -> Option<PathBuf> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn other_programs_get_paths_they_know() {
+        let usual = |path: &str| usual(path.into()).to_str().unwrap().to_owned();
+        assert_eq!(usual(&verbatim(r"C:\a b\x.txt")), r"C:\a b\x.txt");
+        assert_eq!(usual(&verbatim(r"\\wsl\U\x")), r"\\wsl\U\x");
+        for odd in [r"C:\a\foo.", r"C:\nul", r"C:\con\x.txt"] {
+            assert_eq!(usual(&verbatim(odd)), verbatim(odd));
+        }
+        assert_eq!(usual("/home/me"), "/home/me");
+    }
 
     #[test]
     fn files_of_a_linux_are_where_windows_has_them() {
