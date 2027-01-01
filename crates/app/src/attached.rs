@@ -530,7 +530,11 @@ pub fn scroll_to(s: &Window, id: u64, tx: &mut Tx) {
 /// The files of another server, over the page.
 pub fn peek(s: &Window, layer: &mut Vec<El>) {
     let l = s.look();
-    let Some((root, [x, y])) = s.peek.shown.filter(|(root, _)| s.can_peek(*root)) else {
+    let Some((root, [x, y])) = s
+        .peek
+        .shown
+        .filter(|(root, _)| s.menu.is_none() && s.can_peek(*root))
+    else {
         return;
     };
     let Some(server) = s.tab_at(root).and_then(|at| s.face(&s.tabs[at])) else {

@@ -29,6 +29,8 @@ pub enum About {
     Hosts,
     /// What a new tab can be.
     New,
+    /// A tab along the top, by id.
+    Tab(u64),
     Terminal(PaneId),
     Desktop(PaneId),
     Files(PaneId),
@@ -44,11 +46,23 @@ pub struct Open {
 
 impl Window {
     pub fn open_menu(&mut self, about: About, at: PointerPress) {
+        self.close_peek();
         self.menu = Some(Open {
             about,
             at,
             tags: false,
         });
+    }
+
+    /// Closes the menu of a tab that has gone.
+    pub fn close_tab_menu(&mut self, id: u64) {
+        let of_tab = self
+            .menu
+            .as_ref()
+            .is_some_and(|open| open.about == About::Tab(id));
+        if of_tab {
+            self.menu = None;
+        }
     }
 }
 
@@ -399,6 +413,39 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .separator()
                 .item(item(s, Action::Gather).icon(&icons::GRID))
                 .item(item(s, Action::Palette).icon(&icons::SEARCH));
+        }
+        About::Tab(id) => {
+            let id = *id;
+            let Some(at) = s.tab_at(id) else { return };
+            let duplicate = s.can_duplicate(id);
+            let untile = s.tabs[at].layout.panes().len() > 1;
+            if duplicate {
+                menu = menu.item(
+                    then(t("Duplicate tab"), move |s, tx| s.duplicate_tab(id, tx))
+                        .key("duplicate-tab")
+                        .icon(&icons::COPY),
+                );
+            }
+            if untile {
+                menu = menu.item(
+                    then(t("Untile"), move |s, tx| s.scatter_tab(id, tx))
+                        .key("untile")
+                        .icon(&icons::GRID),
+                );
+            }
+            if duplicate || untile {
+                menu = menu.separator();
+            }
+            let close = move |s: &mut Window, tx: &mut Tx| {
+                if let Some(at) = s.tab_at(id) {
+                    s.close_tab(at, tx);
+                }
+            };
+            menu = menu.item(
+                then(t("Close tab"), close)
+                    .key("close-tab")
+                    .icon(&icons::CLOSE),
+            );
         }
         About::Terminal(id) => {
             let host = s.panes.get(id).and_then(|p| p.host());
