@@ -1386,6 +1386,7 @@ impl Window {
         pane.find = None;
         pane.stranger = None;
         pane.log = None;
+        pane.zmodem = None;
         let source = pane.source.clone();
         self.close_unused();
         match source {
@@ -1835,7 +1836,7 @@ impl Window {
         !shown && tab.is_some_and(|tab| !std::mem::replace(&mut tab.bell, true))
     }
 
-    /// Active ZMODEM transfer events: system dialog, progress, finish or abort.
+    /// Active file transfer events: system dialog, progress, finish or abort.
     fn zmodem_update(&mut self, id: PaneId, update: ZmodemUpdate, tx: &mut Tx) -> bool {
         match update {
             ZmodemUpdate::PickDownloadDir { token } => {
@@ -1843,7 +1844,7 @@ impl Window {
                     return false;
                 };
                 let options = FileDialogOptions {
-                    title: t("Save ZMODEM files to").into(),
+                    title: t("Save files to").into(),
                     directory: downloads(),
                     ..Default::default()
                 };
@@ -1865,7 +1866,44 @@ impl Window {
                             {
                                 session.zmodem_fail(token, e.to_string());
                             } else {
-                                s.say(tf!("ZMODEM file dialog failed. {why}", why = e));
+                                s.say(tf!("File dialog failed. {why}", why = e));
+                            }
+                        }
+                    }
+                });
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    pane.zmodem = Some(ZmodemUi::waiting(Direction::Download, handle));
+                }
+                true
+            }
+            ZmodemUpdate::PickDownloadFile { token } => {
+                let Some(start) = self.panes.get(&id).map(Pane::start_count) else {
+                    return false;
+                };
+                let options = FileDialogOptions {
+                    title: t("Save XMODEM file to").into(),
+                    directory: downloads(),
+                    ..Default::default()
+                };
+                let link = self.link.clone();
+                let handle = crate::picker::save_file(&link, tx, options, move |s, picked, _| {
+                    let current = s.panes.get(&id).is_some_and(|p| p.start_count() == start);
+                    if !current {
+                        return;
+                    }
+                    match picked {
+                        Ok(file) => {
+                            if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref())
+                            {
+                                session.zmodem_download_file(token, file);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref())
+                            {
+                                session.zmodem_fail(token, e.to_string());
+                            } else {
+                                s.say(tf!("File dialog failed. {why}", why = e));
                             }
                         }
                     }
@@ -1880,7 +1918,7 @@ impl Window {
                     return false;
                 };
                 let options = FileDialogOptions {
-                    title: t("Select files to upload (ZMODEM)").into(),
+                    title: t("Select files to upload").into(),
                     ..Default::default()
                 };
                 let link = self.link.clone();
@@ -1901,7 +1939,7 @@ impl Window {
                             {
                                 session.zmodem_fail(token, e.to_string());
                             } else {
-                                s.say(tf!("ZMODEM file dialog failed. {why}", why = e));
+                                s.say(tf!("File dialog failed. {why}", why = e));
                             }
                         }
                     }
@@ -1955,6 +1993,7 @@ impl Window {
                 true
             }
             ZmodemUpdate::Aborted {
+                protocol,
                 direction: _,
                 reason,
             } => {
@@ -1962,24 +2001,31 @@ impl Window {
                     pane.zmodem = None;
                 }
                 let words = match reason {
-                    tty_session::AbortReason::IdleTimeout => {
-                        t("ZMODEM transfer timed out and was stopped").to_owned()
-                    }
+                    tty_session::AbortReason::IdleTimeout => tf!(
+                        "{protocol} transfer timed out and was stopped",
+                        protocol = protocol.label()
+                    ),
                     tty_session::AbortReason::UserCancelled => {
-                        t("ZMODEM transfer cancelled").to_owned()
+                        tf!("{protocol} transfer cancelled", protocol = protocol.label())
                     }
-                    tty_session::AbortReason::RemoteCancelled => {
-                        t("ZMODEM transfer cancelled by the remote side").to_owned()
-                    }
-                    tty_session::AbortReason::DialogFailed(why) => {
-                        tf!("ZMODEM file dialog failed. {why}", why)
-                    }
-                    tty_session::AbortReason::ProtocolError(why) => {
-                        tf!("ZMODEM transfer stopped: {why}", why)
-                    }
-                    tty_session::AbortReason::Disconnected => {
-                        t("ZMODEM transfer ended with the connection").to_owned()
-                    }
+                    tty_session::AbortReason::RemoteCancelled => tf!(
+                        "{protocol} transfer cancelled by the remote side",
+                        protocol = protocol.label()
+                    ),
+                    tty_session::AbortReason::DialogFailed(why) => tf!(
+                        "{protocol} file dialog failed. {why}",
+                        protocol = protocol.label(),
+                        why
+                    ),
+                    tty_session::AbortReason::ProtocolError(why) => tf!(
+                        "{protocol} transfer stopped: {why}",
+                        protocol = protocol.label(),
+                        why
+                    ),
+                    tty_session::AbortReason::Disconnected => tf!(
+                        "{protocol} transfer ended with the connection",
+                        protocol = protocol.label()
+                    ),
                 };
                 self.say(words);
                 true
@@ -2265,13 +2311,16 @@ fn directory(url: &str) -> String {
 /// Where downloads go unless another folder is picked.
 /// The notice shown when a ZMODEM transfer finishes: size, time, average speed and paths.
 fn zmodem_finished_notice(summary: &TransferSummary) -> String {
+    let protocol = summary.protocol.label();
     let mut lines = vec![match summary.skipped {
         0 => tf!(
-            "ZMODEM transfer finished: {completed} file(s)",
+            "{protocol} transfer finished: {completed} file(s)",
+            protocol,
             completed = summary.completed
         ),
         skipped => tf!(
-            "ZMODEM transfer finished: {completed} file(s), {skipped} skipped",
+            "{protocol} transfer finished: {completed} file(s), {skipped} skipped",
+            protocol,
             completed = summary.completed,
             skipped
         ),
@@ -2383,7 +2432,7 @@ mod tests {
     use super::{directory, user_in, zmodem_finished_notice};
     use std::path::PathBuf;
     use std::time::Duration;
-    use tty_session::{Direction, TransferSummary};
+    use tty_session::{Direction, ModemKind, TransferSummary};
 
     fn summary(
         direction: Direction,
@@ -2392,6 +2441,7 @@ mod tests {
         paths: Vec<PathBuf>,
     ) -> TransferSummary {
         TransferSummary {
+            protocol: ModemKind::Zmodem,
             direction,
             completed: paths.len(),
             skipped: 0,

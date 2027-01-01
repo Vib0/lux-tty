@@ -1,8 +1,10 @@
-//! ZMODEM (`rz` / `sz`) transfers, with no network or UI of its own.
+//! ZMODEM (`rz` / `sz`) and XMODEM/YMODEM (`rx` / `sx` / `rb` / `sb`) transfers,
+//! with no network or UI of its own.
 //!
-//! The protocol can run over any byte stream: the detector spots a valid ZRQINIT or
-//! ZRINIT in a terminal's output, and the host then takes every byte until the
-//! transfer finishes, fails or has been quiet for its idle timeout.
+//! The protocols can run over any byte stream. ZMODEM starts when the detector spots
+//! a valid ZRQINIT or ZRINIT in a terminal's output; XMODEM/YMODEM are started
+//! manually by the UI. The host then takes every byte until the transfer finishes,
+//! fails or has been quiet for its idle timeout.
 
 pub mod codec;
 pub mod crc;
@@ -10,17 +12,19 @@ pub mod detector;
 pub mod host;
 pub mod io;
 pub mod name;
+pub mod xymodem;
 
 pub use codec::{Header, ParseEvent, Parser};
 pub use detector::{Detector, Trigger};
 pub use host::{Event as HostEvent, Host, Stage};
 pub use io::{DiskIo, IoRequest, IoResponse, UploadEntry};
+pub use xymodem::XymodemHost;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 /// The default time without useful protocol progress before a transfer is ended.
-pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a waiting side retries its last frame without touching the idle timeout.
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(10);
 /// How long the stream is drained after a cancel sequence.
@@ -28,13 +32,31 @@ pub const CANCEL_DRAIN: Duration = Duration::from_millis(300);
 /// How long a receiver waits for the peer's `OO` after sending its final ZFIN.
 pub const OO_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Direction of a ZMODEM transfer, from the local terminal's point of view.
+/// Direction of a file transfer, from the local terminal's point of view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
-    /// Remote ran `sz` (sent `ZRQINIT`): receive and save files locally.
+    /// The remote side sends: receive and save files locally.
     Download,
-    /// Remote ran `rz` (sent `ZRINIT`): pick local files and upload them.
+    /// The remote side receives: pick local files and upload them.
     Upload,
+}
+
+/// Which file transfer protocol a session is using.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModemKind {
+    Zmodem,
+    Xmodem,
+    Ymodem,
+}
+
+impl ModemKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ModemKind::Zmodem => "ZMODEM",
+            ModemKind::Xmodem => "XMODEM",
+            ModemKind::Ymodem => "YMODEM",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +77,7 @@ pub enum AbortReason {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferProgress {
+    pub protocol: ModemKind,
     pub direction: Direction,
     pub file_name: String,
     pub file_index: usize,
@@ -67,6 +90,7 @@ pub struct TransferProgress {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferSummary {
+    pub protocol: ModemKind,
     pub direction: Direction,
     pub completed: usize,
     pub skipped: usize,

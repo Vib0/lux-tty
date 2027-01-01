@@ -16,7 +16,7 @@ pub use local::{Saved, Shell, local_shells, spawn_local};
 pub use log::Log;
 pub use session::{Session, Update, ZmodemOptions, ZmodemUpdate};
 pub use tty_ghostty as terminal;
-pub use tty_zmodem::{AbortReason, Direction, TransferProgress, TransferSummary};
+pub use tty_zmodem::{AbortReason, Direction, ModemKind, TransferProgress, TransferSummary};
 
 use tokio::sync::mpsc;
 

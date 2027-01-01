@@ -3,6 +3,7 @@
 use rune::Tx;
 use tty_core::Appearance;
 use tty_lang::{later, t};
+use tty_session::{Direction, ModemKind};
 
 use crate::dialogs::Dialog;
 use crate::keys::MAC;
@@ -31,6 +32,10 @@ pub enum Action {
     ClosePane,
     CloseTab,
     Reconnect,
+    XmodemReceive,
+    YmodemReceive,
+    XmodemSend,
+    YmodemSend,
     Together,
     Gather,
     Scatter,
@@ -89,6 +94,10 @@ impl Action {
         Action::Disks,
         Action::Ports,
         Action::Reconnect,
+        Action::XmodemReceive,
+        Action::YmodemReceive,
+        Action::XmodemSend,
+        Action::YmodemSend,
         Action::SendDelete,
         Action::ClosePane,
         Action::CloseTab,
@@ -135,6 +144,10 @@ impl Action {
             Action::ClosePane => later("Close pane"),
             Action::CloseTab => later("Close tab"),
             Action::Reconnect => later("Reconnect"),
+            Action::XmodemReceive => later("Receive files with XMODEM…"),
+            Action::YmodemReceive => later("Receive files with YMODEM…"),
+            Action::XmodemSend => later("Send files with XMODEM…"),
+            Action::YmodemSend => later("Send files with YMODEM…"),
             Action::Together => later("Broadcast input"),
             Action::Gather => later("Tile all sessions"),
             Action::Scatter => later("Sessions to separate tabs"),
@@ -202,6 +215,24 @@ impl Window {
         }
     }
 
+    fn start_xymodem(&mut self, protocol: ModemKind, direction: Direction) {
+        if !self.settings.zmodem_enabled {
+            self.say(t("File transfer is turned off"));
+            return;
+        }
+        let Some(pane) = self.focused_pane() else {
+            self.say(t("No open terminal"));
+            return;
+        };
+        if !pane.is_live() {
+            self.say(t("No open terminal"));
+            return;
+        }
+        if let Some(session) = pane.session.as_ref() {
+            session.zmodem_start(protocol, direction);
+        }
+    }
+
     pub fn act(&mut self, action: Action, tx: &mut Tx) {
         self.menu = None;
         let focused = self.focused();
@@ -263,6 +294,22 @@ impl Window {
                     self.start(id, tx);
                 }
             }
+            Action::XmodemReceive if session(self) => {
+                self.start_xymodem(ModemKind::Xmodem, Direction::Download);
+            }
+            Action::YmodemReceive if session(self) => {
+                self.start_xymodem(ModemKind::Ymodem, Direction::Download);
+            }
+            Action::XmodemSend if session(self) => {
+                self.start_xymodem(ModemKind::Xmodem, Direction::Upload);
+            }
+            Action::YmodemSend if session(self) => {
+                self.start_xymodem(ModemKind::Ymodem, Direction::Upload);
+            }
+            Action::XmodemReceive
+            | Action::YmodemReceive
+            | Action::XmodemSend
+            | Action::YmodemSend => self.say(t("No open terminal")),
             Action::Together => {
                 self.toggle_together();
                 self.refocus(tx);

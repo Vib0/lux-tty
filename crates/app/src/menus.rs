@@ -4,6 +4,7 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{MenuEntry, MenuItem, context_menu};
 use tty_core::{GuestKind, Host, HostId, Protocol};
 use tty_lang::{t, tf};
+use tty_session::{Direction, ModemKind};
 
 use crate::actions::Action;
 use crate::dialogs::Dialog;
@@ -40,6 +41,8 @@ pub struct Open {
     pub at: PointerPress,
     /// Whether the tags show beside it.
     pub tags: bool,
+    pub xmodem: bool,
+    pub ymodem: bool,
 }
 
 impl Window {
@@ -48,6 +51,8 @@ impl Window {
             about,
             at,
             tags: false,
+            xmodem: false,
+            ymodem: false,
         });
     }
 }
@@ -58,6 +63,44 @@ pub fn menu_under(tx: &mut Tx, key: impl Into<String>, about: About) {
         let [x, y, _, h] = place.unwrap_or_default();
         s.open_menu(about, PointerPress { x, y: y + h + 4.0 });
     });
+}
+
+/// Starts an XMODEM/YMODEM transfer in the terminal `id`, from its own menu.
+fn modem(id: PaneId, protocol: ModemKind, direction: Direction) -> impl Fn(&mut Window, &mut Tx) {
+    move |s: &mut Window, _: &mut Tx| {
+        if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref()) {
+            session.zmodem_start(protocol, direction);
+        }
+    }
+}
+
+/// The receive/send submenu for one XMODEM/YMODEM protocol.
+fn modem_menu(
+    id: PaneId,
+    protocol: ModemKind,
+    open: bool,
+    remember: impl Fn(&mut Open, bool) + 'static,
+) -> MenuItem {
+    let entries = vec![
+        MenuEntry::item(
+            then(
+                t("Receive files…"),
+                modem(id, protocol, Direction::Download),
+            )
+            .icon(&icons::DOWNLOAD),
+        ),
+        MenuEntry::item(
+            then(t("Send files…"), modem(id, protocol, Direction::Upload)).icon(&icons::UPLOAD),
+        ),
+    ];
+    MenuItem::new(protocol.label())
+        .icon(&icons::FILES)
+        .submenu(entries, open)
+        .on_submenu(move |s: &mut Window, open| {
+            if let Some(menu) = &mut s.menu {
+                remember(menu, open);
+            }
+        })
 }
 
 fn item(s: &Window, action: Action) -> MenuItem {
@@ -415,7 +458,23 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let id = *id;
             menu = menu
                 .item(then(log, move |s, _| s.toggle_log(id)).icon(&icons::SAVE))
-                .separator()
+                .separator();
+            if s.settings.zmodem_enabled
+                && s.panes
+                    .get(&id)
+                    .is_some_and(|p| p.is_live() && p.zmodem.is_none() && p.session.is_some())
+            {
+                let xmodem = s.menu.as_ref().is_some_and(|m| m.xmodem);
+                let ymodem = s.menu.as_ref().is_some_and(|m| m.ymodem);
+                menu = menu
+                    .item(modem_menu(id, ModemKind::Xmodem, xmodem, |menu, open| {
+                        menu.xmodem = open
+                    }))
+                    .item(modem_menu(id, ModemKind::Ymodem, ymodem, |menu, open| {
+                        menu.ymodem = open
+                    }));
+            }
+            menu = menu
                 .item(item(s, Action::SplitRight).icon(&icons::SPLIT_RIGHT))
                 .item(item(s, Action::SplitDown).icon(&icons::SPLIT_DOWN));
             if s.can_type_together() {

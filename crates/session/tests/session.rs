@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use tty_session::terminal::{Key, KeyPress, Mods, Rgb, Screen, Select, Theme};
 use tty_session::{
-    AbortReason, Direction, End, Session, Shell, Size, Update, ZmodemOptions, ZmodemUpdate,
-    spawn_local,
+    AbortReason, Direction, End, FromProgram, ModemKind, OUTPUT_QUEUE, Session, Shell, Size,
+    ToProgram, TransferSummary, Update, Wire, ZmodemOptions, ZmodemUpdate, spawn_local,
 };
 
 const SIZE: Size = Size {
@@ -619,11 +619,11 @@ fn zmodem_pick_upload_files_sends_with_real_rz() {
 }
 
 #[test]
-fn zmodem_idle_timeout_is_two_minutes_and_ignores_late_callbacks() {
-    // The real default is 120 seconds; this uses a short one to test the same path.
+fn zmodem_idle_timeout_is_thirty_seconds_and_ignores_late_callbacks() {
+    // The real default is 30 seconds; this uses a short one to test the same path.
     assert_eq!(
         ZmodemOptions::default().idle_timeout,
-        Duration::from_secs(120)
+        Duration::from_secs(30)
     );
     let options = ZmodemOptions {
         enabled: true,
@@ -641,7 +641,10 @@ fn zmodem_idle_timeout_is_two_minutes_and_ignores_late_callbacks() {
     };
     let start = Instant::now();
     loop {
-        if let Update::Zmodem(ZmodemUpdate::Aborted { direction, reason }) = run.next() {
+        if let Update::Zmodem(ZmodemUpdate::Aborted {
+            direction, reason, ..
+        }) = run.next()
+        {
             assert_eq!(direction, Direction::Download);
             assert_eq!(reason, AbortReason::IdleTimeout);
             break;
@@ -965,4 +968,444 @@ fn reconnect_cancels_pending_download_commit() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(std::fs::read_dir(dst.path()).unwrap().count(), 0);
+}
+
+fn wire_run() -> (
+    Run,
+    tokio::sync::mpsc::Sender<FromProgram>,
+    tokio::sync::mpsc::UnboundedReceiver<ToProgram>,
+) {
+    wire_run_with(ZmodemOptions::default())
+}
+
+fn wire_run_with(
+    options: ZmodemOptions,
+) -> (
+    Run,
+    tokio::sync::mpsc::Sender<FromProgram>,
+    tokio::sync::mpsc::UnboundedReceiver<ToProgram>,
+) {
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(OUTPUT_QUEUE);
+    let (in_tx, in_rx) = tokio::sync::mpsc::unbounded_channel();
+    let wire = Wire {
+        output: out_rx,
+        input: in_tx,
+        process: None,
+    };
+    let (tx, updates) = channel();
+    let session = Session::start_with_options(wire, SIZE, &theme(), 1 << 20, options, move |u| {
+        let _ = tx.send(u);
+    })
+    .unwrap();
+    (
+        Run {
+            session,
+            updates,
+            text: String::new(),
+            screen: None,
+            ended: None,
+        },
+        out_tx,
+        in_rx,
+    )
+}
+
+fn read_input(
+    in_rx: &mut tokio::sync::mpsc::UnboundedReceiver<ToProgram>,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
+    while Instant::now() < deadline {
+        match in_rx.try_recv() {
+            Ok(ToProgram::Input(bytes)) => return Some(bytes),
+            Ok(ToProgram::Resize(_)) => {}
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return None,
+        }
+    }
+    None
+}
+
+fn read_input_until(
+    in_rx: &mut tokio::sync::mpsc::UnboundedReceiver<ToProgram>,
+    needle: &[u8],
+    timeout: Duration,
+) -> Vec<u8> {
+    let deadline = Instant::now() + timeout;
+    let mut all = Vec::new();
+    while Instant::now() < deadline {
+        let Some(bytes) = read_input(in_rx, deadline) else {
+            break;
+        };
+        all.extend_from_slice(&bytes);
+        if all.windows(needle.len()).any(|window| window == needle) {
+            return all;
+        }
+    }
+    panic!("timed out waiting for protocol bytes {needle:?}; got {all:?}");
+}
+
+fn screen_text(screen: &Screen) -> String {
+    screen
+        .rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn wait_screen_contains(run: &Run, needle: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Some(screen) = run.session.take_screen()
+            && screen_text(&screen).contains(needle)
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+fn wait_finished(run: &mut Run) -> TransferSummary {
+    loop {
+        match run.next() {
+            Update::Zmodem(ZmodemUpdate::Finished(summary)) => return summary,
+            Update::Zmodem(ZmodemUpdate::Aborted { reason, .. }) => {
+                panic!("aborted: {reason:?}")
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn manual_ymodem_receive_starts_without_remote_handshake() {
+    let (mut run, out, mut input) = wire_run();
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Download);
+    let token = loop {
+        if let Update::Zmodem(ZmodemUpdate::PickDownloadDir { token }) = run.next() {
+            break token;
+        }
+    };
+    let dst = tempfile::tempdir().unwrap();
+    run.session
+        .zmodem_download_dir(token, Some(dst.path().to_path_buf()));
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    let mut payload = b"manual.txt\0".to_vec();
+    payload.extend_from_slice(b"5 0 644\0");
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        0, &payload, 128, true,
+    )))
+    .unwrap();
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        1, b"hello", 128, true,
+    )))
+    .unwrap();
+    read_input_until(&mut input, &[0x06], Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(vec![0x04])).unwrap();
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        0,
+        &[0u8; 128],
+        128,
+        true,
+    )))
+    .unwrap();
+    let summary = wait_finished(&mut run);
+    assert_eq!(summary.protocol, ModemKind::Ymodem);
+    assert_eq!(summary.completed, 1);
+    assert_eq!(
+        std::fs::read(dst.path().join("manual.txt")).unwrap(),
+        b"hello"
+    );
+}
+
+#[test]
+fn manual_xmodem_download_restores_a_prompt_that_arrived_with_eot() {
+    let (mut run, out, mut input) = wire_run();
+    run.session
+        .zmodem_start(ModemKind::Xmodem, Direction::Download);
+    let token = loop {
+        if let Update::Zmodem(ZmodemUpdate::PickDownloadFile { token }) = run.next() {
+            break token;
+        }
+    };
+    let dst = tempfile::tempdir().unwrap();
+    let target = dst.path().join("prompt.bin");
+    run.session
+        .zmodem_download_file(token, Some(target.clone()));
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        1, b"hello", 128, true,
+    )))
+    .unwrap();
+    read_input_until(&mut input, &[0x06], Duration::from_secs(5));
+    let mut tail = vec![0x04];
+    tail.extend_from_slice(b"PROMPT$ ");
+    out.blocking_send(FromProgram::Output(tail)).unwrap();
+    let summary = wait_finished(&mut run);
+    assert_eq!(summary.protocol, ModemKind::Xmodem);
+    assert_eq!(std::fs::read(&target).unwrap(), b"hello");
+    assert!(
+        wait_screen_contains(&run, "PROMPT$", Duration::from_secs(2)),
+        "the shell prompt after XMODEM EOT must be shown"
+    );
+}
+
+#[test]
+fn manual_ymodem_download_accepts_input_before_sender_starts() {
+    let (mut run, out, mut input) = wire_run();
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Download);
+    let token = loop {
+        if let Update::Zmodem(ZmodemUpdate::PickDownloadDir { token }) = run.next() {
+            break token;
+        }
+    };
+    let dst = tempfile::tempdir().unwrap();
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    run.session
+        .zmodem_download_dir(token, Some(dst.path().to_path_buf()));
+    // The receiver's first C after choosing the folder means input is open again.
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    run.session.text("sb manual.txt\r".into());
+    let typed = read_input_until(&mut input, b"sb manual.txt\r", Duration::from_secs(5));
+    assert!(
+        typed
+            .windows(b"sb manual.txt\r".len())
+            .any(|w| w == b"sb manual.txt\r"),
+        "{typed:?}"
+    );
+    out.blocking_send(FromProgram::Output(b"$ sb manual.txt\r\n".to_vec()))
+        .unwrap();
+    let mut payload = b"manual.txt\0".to_vec();
+    payload.extend_from_slice(b"5 0 644\0");
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        0, &payload, 128, true,
+    )))
+    .unwrap();
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        1, b"hello", 128, true,
+    )))
+    .unwrap();
+    read_input_until(&mut input, &[0x06], Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(vec![0x04])).unwrap();
+    read_input_until(&mut input, b"C", Duration::from_secs(5));
+    out.blocking_send(FromProgram::Output(tty_zmodem::xymodem::encode_block(
+        0,
+        &[0u8; 128],
+        128,
+        true,
+    )))
+    .unwrap();
+    let summary = wait_finished(&mut run);
+    assert_eq!(summary.protocol, ModemKind::Ymodem);
+    assert_eq!(summary.completed, 1);
+    assert_eq!(
+        std::fs::read(dst.path().join("manual.txt")).unwrap(),
+        b"hello"
+    );
+}
+
+#[test]
+fn disabled_file_transfer_setting_rejects_manual_start() {
+    let options = ZmodemOptions {
+        enabled: false,
+        idle_timeout: Duration::from_secs(30),
+    };
+    let (run, _out, _input) = wire_run_with(options);
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Download);
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        match run
+            .updates
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(Update::Zmodem(update)) => panic!("unexpected transfer update: {update:?}"),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+#[test]
+fn manual_ymodem_download_saves_with_real_sb() {
+    if std::process::Command::new("sb")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_err()
+    {
+        return;
+    }
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..=255u8).cycle().take(12_000).collect();
+    let file = src.path().join("thirdpart.tgz");
+    std::fs::write(&file, &data).unwrap();
+    let script = format!("sb -b -q '{}'; echo AFTER", file.display());
+    let mut run = run(&script);
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Download);
+    loop {
+        match run.next() {
+            Update::Zmodem(ZmodemUpdate::PickDownloadDir { token }) => {
+                run.session
+                    .zmodem_download_dir(token, Some(dst.path().to_path_buf()));
+                break;
+            }
+            Update::Zmodem(ZmodemUpdate::Aborted { reason, .. }) => {
+                panic!("aborted before picking: {reason:?}")
+            }
+            _ => {}
+        }
+    }
+    loop {
+        match run.next() {
+            Update::Zmodem(ZmodemUpdate::Finished(summary)) => {
+                assert_eq!(summary.protocol, ModemKind::Ymodem);
+                assert_eq!(summary.direction, Direction::Download);
+                assert_eq!(summary.completed, 1);
+                assert_eq!(summary.total_bytes, data.len() as u64);
+                break;
+            }
+            Update::Zmodem(ZmodemUpdate::Aborted { reason, .. }) => {
+                panic!("aborted during download: {reason:?}")
+            }
+            _ => {}
+        }
+    }
+    let got = std::fs::read(dst.path().join("thirdpart.tgz")).unwrap();
+    assert_eq!(got, data);
+    run.until_text("AFTER");
+}
+
+#[test]
+fn manual_ymodem_upload_waits_for_receiver_and_passes_input() {
+    let (mut run, out, mut input) = wire_run();
+    let src = tempfile::tempdir().unwrap();
+    let file = src.path().join("up.bin");
+    std::fs::write(&file, b"hello").unwrap();
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Upload);
+    let token = loop {
+        if let Update::Zmodem(ZmodemUpdate::PickUploadFiles { token }) = run.next() {
+            break token;
+        }
+    };
+    run.session.zmodem_upload_files(token, Some(vec![file]));
+    // The file is prepared, but nothing may go out until the receiver asks with C.
+    assert!(
+        read_input(&mut input, Instant::now() + Duration::from_millis(200)).is_none(),
+        "a manual upload must wait for the receiver handshake"
+    );
+    // Ctrl+C reaches the remote shell too while waiting for the receiver.
+    run.session.text("\u{3}".into());
+    let interrupt = read_input_until(&mut input, &[0x03], Duration::from_secs(5));
+    assert_eq!(interrupt, vec![0x03]);
+    // Typing still reaches the remote shell so the user can start rb.
+    run.session.text("rb --ymodem\r".into());
+    let typed = read_input_until(&mut input, b"rb --ymodem\r", Duration::from_secs(5));
+    assert_eq!(typed, b"rb --ymodem\r");
+    out.blocking_send(FromProgram::Output(b"rb: ready to receive\r\nC".to_vec()))
+        .unwrap();
+    let header = read_input_until(&mut input, &[0x01], Duration::from_secs(5));
+    assert!(header.starts_with(&[0x01, 0x00, 0xff]), "{header:?}");
+    assert!(header.windows(7).any(|window| window == b"up.bin\0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    out.blocking_send(FromProgram::Output(vec![0x06, b'C']))
+        .unwrap();
+    let data = read_input(&mut input, deadline).unwrap();
+    assert_eq!(&data[..3], &[0x01, 0x01, 0xfe], "{data:?}");
+    assert_eq!(&data[3..8], b"hello");
+    out.blocking_send(FromProgram::Output(vec![0x06])).unwrap();
+    let eot = read_input(&mut input, deadline).unwrap();
+    assert_eq!(eot, vec![0x04]);
+    out.blocking_send(FromProgram::Output(vec![0x06, b'C']))
+        .unwrap();
+    let end = read_input(&mut input, deadline).unwrap();
+    assert_eq!(&end[..3], &[0x01, 0x00, 0xff]);
+    out.blocking_send(FromProgram::Output(vec![0x06])).unwrap();
+    let summary = wait_finished(&mut run);
+    assert_eq!(summary.protocol, ModemKind::Ymodem);
+    assert_eq!(summary.direction, Direction::Upload);
+    assert_eq!(summary.completed, 1);
+}
+
+#[test]
+fn manual_ymodem_upload_saves_with_real_rb() {
+    if std::process::Command::new("rb")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_err()
+    {
+        return;
+    }
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..=255u8).cycle().take(9_000).collect();
+    let file = src.path().join("thirdpart.tgz");
+    std::fs::write(&file, &data).unwrap();
+    let mut run = run("exec bash --norc --noprofile -i");
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Upload);
+    let token = loop {
+        if let Update::Zmodem(ZmodemUpdate::PickUploadFiles { token }) = run.next() {
+            break token;
+        }
+    };
+    run.session.zmodem_upload_files(token, Some(vec![file]));
+    run.session
+        .text(format!("cd '{}' && rb --ymodem -q\r", dst.path().display()));
+    loop {
+        match run.next() {
+            Update::Zmodem(ZmodemUpdate::Finished(summary)) => {
+                assert_eq!(summary.protocol, ModemKind::Ymodem);
+                assert_eq!(summary.direction, Direction::Upload);
+                assert_eq!(summary.completed, 1);
+                assert_eq!(summary.total_bytes, data.len() as u64);
+                break;
+            }
+            Update::Zmodem(ZmodemUpdate::Aborted { reason, .. }) => {
+                panic!("aborted during upload: {reason:?}")
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        std::fs::read(dst.path().join("thirdpart.tgz")).unwrap(),
+        data
+    );
+}
+
+#[test]
+fn manual_start_is_ignored_after_session_ended() {
+    let (mut run, out, _input) = wire_run();
+    out.blocking_send(FromProgram::Ended(End::Exited(0)))
+        .unwrap();
+    assert_eq!(run.until_end(), End::Exited(0));
+    run.session
+        .zmodem_start(ModemKind::Ymodem, Direction::Download);
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        match run
+            .updates
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(Update::Zmodem(update)) => {
+                panic!("ended session must not start a manual transfer: {update:?}")
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
 }

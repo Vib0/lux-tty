@@ -17,6 +17,7 @@
 "Edit theme…" = "编辑主题…"
 "Export backup…" = "导出备份…"
 "Export hosts as a table…" = "将主机导出为表格…"
+"File transfer is turned off" = "文件传输已关闭"
 "Find in output…" = "在输出中查找…"
 "Forward ports…" = "转发端口…"
 "Go to pane" = "转到窗格"
@@ -39,11 +40,17 @@
 "Paste" = "粘贴"
 "Previous tab" = "上一个标签页"
 "Reconnect" = "重新连接"
+"Receive files with XMODEM…" = "使用 XMODEM 接收文件…"
+"Receive files with YMODEM…" = "使用 YMODEM 接收文件…"
+"Receive files…" = "接收文件…"
 "Reset text size" = "恢复默认文字大小"
 "Saved commands…" = "已保存的命令…"
 "Search" = "搜索"
 "Select all" = "全选"
 "Send Ctrl+Alt+Del" = "发送 Ctrl+Alt+Del"
+"Send files with XMODEM…" = "使用 XMODEM 发送文件…"
+"Send files with YMODEM…" = "使用 YMODEM 发送文件…"
+"Send files…" = "发送文件…"
 "Sessions to separate tabs" = "将会话分到单独的标签页"
 "Settings…" = "设置…"
 "Smaller text" = "缩小文字"
@@ -1447,29 +1454,31 @@
 # app/src/pane.rs
 "Preparing…" = "准备中…"
 "Waiting for files…" = "等待选择文件…"
-"Waiting for folder…" = "等待选择文件夹…"
+"Waiting for save location…" = "等待选择保存位置…"
 "Waiting for protocol response ({idle}s / {timeout}s)" = "等待协议响应（已静默 {idle} 秒 / {timeout} 秒）"
 
 # app/src/settings.rs
 "Stop waiting after this long without protocol progress" = "超过此时长没有协议进展就停止等待"
-"ZMODEM file transfer" = "ZMODEM 文件传输"
-"ZMODEM idle timeout" = "ZMODEM 空闲超时"
+"Transfer idle timeout" = "传输空闲超时"
+"ZMODEM/XMODEM/YMODEM file transfer" = "ZMODEM/XMODEM/YMODEM 文件传输"
 
 # app/src/state.rs
-"Save ZMODEM files to" = "将 ZMODEM 文件保存到"
-"Select files to upload (ZMODEM)" = "选择要上传的文件（ZMODEM）"
-"ZMODEM file dialog failed. {why}" = "ZMODEM 文件对话框失败。{why}"
-"ZMODEM transfer cancelled" = "ZMODEM 传输已取消"
-"ZMODEM transfer cancelled by the remote side" = "ZMODEM 传输已被远端取消"
-"ZMODEM transfer ended with the connection" = "ZMODEM 传输随连接结束"
-"ZMODEM transfer finished: {completed} file(s)" = "ZMODEM 传输完成：{completed} 个文件"
-"ZMODEM transfer finished: {completed} file(s), {skipped} skipped" = "ZMODEM 传输完成：{completed} 个文件，跳过 {skipped} 个"
-"ZMODEM transfer stopped: {why}" = "ZMODEM 传输已停止：{why}"
-"ZMODEM transfer timed out and was stopped" = "ZMODEM 传输超时，已停止"
+"File dialog failed. {why}" = "文件对话框失败。{why}"
+"Save XMODEM file to" = "将 XMODEM 文件保存到"
+"Save files to" = "将文件保存到"
+"Select files to upload" = "选择要上传的文件"
+"{protocol} file dialog failed. {why}" = "{protocol} 文件对话框失败。{why}"
+"{protocol} transfer cancelled" = "{protocol} 传输已取消"
+"{protocol} transfer cancelled by the remote side" = "{protocol} 传输已被远端取消"
+"{protocol} transfer ended with the connection" = "{protocol} 传输随连接结束"
+"{protocol} transfer finished: {completed} file(s)" = "{protocol} 传输完成：{completed} 个文件"
+"{protocol} transfer finished: {completed} file(s), {skipped} skipped" = "{protocol} 传输完成：{completed} 个文件，跳过 {skipped} 个"
+"{protocol} transfer stopped: {why}" = "{protocol} 传输已停止：{why}"
+"{protocol} transfer timed out and was stopped" = "{protocol} 传输超时，已停止"
 
 # session/src/session.rs
-"[Lux] ZMODEM transfer timed out ({minutes} minutes without a protocol response); it was stopped." = "[Lux] ZMODEM 传输超时（连续 {minutes} 分钟没有协议响应），已停止。"
-"[Lux] ZMODEM transfer timed out ({secs} seconds without a protocol response); it was stopped." = "[Lux] ZMODEM 传输超时（连续 {secs} 秒没有协议响应），已停止。"
+"[Lux] {protocol} transfer timed out ({minutes} minutes without a protocol response); it was stopped." = "[Lux] {protocol} 传输超时（连续 {minutes} 分钟没有协议响应），已停止。"
+"[Lux] {protocol} transfer timed out ({secs} seconds without a protocol response); it was stopped." = "[Lux] {protocol} 传输超时（连续 {secs} 秒没有协议响应），已停止。"
 
 # zmodem/src/host.rs
 "Could not create the downloaded file" = "无法创建下载文件"
@@ -1483,6 +1492,15 @@
 "ZMODEM cannot receive files of 4 GiB or more; use the SFTP file manager" = "ZMODEM 无法接收 4 GiB 及以上的文件，请使用 SFTP 文件管理器"
 "ZMODEM cannot send files of 4 GiB or more; use the SFTP file manager" = "ZMODEM 无法发送 4 GiB 及以上的文件，请使用 SFTP 文件管理器"
 
+# zmodem/src/xymodem.rs
+"The chosen file name is not valid" = "所选文件名无效"
+"The file name is too long for YMODEM" = "文件名过长，无法用于 YMODEM"
+"The remote side sent an invalid file header" = "远端发送了无效的文件头"
+"The remote side sent an unsafe file name" = "远端发送了不安全的文件名"
+"Too much unexpected data from the remote side" = "远端发来了过多意外数据"
+"XMODEM sends only one file" = "XMODEM 一次只能发送一个文件"
+"XMODEM/YMODEM cannot send files of 4 GiB or more; use the SFTP file manager" = "XMODEM/YMODEM 无法发送 4 GiB 及以上的文件，请使用 SFTP 文件管理器"
+
 # zmodem/src/host.rs
 "The downloaded file ended before its declared size" = "下载的文件在声明大小之前结束"
 "The downloaded file exceeded its declared size" = "下载的文件超出了声明大小"
@@ -1492,7 +1510,7 @@
 # zmodem/src/io.rs
 "Not a regular file" = "不是普通文件"
 
-# app/src/state.rs (ZMODEM transfer summary)
+# app/src/state.rs (transfer summary)
 "Size: {size} · Time: {time} · Speed: {speed}" = "大小：{size} · 耗时：{time} · 速度：{speed}"
 "Saved to {paths}" = "保存到 {paths}"
 "Sent {paths}" = "已发送 {paths}"

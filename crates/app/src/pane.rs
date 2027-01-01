@@ -366,10 +366,10 @@ fn terminal(
     base
 }
 
-/// Shown while a native file or folder dialog is open for a ZMODEM transfer.
+/// Shown while a native file or folder dialog is open for a file transfer.
 fn zmodem_waiting_bar(l: &'static Look, id: PaneId, direction: Direction) -> El {
     let label = match direction {
-        Direction::Download => t("Waiting for folder…"),
+        Direction::Download => t("Waiting for save location…"),
         Direction::Upload => t("Waiting for files…"),
     };
     col()
@@ -452,12 +452,15 @@ fn zmodem_bar(l: &'static Look, id: PaneId, progress: &TransferProgress, rate: u
         true => t("Preparing…"),
         false => progress.file_name.as_str(),
     };
+    let protocol = progress.protocol.label();
     let heading = match progress.total_files {
         Some(total) if total > 1 && progress.file_index > 0 => {
-            format!("{verb} ({}/{total}) {name}", progress.file_index)
+            format!("{protocol} {verb} ({}/{total}) {name}", progress.file_index)
         }
-        None if progress.file_index > 1 => format!("{verb} (#{}) {name}", progress.file_index),
-        _ => format!("{verb} {name}"),
+        None if progress.file_index > 1 => {
+            format!("{protocol} {verb} (#{}) {name}", progress.file_index)
+        }
+        _ => format!("{protocol} {verb} {name}"),
     };
     let warning = (progress.idle_secs >= 15).then(|| {
         text(tf!(

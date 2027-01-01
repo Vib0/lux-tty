@@ -42,6 +42,15 @@ pub enum IoRequest {
         name: String,
         part: PathBuf,
     },
+    /// Publish a finished download at an exact path chosen by the user (overwrites).
+    CommitTarget {
+        part: PathBuf,
+        target: PathBuf,
+    },
+    /// Shorten the open partial download before committing (strips XMODEM padding).
+    TrimPart {
+        len: u64,
+    },
     AbortDownload,
     PrepareUploads {
         paths: Vec<PathBuf>,
@@ -66,6 +75,7 @@ pub enum IoResponse {
     PartCreated(Result<(), String>),
     PartWritten(Result<usize, String>),
     PartCommitted(Result<PathBuf, String>),
+    PartTrimmed(Result<(), String>),
     UploadsPrepared {
         files: Vec<UploadEntry>,
         skipped: Vec<(String, String)>,
@@ -195,6 +205,65 @@ impl DiskIo {
                         Some(IoResponse::PartCommitted(Err(format!(
                             "{}: {e}",
                             t("Could not save the downloaded file")
+                        ))))
+                    }
+                }
+            }
+            IoRequest::CommitTarget { part, target } => {
+                if self.is_cancelled() {
+                    self.cleanup_recv();
+                    let _ = std::fs::remove_file(&part);
+                    return None;
+                }
+                let Some((open_part, mut file)) = self.recv.take() else {
+                    let _ = std::fs::remove_file(&part);
+                    return Some(IoResponse::PartCommitted(Err(t(
+                        "Could not save the downloaded file",
+                    )
+                    .into())));
+                };
+                if let Err(e) = file.flush() {
+                    drop(file);
+                    let _ = std::fs::remove_file(&open_part);
+                    return Some(IoResponse::PartCommitted(Err(format!(
+                        "{}: {e}",
+                        t("Could not write the downloaded file")
+                    ))));
+                }
+                drop(file);
+                if self.is_cancelled() {
+                    let _ = std::fs::remove_file(&open_part);
+                    return None;
+                }
+                match std::fs::rename(&open_part, &target) {
+                    Ok(()) => Some(IoResponse::PartCommitted(Ok(target))),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&open_part);
+                        Some(IoResponse::PartCommitted(Err(format!(
+                            "{}: {e}",
+                            t("Could not save the downloaded file")
+                        ))))
+                    }
+                }
+            }
+            IoRequest::TrimPart { len } => {
+                if self.is_cancelled() {
+                    self.cleanup_recv();
+                    return None;
+                }
+                let Some((_, file)) = &mut self.recv else {
+                    return Some(IoResponse::PartTrimmed(Err(t(
+                        "Could not write the downloaded file",
+                    )
+                    .into())));
+                };
+                match file.set_len(len) {
+                    Ok(()) => Some(IoResponse::PartTrimmed(Ok(()))),
+                    Err(e) => {
+                        self.cleanup_recv();
+                        Some(IoResponse::PartTrimmed(Err(format!(
+                            "{}: {e}",
+                            t("Could not write the downloaded file")
                         ))))
                     }
                 }
@@ -370,4 +439,63 @@ fn mode_of(meta: &std::fs::Metadata) -> u32 {
 #[cfg(not(unix))]
 fn mode_of(_meta: &std::fs::Metadata) -> u32 {
     0o644
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_part_respects_cancellation_and_removes_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("trim.part");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut io = DiskIo::with_cancel(cancel.clone());
+        assert!(
+            io.execute(IoRequest::CreatePart { part: part.clone() })
+                .is_some()
+        );
+        assert!(
+            io.execute(IoRequest::WritePart {
+                data: b"abc".to_vec()
+            })
+            .is_some()
+        );
+        cancel.store(true, Ordering::SeqCst);
+        assert!(io.execute(IoRequest::TrimPart { len: 1 }).is_none());
+        assert!(
+            !part.exists(),
+            "cancelled trim must clean up the partial file"
+        );
+    }
+
+    #[test]
+    fn commit_target_respects_cancellation_and_preserves_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("existing.bin");
+        std::fs::write(&target, b"original").unwrap();
+        let part = dir.path().join("existing.part");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut io = DiskIo::with_cancel(cancel.clone());
+        assert!(
+            io.execute(IoRequest::CreatePart { part: part.clone() })
+                .is_some()
+        );
+        assert!(
+            io.execute(IoRequest::WritePart {
+                data: b"replacement".to_vec()
+            })
+            .is_some()
+        );
+        cancel.store(true, Ordering::SeqCst);
+        assert!(
+            io.execute(IoRequest::CommitTarget {
+                part: part.clone(),
+                target: target.clone(),
+            })
+            .is_none()
+        );
+        assert!(!part.exists(), "cancelled commit must remove .part");
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+    }
 }

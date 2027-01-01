@@ -504,7 +504,7 @@ pub mod helper {
         #[test]
         fn zenity_arguments_match_the_dialog() {
             let upload = FileDialogOptions {
-                title: "Select files to upload (ZMODEM)".into(),
+                title: "Select files to upload".into(),
                 directory: Some("/srv/keys".into()),
                 filters: vec![("Images".into(), vec!["png".into(), "jpg".into()])],
                 ..Default::default()
@@ -513,10 +513,7 @@ pub mod helper {
                 .iter()
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect();
-            assert!(
-                args.iter()
-                    .any(|a| a == "--title=Select files to upload (ZMODEM)")
-            );
+            assert!(args.iter().any(|a| a == "--title=Select files to upload"));
             assert!(args.iter().any(|a| a == "--filename=/srv/keys/"));
             assert!(
                 args.iter()

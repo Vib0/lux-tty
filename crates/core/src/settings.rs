@@ -256,9 +256,9 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// Ask before pasting several lines into a program that would run them.
     pub confirm_multiline_paste: bool,
-    /// Take over remote `rz` and `sz` ZMODEM transfers.
+    /// Take over file transfers: ZMODEM automatically, XMODEM/YMODEM from the terminal menu.
     pub zmodem_enabled: bool,
-    /// Seconds without useful ZMODEM progress before a transfer is stopped. At least 30.
+    /// Seconds without useful file-transfer progress before a transfer is stopped. At least 30.
     pub zmodem_idle_timeout_secs: u64,
     /// See which hosts answer, at the start and when the list shows more of them. It was on at first
     /// under the name `check_hosts`, which every older file has, chosen or not.
@@ -338,7 +338,7 @@ impl Default for Settings {
             copy_on_select: false,
             confirm_multiline_paste: true,
             zmodem_enabled: true,
-            zmodem_idle_timeout_secs: 120,
+            zmodem_idle_timeout_secs: 30,
             check_hosts: false,
             look_for_guests: true,
             look_at_new_hosts: true,
@@ -451,11 +451,11 @@ mod tests {
     }
 
     #[test]
-    fn zmodem_is_on_and_waits_two_minutes_by_default() {
+    fn zmodem_is_on_and_waits_thirty_seconds_by_default() {
         let old: Settings = toml::from_str("font_size = 12.0").unwrap();
         assert!(old.zmodem_enabled);
-        assert_eq!(old.zmodem_idle_timeout_secs, 120);
-        assert_eq!(old.zmodem_idle_timeout(), Duration::from_secs(120));
+        assert_eq!(old.zmodem_idle_timeout_secs, 30);
+        assert_eq!(old.zmodem_idle_timeout(), Duration::from_secs(30));
         let short = Settings {
             zmodem_idle_timeout_secs: 5,
             ..Settings::default()

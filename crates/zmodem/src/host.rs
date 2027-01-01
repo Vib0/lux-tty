@@ -16,8 +16,8 @@ use crate::codec::*;
 use crate::io::{IoRequest, IoResponse, UploadEntry};
 use crate::name;
 use crate::{
-    AbortReason, CANCEL_DRAIN, Direction, OO_TIMEOUT, Parser, RETRY_INTERVAL, TransferProgress,
-    TransferSummary,
+    AbortReason, CANCEL_DRAIN, Direction, ModemKind, OO_TIMEOUT, Parser, RETRY_INTERVAL,
+    TransferProgress, TransferSummary,
 };
 
 /// Upper bound on idle timeout durations so `Instant + Duration` cannot overflow.
@@ -54,6 +54,15 @@ pub enum Event {
     PickUploadFiles {
         token: u64,
     },
+    PickDownloadFile {
+        token: u64,
+    },
+    /// Ask the user to confirm a detected XMODEM/YMODEM transfer before taking over.
+    ConfirmXymodem {
+        token: u64,
+        direction: Direction,
+        protocol: ModemKind,
+    },
     Finished(TransferSummary),
     Aborted {
         direction: Direction,
@@ -63,6 +72,7 @@ pub enum Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
+    AwaitingConfirm,
     AwaitingSaveDir,
     AwaitingUploadFiles,
     Receiving,
@@ -317,6 +327,7 @@ impl Host {
 
     pub fn snapshot(&self, now: Instant) -> TransferProgress {
         TransferProgress {
+            protocol: ModemKind::Zmodem,
             direction: self.direction,
             file_name: self.file_name.clone(),
             file_index: self.file_index,
@@ -565,6 +576,7 @@ impl Host {
                     }
                 }
             }
+            IoResponse::PartTrimmed(_) => {}
             IoResponse::PartCommitted(res) => {
                 let done_bytes = match &mut self.state {
                     State::Receiving(recv) => {
@@ -1695,6 +1707,7 @@ impl Host {
             .started
             .map_or(Duration::ZERO, |start| now.saturating_duration_since(start));
         self.events.push(Event::Finished(TransferSummary {
+            protocol: ModemKind::Zmodem,
             direction: self.direction,
             completed: self.completed,
             skipped: self.skipped,
@@ -1734,7 +1747,10 @@ impl Host {
         self.events.retain(|e| {
             !matches!(
                 e,
-                Event::PickDownloadDir { .. } | Event::PickUploadFiles { .. }
+                Event::PickDownloadDir { .. }
+                    | Event::PickUploadFiles { .. }
+                    | Event::PickDownloadFile { .. }
+                    | Event::ConfirmXymodem { .. }
             )
         });
         self.events.push(Event::Aborted {

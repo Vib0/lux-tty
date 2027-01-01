@@ -12,7 +12,7 @@ use tty_ghostty::{Event, Key, KeyPress, MouseEvent, Screen, Scroll, Select, Term
 use tty_zmodem::host::Event as ZmodemEvent;
 use tty_zmodem::{
     AbortReason, DEFAULT_IDLE_TIMEOUT, Detector, Direction, DiskIo, Host, IoRequest, IoResponse,
-    Stage, TransferProgress, TransferSummary, Trigger,
+    ModemKind, Stage, TransferProgress, TransferSummary, Trigger, XymodemHost,
 };
 
 /// Bounded request queue between the terminal worker and the dedicated ZMODEM disk I/O thread.
@@ -51,9 +51,11 @@ pub enum Update {
 /// Something to show or ask about a ZMODEM transfer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ZmodemUpdate {
-    /// Remote started sending (`sz`): ask the UI for a download folder.
+    /// Remote started sending (`sz` or YMODEM `sb`): ask the UI for a download folder.
     PickDownloadDir { token: u64 },
-    /// Remote is ready to receive (`rz`): ask the UI for files to upload.
+    /// Remote sends a single XMODEM file: ask the UI for a save path.
+    PickDownloadFile { token: u64 },
+    /// Remote is ready to receive (`rz`/`rb`/`rx`): ask the UI for files to upload.
     PickUploadFiles { token: u64 },
     /// Progress, at most every 100 ms or when the file changes.
     Progress(TransferProgress),
@@ -61,6 +63,7 @@ pub enum ZmodemUpdate {
     Finished(TransferSummary),
     /// The transfer was cancelled, failed, or hit the idle timeout.
     Aborted {
+        protocol: ModemKind,
         direction: Direction,
         reason: AbortReason,
     },
@@ -108,9 +111,17 @@ enum Command {
     },
     Theme(Box<Theme>),
     ZmodemOptions(ZmodemOptions),
+    ZmodemStart {
+        protocol: ModemKind,
+        direction: Direction,
+    },
     ZmodemDownloadDir {
         token: u64,
         dir: Option<PathBuf>,
+    },
+    ZmodemDownloadFile {
+        token: u64,
+        file: Option<PathBuf>,
     },
     ZmodemUploadFiles {
         token: u64,
@@ -340,9 +351,22 @@ impl Session {
         self.send(Command::ZmodemOptions(options));
     }
 
+    /// Starts an XMODEM/YMODEM transfer that the user asked for from the menu.
+    pub fn zmodem_start(&self, protocol: ModemKind, direction: Direction) {
+        self.send(Command::ZmodemStart {
+            protocol,
+            direction,
+        });
+    }
+
     /// Returns the chosen download folder, or `None` when the user cancelled the dialog.
     pub fn zmodem_download_dir(&self, token: u64, dir: Option<PathBuf>) {
         self.send(Command::ZmodemDownloadDir { token, dir });
+    }
+
+    /// Returns the chosen save path for an XMODEM download, or `None` when cancelled.
+    pub fn zmodem_download_file(&self, token: u64, file: Option<PathBuf>) {
+        self.send(Command::ZmodemDownloadFile { token, file });
     }
 
     /// Returns the chosen upload files, or `None`/empty when the user cancelled the dialog.
@@ -414,6 +438,212 @@ impl ZmodemIo {
     }
 }
 
+/// One active file transfer, whichever protocol took over the terminal stream.
+enum Modem {
+    Zmodem(Host),
+    Xymodem(XymodemHost),
+}
+
+impl Modem {
+    fn protocol(&self) -> ModemKind {
+        match self {
+            Modem::Zmodem(_) => ModemKind::Zmodem,
+            Modem::Xymodem(host) => host.protocol(),
+        }
+    }
+
+    fn token(&self) -> u64 {
+        match self {
+            Modem::Zmodem(host) => host.token(),
+            Modem::Xymodem(host) => host.token(),
+        }
+    }
+
+    fn take_restore_input(&mut self) -> Vec<u8> {
+        match self {
+            Modem::Zmodem(_) => Vec::new(),
+            Modem::Xymodem(host) => host.take_restore_input(),
+        }
+    }
+
+    /// Bytes left over after a normal finish (for example a shell prompt in the
+    /// same packet as XMODEM EOT). Never returns unparsed protocol data after aborts.
+    fn take_finished_input(&mut self) -> Vec<u8> {
+        match self {
+            Modem::Zmodem(_) => Vec::new(),
+            Modem::Xymodem(host) => match host.finished_normally() {
+                true => host.take_pending_input(),
+                false => Vec::new(),
+            },
+        }
+    }
+
+    fn stage(&self) -> Stage {
+        match self {
+            Modem::Zmodem(host) => host.stage(),
+            Modem::Xymodem(host) => host.stage(),
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        match self {
+            Modem::Zmodem(host) => host.is_done(),
+            Modem::Xymodem(host) => host.is_done(),
+        }
+    }
+
+    /// A manually started upload lets the terminal be used to start the remote receiver.
+    fn accepts_terminal_input(&self) -> bool {
+        match self {
+            Modem::Zmodem(_) => false,
+            Modem::Xymodem(host) => host.accepts_terminal_input(),
+        }
+    }
+
+    fn take_output(&mut self) -> Vec<u8> {
+        match self {
+            Modem::Zmodem(host) => host.take_output(),
+            Modem::Xymodem(host) => host.take_output(),
+        }
+    }
+
+    fn take_io_requests(&mut self) -> Vec<IoRequest> {
+        match self {
+            Modem::Zmodem(host) => host.take_io_requests(),
+            Modem::Xymodem(host) => host.take_io_requests(),
+        }
+    }
+
+    fn take_events(&mut self) -> Vec<ZmodemEvent> {
+        match self {
+            Modem::Zmodem(host) => host.take_events(),
+            Modem::Xymodem(host) => host.take_events(),
+        }
+    }
+
+    fn take_progress_dirty(&mut self) -> bool {
+        match self {
+            Modem::Zmodem(host) => host.take_progress_dirty(),
+            Modem::Xymodem(host) => host.take_progress_dirty(),
+        }
+    }
+
+    fn snapshot(&self, now: Instant) -> TransferProgress {
+        match self {
+            Modem::Zmodem(host) => host.snapshot(now),
+            Modem::Xymodem(host) => host.snapshot(now),
+        }
+    }
+
+    fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        match self {
+            Modem::Zmodem(host) => host.next_deadline(now),
+            Modem::Xymodem(host) => host.next_deadline(now),
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        match self {
+            Modem::Zmodem(host) => host.tick(now),
+            Modem::Xymodem(host) => host.tick(now),
+        }
+    }
+
+    fn pump(&mut self, now: Instant, budget: usize) {
+        match self {
+            Modem::Zmodem(host) => host.pump(now, budget),
+            Modem::Xymodem(host) => host.pump(now, budget),
+        }
+    }
+
+    fn pump_budget(&self) -> usize {
+        match self {
+            Modem::Zmodem(host) => host.pump_budget(),
+            Modem::Xymodem(host) => host.pump_budget(),
+        }
+    }
+
+    fn receive(&mut self, bytes: &[u8], now: Instant) -> Vec<u8> {
+        match self {
+            Modem::Zmodem(host) => host.receive(bytes, now),
+            Modem::Xymodem(host) => host.receive(bytes, now),
+        }
+    }
+
+    fn choose_download_dir(&mut self, token: u64, dir: Option<PathBuf>, now: Instant) {
+        match self {
+            Modem::Zmodem(host) => host.choose_download_dir(token, dir, now),
+            Modem::Xymodem(host) => {
+                host.choose_download_dir(token, dir, now);
+            }
+        }
+    }
+
+    fn choose_download_file(&mut self, token: u64, file: Option<PathBuf>, now: Instant) {
+        match self {
+            Modem::Zmodem(_) => {}
+            Modem::Xymodem(host) => {
+                host.choose_download_file(token, file, now);
+            }
+        }
+    }
+
+    fn choose_upload_files(&mut self, token: u64, files: Option<Vec<PathBuf>>, now: Instant) {
+        match self {
+            Modem::Zmodem(host) => host.choose_upload_files(token, files, now),
+            Modem::Xymodem(host) => {
+                host.choose_upload_files(token, files, now);
+            }
+        }
+    }
+
+    fn cancel(&mut self, token: Option<u64>, now: Instant) {
+        match self {
+            Modem::Zmodem(host) => host.cancel(token, now),
+            Modem::Xymodem(host) => {
+                host.cancel(token, now);
+            }
+        }
+    }
+
+    fn fail(&mut self, token: u64, why: String, now: Instant) {
+        match self {
+            Modem::Zmodem(host) => host.fail(token, why, now),
+            Modem::Xymodem(host) => {
+                host.fail(token, why, now);
+            }
+        }
+    }
+
+    fn disconnect(&mut self) {
+        match self {
+            Modem::Zmodem(host) => host.disconnect(),
+            Modem::Xymodem(host) => host.disconnect(),
+        }
+    }
+
+    fn handle_io_response(&mut self, resp: IoResponse, now: Instant) {
+        match self {
+            Modem::Zmodem(host) => host.handle_io_response(resp, now),
+            Modem::Xymodem(host) => host.handle_io_response(resp, now),
+        }
+    }
+
+    fn io_backpressured(&self) -> bool {
+        match self {
+            Modem::Zmodem(host) => host.io_backpressured(),
+            Modem::Xymodem(host) => host.io_backpressured(),
+        }
+    }
+
+    fn cancel_flag(&self) -> Arc<AtomicBool> {
+        match self {
+            Modem::Zmodem(host) => host.cancel_flag(),
+            Modem::Xymodem(host) => host.cancel_flag(),
+        }
+    }
+}
+
 struct Worker {
     terminal: Terminal,
     wire: Wire,
@@ -427,7 +657,7 @@ struct Worker {
     waiting: Option<Vec<u8>>,
     zmodem_options: ZmodemOptions,
     detector: Detector,
-    zmodem: Option<Host>,
+    zmodem: Option<Modem>,
     zmodem_io: Option<ZmodemIo>,
     next_zmodem_token: u64,
     zmodem_progress_at: Instant,
@@ -472,7 +702,7 @@ impl Worker {
                     }
                     Some(command) => {
                         search |= matches!(command, Command::Search(_));
-                        stale |= self.command(command);
+                        stale |= self.command(command, running);
                     }
                     None => return,
                 },
@@ -633,7 +863,7 @@ impl Worker {
         }
     }
 
-    /// Feeds output that is not in a ZMODEM transfer, taking over if it starts one.
+    /// Feeds output that is not in a transfer, taking over if ZMODEM starts.
     fn feed_plain_output(&mut self, bytes: &[u8], now: Instant) {
         if !self.zmodem_options.enabled {
             self.write_output(bytes);
@@ -683,7 +913,7 @@ impl Worker {
         {
             return false;
         }
-        self.zmodem.as_ref().is_some_and(Host::io_backpressured)
+        self.zmodem.as_ref().is_some_and(Modem::io_backpressured)
             || self
                 .zmodem_io
                 .as_ref()
@@ -726,7 +956,7 @@ impl Worker {
             Direction::Download => "[ZMODEM] download started",
             Direction::Upload => "[ZMODEM] upload started",
         });
-        self.zmodem = Some(host);
+        self.zmodem = Some(Modem::Zmodem(host));
         self.zmodem_io = None;
         self.zmodem_last = (0, String::new());
         self.zmodem_progress_pending = false;
@@ -736,6 +966,36 @@ impl Worker {
         if !rest.is_empty() {
             self.handle_zmodem_pass(&rest, now);
         }
+    }
+
+    /// Starts an XMODEM/YMODEM host requested from the menu or command palette.
+    fn open_xymodem(&mut self, protocol: ModemKind, direction: Direction, now: Instant) {
+        let token = self.next_zmodem_token;
+        let mut host = XymodemHost::start(
+            protocol,
+            direction,
+            token,
+            self.zmodem_options.idle_timeout,
+            now,
+        );
+        let _ = host.take_events();
+        match direction {
+            Direction::Upload => host.note_manual_upload(),
+            Direction::Download => host.note_manual_download(),
+        }
+        host.confirm(token, true, now);
+        host.announce_download(now);
+        self.note_log(&match direction {
+            Direction::Download => format!("[{}] manual download", protocol.label()),
+            Direction::Upload => format!("[{}] manual upload", protocol.label()),
+        });
+        self.zmodem = Some(Modem::Xymodem(host));
+        self.zmodem_io = None;
+        self.zmodem_last = (0, String::new());
+        self.zmodem_progress_pending = false;
+        self.zmodem_ui_due = None;
+        self.zmodem_progress_at = now;
+        self.sync_zmodem(now);
     }
 
     fn feed_zmodem(&mut self, bytes: &[u8], now: Instant) {
@@ -796,7 +1056,7 @@ impl Worker {
                 let cancel = self
                     .zmodem
                     .as_ref()
-                    .map(Host::cancel_flag)
+                    .map(Modem::cancel_flag)
                     .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
                 match ZmodemIo::start(cancel) {
                     Ok(io) => self.zmodem_io = Some(io),
@@ -805,7 +1065,12 @@ impl Worker {
                             host.disconnect();
                             extra_events = host.take_events();
                         }
-                        self.note_log(&format!("[ZMODEM] failed to start I/O worker: {e}"));
+                        let label = self
+                            .zmodem
+                            .as_ref()
+                            .map_or(ModemKind::Zmodem, Modem::protocol)
+                            .label();
+                        self.note_log(&format!("[{label}] failed to start I/O worker: {e}"));
                         io_failed = true;
                     }
                 }
@@ -826,12 +1091,24 @@ impl Worker {
             self.zmodem_progress_pending = true;
         }
         if done || io_failed {
+            let restored = if done && !io_failed {
+                self.zmodem
+                    .as_mut()
+                    .map(Modem::take_finished_input)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             self.zmodem = None;
             self.zmodem_io = None;
             self.zmodem_progress_pending = false;
             self.zmodem_ui_due = None;
             self.detector.clear();
             self.detector_flush = None;
+            if !restored.is_empty() {
+                self.write_output(&restored);
+                changed = true;
+            }
         }
         let Some(host) = &self.zmodem else {
             return changed;
@@ -864,37 +1141,65 @@ impl Worker {
             ZmodemEvent::PickDownloadDir { token } => {
                 (self.notify)(Update::Zmodem(ZmodemUpdate::PickDownloadDir { token }));
             }
+            ZmodemEvent::PickDownloadFile { token } => {
+                (self.notify)(Update::Zmodem(ZmodemUpdate::PickDownloadFile { token }));
+            }
             ZmodemEvent::PickUploadFiles { token } => {
                 (self.notify)(Update::Zmodem(ZmodemUpdate::PickUploadFiles { token }));
             }
+            // XMODEM/YMODEM start only from the menu, which confirms in open_xymodem.
+            ZmodemEvent::ConfirmXymodem { .. } => {}
             ZmodemEvent::Finished(summary) => {
+                let protocol = summary.protocol;
                 self.note_log(&format!(
-                    "[ZMODEM] finished: {} completed, {} skipped, {} bytes",
-                    summary.completed, summary.skipped, summary.total_bytes
+                    "[{}] finished: {} completed, {} skipped, {} bytes",
+                    protocol.label(),
+                    summary.completed,
+                    summary.skipped,
+                    summary.total_bytes
                 ));
                 (self.notify)(Update::Zmodem(ZmodemUpdate::Finished(summary)));
             }
             ZmodemEvent::Aborted { direction, reason } => {
-                if matches!(reason, AbortReason::IdleTimeout) {
-                    self.inject_timeout_message(now);
+                let protocol = self
+                    .zmodem
+                    .as_ref()
+                    .map_or(ModemKind::Zmodem, Modem::protocol);
+                let restored = self
+                    .zmodem
+                    .as_mut()
+                    .map(Modem::take_restore_input)
+                    .unwrap_or_default();
+                if !restored.is_empty() {
+                    self.write_output(&restored);
                 }
-                self.note_log(&format!("[ZMODEM] aborted: {reason:?}"));
-                (self.notify)(Update::Zmodem(ZmodemUpdate::Aborted { direction, reason }));
+                if matches!(reason, AbortReason::IdleTimeout) {
+                    self.inject_timeout_message(protocol, now);
+                }
+                self.note_log(&format!("[{}] aborted: {reason:?}", protocol.label()));
+                (self.notify)(Update::Zmodem(ZmodemUpdate::Aborted {
+                    protocol,
+                    direction,
+                    reason,
+                }));
             }
         }
     }
 
-    fn inject_timeout_message(&mut self, _now: Instant) {
+    fn inject_timeout_message(&mut self, protocol: ModemKind, _now: Instant) {
+        let protocol = protocol.label();
         let secs = self.zmodem_options.idle_timeout.as_secs().max(1);
         let message = if secs.is_multiple_of(60) {
             let minutes = secs / 60;
             tf!(
-                "[Lux] ZMODEM transfer timed out ({minutes} minutes without a protocol response); it was stopped.",
+                "[Lux] {protocol} transfer timed out ({minutes} minutes without a protocol response); it was stopped.",
+                protocol,
                 minutes
             )
         } else {
             tf!(
-                "[Lux] ZMODEM transfer timed out ({secs} seconds without a protocol response); it was stopped.",
+                "[Lux] {protocol} transfer timed out ({secs} seconds without a protocol response); it was stopped.",
+                protocol,
                 secs
             )
         };
@@ -944,14 +1249,14 @@ impl Worker {
         true
     }
 
-    fn cancel_zmodem_user(&mut self) {
+    fn cancel_zmodem_user(&mut self) -> bool {
         let now = Instant::now();
         if let Some(host) = &mut self.zmodem {
             let token = host.token();
             host.cancel(Some(token), now);
             host.pump(now, host.pump_budget());
         }
-        self.sync_zmodem(now);
+        self.sync_zmodem(now)
     }
 
     fn note_log(&mut self, line: &str) {
@@ -990,9 +1295,42 @@ impl Worker {
         true
     }
 
+    /// True while the transfer still lets the user type at the remote shell.
+    fn zmodem_accepts_input(&self) -> bool {
+        self.zmodem
+            .as_ref()
+            .is_some_and(Modem::accepts_terminal_input)
+    }
+
     /// Does what was asked. True when the screen may have changed.
-    fn command(&mut self, command: Command) -> bool {
+    fn command(&mut self, command: Command, running: bool) -> bool {
         match command {
+            Command::ZmodemStart {
+                protocol,
+                direction,
+            } => {
+                if running
+                    && self.zmodem.is_none()
+                    && self.zmodem_options.enabled
+                    && matches!(protocol, ModemKind::Xmodem | ModemKind::Ymodem)
+                {
+                    let now = Instant::now();
+                    if self.detector.pending() {
+                        let mut pass = Vec::new();
+                        self.detector.flush(&mut pass);
+                        if !pass.is_empty() {
+                            self.write_output(&pass);
+                        }
+                    }
+                    self.detector.clear();
+                    self.detector_flush = None;
+                    self.waiting = None;
+                    self.next_zmodem_token = self.next_zmodem_token.wrapping_add(1).max(1);
+                    self.open_xymodem(protocol, direction, now);
+                    return true;
+                }
+                return false;
+            }
             Command::ZmodemOptions(options) => {
                 self.zmodem_options = options;
                 if !options.enabled && self.zmodem.is_none() && self.detector.pending() {
@@ -1012,8 +1350,15 @@ impl Worker {
                     host.choose_download_dir(token, dir, now);
                     host.pump(now, host.pump_budget());
                 }
-                self.sync_zmodem(now);
-                return false;
+                return self.sync_zmodem(now);
+            }
+            Command::ZmodemDownloadFile { token, file } => {
+                let now = Instant::now();
+                if let Some(host) = &mut self.zmodem {
+                    host.choose_download_file(token, file, now);
+                    host.pump(now, host.pump_budget());
+                }
+                return self.sync_zmodem(now);
             }
             Command::ZmodemUploadFiles { token, files } => {
                 let now = Instant::now();
@@ -1021,8 +1366,7 @@ impl Worker {
                     host.choose_upload_files(token, files, now);
                     host.pump(now, host.pump_budget());
                 }
-                self.sync_zmodem(now);
-                return false;
+                return self.sync_zmodem(now);
             }
             Command::ZmodemCancel { token } => {
                 let now = Instant::now();
@@ -1030,8 +1374,7 @@ impl Worker {
                     host.cancel(token, now);
                     host.pump(now, host.pump_budget());
                 }
-                self.sync_zmodem(now);
-                return false;
+                return self.sync_zmodem(now);
             }
             Command::ZmodemFail { token, why } => {
                 let now = Instant::now();
@@ -1039,13 +1382,12 @@ impl Worker {
                     host.fail(token, why, now);
                     host.pump(now, host.pump_budget());
                 }
-                self.sync_zmodem(now);
-                return false;
+                return self.sync_zmodem(now);
             }
             Command::Key(press) => {
-                if self.zmodem.is_some() {
+                if self.zmodem.is_some() && !self.zmodem_accepts_input() {
                     if is_ctrl_c(&press) {
-                        self.cancel_zmodem_user();
+                        return self.cancel_zmodem_user();
                     }
                     return false;
                 }
@@ -1053,9 +1395,9 @@ impl Worker {
                 self.typed(bytes);
             }
             Command::Bytes(bytes) => {
-                if self.zmodem.is_some() {
+                if self.zmodem.is_some() && !self.zmodem_accepts_input() {
                     if bytes == [0x03] {
-                        self.cancel_zmodem_user();
+                        return self.cancel_zmodem_user();
                     }
                     return false;
                 }
@@ -1072,29 +1414,29 @@ impl Worker {
                 if self.copied() {
                     return true;
                 }
-                if self.zmodem.is_some() {
+                if self.zmodem.is_some() && !self.zmodem_accepts_input() {
                     return false;
                 }
-                return self.command(Command::Paste { text, sure });
+                return self.command(Command::Paste { text, sure }, running);
             }
             Command::CopyOrKey(press) => {
                 if self.copied() {
                     return true;
                 }
-                if self.zmodem.is_some() {
+                if self.zmodem.is_some() && !self.zmodem_accepts_input() {
                     if is_ctrl_c(&press) {
-                        self.cancel_zmodem_user();
+                        return self.cancel_zmodem_user();
                     }
                     return false;
                 }
-                return self.command(Command::Key(press));
+                return self.command(Command::Key(press), running);
             }
             Command::Log(log) => {
                 self.log = log;
                 return false;
             }
             Command::Paste { text, sure } => {
-                if self.zmodem.is_some() {
+                if self.zmodem.is_some() && !self.zmodem_accepts_input() {
                     return false;
                 }
                 let mut text = text.as_str();
