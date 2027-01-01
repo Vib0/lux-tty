@@ -27,17 +27,25 @@ pub enum Page {
     Hosts,
     Files,
     App,
+    /// Only there in expert mode.
+    Expert,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Look,
         Page::Terminal,
         Page::Sessions,
         Page::Hosts,
         Page::Files,
         Page::App,
+        Page::Expert,
     ];
+
+    fn shown(expert: bool) -> impl Iterator<Item = Page> {
+        let all = Page::ALL.into_iter();
+        all.filter(move |page| expert || *page != Page::Expert)
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -47,6 +55,7 @@ impl Page {
             Page::Hosts => t("Hosts"),
             Page::Files => t("Files"),
             Page::App => t("General"),
+            Page::Expert => t("Expert"),
         }
     }
 
@@ -58,6 +67,7 @@ impl Page {
             Page::Hosts => &icons::SERVER,
             Page::Files => &icons::FILES,
             Page::App => &icons::SETTINGS,
+            Page::Expert => &icons::CIRCLE_ALERT,
         }
     }
 
@@ -69,6 +79,7 @@ impl Page {
             Page::Hosts => "settings-hosts",
             Page::Files => "settings-files",
             Page::App => "settings-app",
+            Page::Expert => "settings-expert",
         }
     }
 }
@@ -133,6 +144,7 @@ fn lines(s: &Window, l: &'static Look, page: Page) -> Vec<Line> {
         Page::Hosts => hosts_page(s, l),
         Page::Files => files_page(s, l),
         Page::App => app_page(s, l),
+        Page::Expert => expert_page(s, l),
     }
 }
 
@@ -180,7 +192,7 @@ fn fits(wanted: &str, words: &str) -> bool {
 fn found(s: &Window, l: &'static Look) -> Vec<Line> {
     let wanted = s.settings_find.text.to_lowercase();
     let mut found = Vec::new();
-    for page in Page::ALL {
+    for page in Page::shown(s.settings.expert) {
         let mut head = "";
         found.push(Line::head(page.name()));
         for line in lines(s, l, page) {
@@ -232,7 +244,9 @@ impl Window {
             Key::Up if !self.searches_settings() => at.saturating_sub(1),
             _ => return false,
         };
-        self.show_page(Page::ALL[to.min(Page::ALL.len() - 1)], tx);
+        if let Some(page) = Page::shown(self.settings.expert).nth(to) {
+            self.show_page(page, tx);
+        }
         true
     }
 }
@@ -264,11 +278,13 @@ fn search(s: &Window, l: &Look) -> El {
 /// The pages below each other, only their icons where there is no room for more.
 fn pages(s: &Window, l: &Look, narrow: bool) -> El {
     let shown = (!s.searches_settings()).then_some(s.settings_page);
+    // With little width there is often little height too.
+    let gap = if narrow { 1.0 } else { PAGE_GAP };
     let mark = shown.map(|page| {
         el().key("settings-mark")
             .pin(
                 Some(0.0),
-                Some(page as usize as f32 * (PAGE + PAGE_GAP)),
+                Some(page as usize as f32 * (PAGE + gap)),
                 Some(0.0),
                 None,
             )
@@ -304,11 +320,11 @@ fn pages(s: &Window, l: &Look, narrow: bool) -> El {
     };
     col()
         .w(if narrow { 35.0 } else { SIDE })
-        .gap(PAGE_GAP)
+        .gap(gap)
         .role("tablist")
         .label(t("Kinds of settings"))
         .children(mark)
-        .children(Page::ALL.map(page))
+        .children(Page::shown(s.settings.expert).map(page))
         .on_key(Window::settings_key)
 }
 
@@ -740,7 +756,7 @@ fn files_page(s: &Window, l: &'static Look) -> Vec<Line> {
             s.save_settings();
         })
         .build(&l.kit);
-    vec![
+    let mut lines = vec![
         line(t("Show files on connect"), "", after),
         line(t("Files follow terminal folder"), "", follow),
         line(
@@ -750,9 +766,40 @@ fn files_page(s: &Window, l: &'static Look) -> Vec<Line> {
         ),
         Line::head(t("Editor")),
         crate::outside::setting(s, l),
+    ];
+    if !s.settings.external_editor.is_empty() {
+        let label = t("External editor only in context menu");
+        let in_menu = switch(l, s.settings.external_editor_in_menu, label, |s| {
+            s.settings.external_editor_in_menu = !s.settings.external_editor_in_menu;
+        });
+        lines.push(line(label, "", in_menu));
+    }
+    lines.extend([
         line(t("Editor keys"), "", keys).also(&["Vim", "nano"]),
         line(t("Keep .bak on save"), "", old_files),
-    ]
+    ]);
+    lines
+}
+
+/// What can do harm. Each of these asks before it is turned on, does nothing outside of expert mode
+/// and goes off with it, see `Settings::set_expert`.
+fn expert_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let auto = Switch::new(s.settings.auto_upload)
+        .label(t("Auto-upload"))
+        .hide_label()
+        .on_toggle_tx(|s: &mut Window, tx: &mut Tx| {
+            if !s.settings.auto_upload {
+                // Back to here after the answer.
+                s.later.push_front(Dialog::Settings);
+                return s.show(Dialog::auto_upload(), tx);
+            }
+            s.settings.auto_upload = false;
+            s.save_settings();
+        })
+        .build(&l.kit);
+    let auto = auto.key("auto-upload");
+    let about = t("Uploads every save of the external editor");
+    vec![Line::new(l, t("Auto-upload"), about, auto)]
 }
 
 /// Language, the safe, hotkeys, backups and updates.
@@ -792,11 +839,7 @@ fn app_page(s: &Window, l: &'static Look) -> Vec<Line> {
         .child(act(t("Import…"), Action::Import))
         .child(act(t("Export…"), Action::ExportSetup));
     let updates = crate::update::setting(s, l).map(|button| {
-        let news = line(
-            t("Look for updates every day"),
-            t("Asks GitHub. Nothing is installed until you say so."),
-            news,
-        );
+        let news = line(t("Look for updates every day"), t("Checks GitHub"), news);
         [line(t("Updates"), &crate::update::about(), button), news]
     });
     let mut rows: Vec<Line> = crate::language::rows(s, l).into_iter().flatten().collect();
@@ -810,6 +853,16 @@ fn app_page(s: &Window, l: &'static Look) -> Vec<Line> {
     rows.push(line(t("Backup"), "", setup).also(&[t("Import…"), t("Export…")]));
     rows.push(Line::head(""));
     rows.extend(updates.into_iter().flatten());
+    let expert = switch(l, s.settings.expert, t("Expert mode"), |s| {
+        s.settings.set_expert(!s.settings.expert);
+        // It may have been found in the search while its page is open.
+        s.settings_page = Page::App;
+    });
+    let about = t(
+        "Expert mode settings can break things if you use them wrong. Only enable if you understand what you are doing.",
+    );
+    rows.push(Line::head(""));
+    rows.push(line(t("Expert mode"), about, expert));
     rows
 }
 

@@ -1,8 +1,9 @@
 //! Files of a server that are open in another program on this computer.
 //!
 //! That program gets a copy in a folder that only this user can read. Each save in it is taken over by
-//! the editor pane the copy belongs to, which uploads it as if it was typed there. So the same checks
-//! apply: a change by someone else asks first, and what was not uploaded counts as not saved.
+//! the editor pane the copy belongs to, as if it was typed there. Many programs save by themselves, so
+//! it is only uploaded when asked for, unless the settings say otherwise. The same checks apply: a
+//! change by someone else asks first, and what was not uploaded counts as not saved.
 //! Files of this computer are opened where they are.
 
 use std::fs::{self, File, OpenOptions};
@@ -193,6 +194,15 @@ impl Watch {
     }
 }
 
+/// Whether a card says that the other program changed the file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Told {
+    Nothing,
+    Shown,
+    /// Put away until the file is uploaded, or each autosave would bring it back.
+    Dismissed,
+}
+
 /// A file of an editor pane that another program has open.
 pub struct Outside {
     program: String,
@@ -200,6 +210,10 @@ pub struct Outside {
     seen: Seen,
     /// What was saved last can't be uploaded.
     pub refused: bool,
+    told: Told,
+    /// An upload was asked for while the last save was still on its way here.
+    /// Inside is whether to go over what someone else did, as in `save_file`.
+    wanted: Option<Option<bool>>,
     task: Option<AbortHandle>,
     /// Goes after the last copy.
     _folder: Arc<Folder>,
@@ -216,6 +230,17 @@ impl Outside {
         let done = fs::write(&self.file, bytes).is_ok();
         seen.mark = Mark::of(&self.file);
         done
+    }
+
+    /// Puts an upload off until the last save has come, or it would be an older one that goes.
+    pub fn waits_for_last(&mut self, over: Option<bool>) -> bool {
+        self.wanted = self.is_ahead().then_some(over);
+        self.wanted.is_some()
+    }
+
+    /// Starts over with the card. With `more` there already is something newer.
+    pub fn uploaded(&mut self, more: bool) {
+        self.told = if more { Told::Shown } else { Told::Nothing };
     }
 
     fn has_come(&self) {
@@ -269,7 +294,11 @@ impl Drop for Outside {
 /// What a program is called.
 pub fn name(program: &str) -> String {
     let stem = Path::new(program).file_stem();
-    stem.map_or_else(|| program.into(), |s| s.to_string_lossy().into_owned())
+    let name = stem.map_or_else(|| program.into(), |s| s.to_string_lossy());
+    match name.to_lowercase().as_str() {
+        "code" | "visual studio code" => "VS Code".into(),
+        _ => name.into_owned(),
+    }
 }
 
 /// Opens a file in a program. The path is one argument and never goes through a shell.
@@ -373,6 +402,8 @@ impl Window {
             seen: Taken::of(&file),
             file,
             refused: false,
+            told: Told::Nothing,
+            wanted: None,
             task: None,
             _folder: folder,
         });
@@ -422,17 +453,50 @@ impl Window {
         self.refocus(tx);
     }
 
-    /// Takes over what the other program saved, and uploads it.
+    /// Takes over what the other program saved, and uploads it if that was asked for.
     fn saved_outside(&mut self, id: PaneId, bytes: Option<Vec<u8>>) {
-        let Some(editor) = self.editor(id).filter(|e| e.outside.is_some()) else {
+        let every = self.settings.uploads_at_once();
+        let Some(editor) = self.editor(id) else {
             return;
         };
-        if let Some(outside) = &editor.outside {
-            outside.has_come();
-        }
+        let Some(outside) = &mut editor.outside else {
+            return;
+        };
+        outside.has_come();
+        let wanted = outside.wanted.take();
         editor.take(bytes);
-        // Once the upload under way is done, it goes on with this.
-        self.save_file(id, None);
+        if let Some(outside) = &mut editor.outside {
+            outside.told = match (editor.unsaved, outside.told) {
+                (false, _) => Told::Nothing,
+                (true, Told::Dismissed) => Told::Dismissed,
+                (true, _) => Told::Shown,
+            };
+        }
+        if every || wanted.is_some() {
+            // Once the upload under way is done, it goes on with this.
+            self.save_file(id, wanted.flatten());
+        }
+    }
+
+    /// The file the card is about.
+    fn changed_outside(&self) -> Option<PaneId> {
+        let waits = |p: &crate::state::Pane| {
+            let editor = p.editor.as_ref().filter(|e| e.unsaved && !e.is_saving());
+            let outside = editor.and_then(|e| e.outside.as_ref());
+            outside.is_some_and(|o| o.told == Told::Shown)
+        };
+        // Its own tab says the same.
+        let panes = self.panes.iter().filter(|(id, _)| !self.is_shown(**id));
+        panes
+            .filter(|(_, p)| waits(p))
+            .map(|(id, _)| *id)
+            .min_by_key(|id| id.0)
+    }
+
+    pub fn dismiss_outside(&mut self, id: PaneId) {
+        if let Some(outside) = self.editor(id).and_then(|e| e.outside.as_mut()) {
+            outside.told = Told::Dismissed;
+        }
     }
 
     /// Asks what to do about a file that changed on the server, once.
@@ -502,7 +566,10 @@ fn not_started(program: &str, e: &io::Error) -> String {
 pub fn setting(s: &Window, l: &'static Look) -> Line {
     let (label, about) = (
         t("External editor (preview)"),
-        t("Opens files on double click"),
+        match s.settings.external_editor_in_menu {
+            true => "",
+            false => t("Opens files on double click"),
+        },
     );
     let report = text(t("Report a problem"))
         .font(SMALL)
@@ -549,16 +616,59 @@ fn choice(s: &Window, l: &'static Look) -> El {
     row().gap(4.0).items_center().children(remove).child(choose)
 }
 
+/// Says that a file was changed in the other program. It takes no keys, as an autosave can bring it
+/// at any time.
+pub fn card(s: &Window, l: &'static Look) -> Option<El> {
+    let id = s.changed_outside()?;
+    let editor = s.panes.get(&id)?.editor.as_ref()?;
+    let program = name(&editor.outside.as_ref()?.program);
+    let words = tf!(
+        "{name} on {host} changed in {program}",
+        name = editor.path.name(),
+        host = editor.host_name(),
+        program
+    );
+    let later = Button::new(t("Later"))
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |s: &mut Window| s.dismiss_outside(id))
+        .build(&l.kit);
+    let upload = Button::new(t("Upload"))
+        .variant(ButtonVariant::Contrast)
+        .on_press(move |s: &mut Window| s.save_file(id, None))
+        .build(&l.kit)
+        .key(format!("outside-upload-{}", id.0));
+    Some(crate::visits::corner(
+        l,
+        format!("outside-card-{}", id.0),
+        &words,
+        [later, upload],
+    ))
+}
+
 /// What a pane shows while its file is open in another program.
-pub fn view(l: &'static Look, id: PaneId, outside: &Outside) -> El {
+pub fn view(s: &Window, l: &'static Look, id: PaneId, editor: &Editor, outside: &Outside) -> El {
     let program = name(&outside.program);
     let button = |label: String, variant| Button::new(&label).variant(variant);
     let again = button(t("Open again").into(), ButtonVariant::Neutral)
         .on_press(move |s: &mut Window| s.open_again(id))
-        .build(&l.kit);
+        .build(&l.kit)
+        .key("outside-again");
     let here = button(tf!("Edit in {name}", name = NAME), ButtonVariant::Neutral)
         .on_press(move |s: &mut Window, tx: &mut Tx| s.edit_here(id, tx))
-        .build(&l.kit);
+        .build(&l.kit)
+        .key("outside-here");
+    let waits = editor.unsaved && !editor.is_saving();
+    let upload = waits.then(|| {
+        button(t("Upload").into(), ButtonVariant::Contrast)
+            .on_press(move |s: &mut Window| s.save_file(id, None))
+            .build(&l.kit)
+            .key("outside-upload")
+    });
+    let words = match (s.settings.uploads_at_once(), editor.unsaved) {
+        (_, true) => t("Changes not uploaded"),
+        (true, _) => t("Saved changes are uploaded until this tab is closed"),
+        (false, _) => t("Saved changes can be uploaded here"),
+    };
     col()
         .key(format!("outside-{}", id.0))
         .grow(1.0)
@@ -573,13 +683,15 @@ pub fn view(l: &'static Look, id: PaneId, outside: &Outside) -> El {
                 .font(STRONG)
                 .color(l.text),
         )
+        .child(text(words).font(SMALL).color(l.muted).wrap())
         .child(
-            text(t("Saved changes are uploaded until this tab is closed"))
-                .font(SMALL)
-                .color(l.muted)
-                .wrap(),
+            row()
+                .pt(8.0)
+                .gap(8.0)
+                .children(upload)
+                .child(again)
+                .child(here),
         )
-        .child(row().pt(8.0).gap(8.0).child(again).child(here))
 }
 
 #[cfg(test)]
@@ -630,6 +742,8 @@ mod tests {
             file: file.clone(),
             seen: watch.seen.clone(),
             refused: false,
+            told: Told::Nothing,
+            wanted: None,
             task: None,
             _folder: all,
         };
@@ -694,11 +808,9 @@ mod tests {
 
     #[test]
     fn programs_are_called_by_their_name() {
-        assert_eq!(
-            name("/Applications/Visual Studio Code.app"),
-            "Visual Studio Code"
-        );
-        assert_eq!(name("code"), "code");
+        assert_eq!(name("/Applications/Visual Studio Code.app"), "VS Code");
+        assert_eq!(name("/usr/bin/code"), "VS Code");
+        assert_eq!(name("kate"), "kate");
         #[cfg(windows)]
         assert_eq!(
             name(r"C:\Program Files\Notepad++\notepad++.exe"),

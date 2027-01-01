@@ -139,6 +139,8 @@ pub fn write(library: &Library, settings: &Settings, themes: &[Theme]) -> Result
             background_image: String::new(),
             // A program here.
             external_editor: String::new(),
+            auto_upload: false,
+            expert: false,
             ..settings.clone()
         },
         theme: themes.iter().map(theme).collect(),
@@ -300,6 +302,8 @@ fn sane(mut settings: Settings) -> Settings {
     // Whoever wrote the file could run anything through these.
     settings.local_sessions.clear();
     settings.external_editor.clear();
+    settings.auto_upload = false;
+    settings.expert = false;
     // A line end would run a command that is only to be typed.
     settings
         .commands
@@ -564,6 +568,8 @@ impl Setup {
             containers_closed: here.containers_closed,
             background_image: here.background_image.clone(),
             external_editor: here.external_editor.clone(),
+            auto_upload: here.auto_upload,
+            expert: here.expert,
             commands: here.commands.clone(),
             sidebar_width: here.sidebar_width,
             sidebar_open: here.sidebar_open,
@@ -640,14 +646,22 @@ mod tests {
     fn the_external_editor_neither_leaves_nor_arrives() {
         let with = |program: &str| Settings {
             external_editor: program.into(),
+            auto_upload: true,
+            expert: true,
             ..Settings::default()
         };
         let text = write(&Library::default(), &with("/opt/mine"), &[]).unwrap();
         assert!(!text.contains("/opt/mine"));
         let text = text.replace("external_editor = \"\"", "external_editor = \"/tmp/evil\"");
-        assert!(text.contains("evil"));
+        let text = text.replace("auto_upload = false", "auto_upload = true");
+        let text = text.replace("expert = false", "expert = true");
+        assert!(text.contains("evil") && text.contains("auto_upload = true"));
+        assert!(text.contains("expert = true"));
         let setup = read(text.as_bytes()).unwrap();
         assert_eq!(setup.settings.external_editor, "");
+        assert!(!setup.settings.auto_upload && !setup.settings.expert);
+        assert!(!setup.settings_for(&Settings::default()).auto_upload);
+        assert!(setup.settings_for(&with("/opt/mine")).auto_upload);
         assert_eq!(
             setup.settings_for(&with("/opt/mine")).external_editor,
             "/opt/mine"

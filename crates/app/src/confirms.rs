@@ -11,7 +11,7 @@ use crate::dialogs::{Dialog, buttons, cancel, primary, said_with};
 use crate::files::Copy;
 use crate::keys::MAC;
 use crate::layout::PaneId;
-use crate::look::{BODY, Look};
+use crate::look::{BODY, Look, STRONG};
 use crate::picks::Batch;
 use crate::state::Window;
 
@@ -20,6 +20,8 @@ pub struct Confirm {
     pub words: String,
     /// Shown as it is, such as text about to be pasted.
     pub quote: String,
+    /// A red line in capitals stands over the words.
+    warning: bool,
     button: String,
     danger: bool,
     /// Something to switch on or off with it.
@@ -49,6 +51,8 @@ pub enum Sure {
     ForgetKey(PaneId),
     /// Share the clipboard of a remote desktop, or stop that.
     Clipboard(PaneId),
+    /// Upload each save of the external editor at once.
+    AutoUpload,
     /// Put a safe aside that nobody can open any more.
     NewSafe,
 }
@@ -60,6 +64,7 @@ impl Dialog {
             title,
             words,
             quote: String::new(),
+            warning: false,
             button,
             danger,
             choice: None,
@@ -114,6 +119,30 @@ impl Dialog {
             tf!("Close {name} without saving?", name),
             t("Unsaved changes will be lost."),
             t("Close without saving"),
+            true,
+            Sure::Discard(id),
+        )
+    }
+
+    /// Many editors save by themselves while someone types.
+    pub fn auto_upload() -> Dialog {
+        let words = t(
+            "Turn off autosave in your editor first. Otherwise, unfinished changes go straight to the server.",
+        );
+        let (title, sure) = (t("Turn on auto-upload?"), Sure::AutoUpload);
+        let mut dialog = Dialog::confirm(title.into(), words, t("Turn on"), true, sure);
+        if let Dialog::Confirm(confirm) = &mut dialog {
+            confirm.warning = true;
+        }
+        dialog
+    }
+
+    /// The same for a file that another program has open, where it may well be saved.
+    pub fn not_uploaded(id: PaneId, name: &str) -> Dialog {
+        Dialog::confirm(
+            tf!("Close {name} without uploading?", name),
+            t("Changes that were not uploaded will be lost."),
+            t("Close without uploading"),
             true,
             Sure::Discard(id),
         )
@@ -220,6 +249,7 @@ impl Dialog {
             words: t("Link text and target differ.").into(),
             quote: url.into(),
             button: t("Open").into(),
+            warning: false,
             danger: true,
             choice: None,
             sure: Sure::Visit(url.into()),
@@ -236,6 +266,7 @@ impl Dialog {
             ),
             quote: url.into(),
             button: t("Open").into(),
+            warning: false,
             danger: true,
             choice: None,
             sure: Sure::Visit(url.into()),
@@ -296,6 +327,7 @@ impl Dialog {
             },
             quote: pasted.chars().take(2000).collect(),
             button: t("Paste").into(),
+            warning: false,
             danger: false,
             choice: None,
             sure: Sure::Paste(panes, pasted),
@@ -395,6 +427,10 @@ impl Window {
             Sure::Visit(url) => self.visit(&url, tx),
             Sure::ForgetKey(id) => self.forget_key(id, tx),
             Sure::Clipboard(id) => self.switch_clipboard(id, tx),
+            Sure::AutoUpload => {
+                self.settings.auto_upload = true;
+                self.save_settings();
+            }
             Sure::NewSafe => self.replace_safe(tx),
         }
     }
@@ -426,6 +462,10 @@ impl Window {
 
 pub fn view(s: &Window, l: &'static Look, confirm: &Confirm, layer: &mut Vec<El>) {
     let mut dialog = s.frame(&confirm.title, 420.0, Window::close_dialog);
+    if confirm.warning {
+        let words = text(t("WARNING: THIS CAN BREAK THINGS"));
+        dialog = dialog.child(words.font(STRONG).color(l.prod).w_full().pb(8.0));
+    }
     dialog = dialog.child(said_with(l, &confirm.words, &confirm.quote));
     if let Some((words, on)) = confirm.choice {
         let switch = Switch::new(on)

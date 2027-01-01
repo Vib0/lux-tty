@@ -23,11 +23,14 @@ Press Ctrl+, to open Settings. They are saved in `settings.toml` beside the host
 | Files follow terminal folder | on |
 | [Files follow sudo](files.md#files-follow-sudo) (root's files while the shell is root) | off |
 | [External editor](files.md#external-editor) (preview) | none |
+| External editor only in context menu | off |
+| Auto-upload (every save of the external editor, in expert mode) | off |
 | Editor keys | Normal (or Vim, nano) |
 | Keep .bak on save (`name.bak` on the server) | off |
 | Master password at every start | off |
 | Auto-lock password safe (only with the setting above) | 15 minutes |
 | Look for updates every day | on |
+| Expert mode (unlocks settings that can break things) | off |
 
 For appearance, see [Themes and look](themes.md). [Hotkeys](shortcuts.md#changing-them), tags and backup are in Settings too.
 

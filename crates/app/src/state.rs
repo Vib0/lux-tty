@@ -1096,7 +1096,12 @@ impl Window {
         for &id in ids {
             match self.panes.get(&id) {
                 Some(pane) if pane.is_unsaved() => {
-                    questions.push((id, Dialog::unsaved(id, pane.name())));
+                    let outside = pane.editor.as_ref().is_some_and(|e| e.outside.is_some());
+                    let dialog = match outside {
+                        true => Dialog::not_uploaded(id, pane.name()),
+                        false => Dialog::unsaved(id, pane.name()),
+                    };
+                    questions.push((id, dialog));
                 }
                 Some(pane) if pane.copies() > 0 => {
                     let dialog = Dialog::copying(id, pane.name(), pane.copies());

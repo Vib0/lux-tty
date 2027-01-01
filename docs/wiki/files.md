@@ -58,9 +58,11 @@ Editor keys can be normal, [Vim or nano](shortcuts.md). Find and replace is incl
 
 This is a preview. [Report a problem](https://github.com/Vib0/lux-tty/issues/new?template=bug.yml) if something goes wrong.
 
-Choose a program such as VS Code or Notepad++ under "External editor" in Settings, Files. Double click and `lux name` then open files there. The right-click menu has both editors.
+Choose a program such as VS Code or Notepad++ under "External editor" in Settings, Files. Double click and `lux name` then open files there. The right-click menu has both editors. With "External editor only in context menu" on, double click stays with Lux's editor.
 
-The file opens as a copy on your PC, and Lux uploads it each time you save, as root if it was opened as root. Lux asks first if the file changed on the server meanwhile. Uploads run until you close the file's tab in Lux, which also deletes the copy. New files and files the program can't open use Lux's editor. Files of a local terminal open in place, without a copy.
+The file opens as a copy on your PC. When you save it there, Lux shows a notice, and "Upload" puts it on the server, as root if it was opened as root. Lux asks first if the file changed on the server meanwhile. Closing the file's tab in Lux deletes the copy, after asking about changes that were not uploaded. To upload every save without the notice, turn on "Expert mode" in Settings, General, then "Auto-upload" under Expert. Turn off autosave in your editor first, or unfinished changes go straight to the server.
+
+New files and files the program can't open use Lux's editor. Files of a local terminal open in place, without a copy.
 
 ### Earlier versions
 

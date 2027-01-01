@@ -242,6 +242,13 @@ pub struct Settings {
     pub files_sort: FileSort,
     /// The program that files open in. Empty: the built-in editor. It stays on this computer.
     pub external_editor: String,
+    /// A double click still opens the built-in editor, and only the menu of a file has that program.
+    pub external_editor_in_menu: bool,
+    /// Each save in that program is uploaded at once, also an autosave in the middle of a word. Without
+    /// this Lux asks. It stays on this computer too.
+    pub auto_upload: bool,
+    /// Settings that can do harm are in sight, and only work, with this. It stays on this computer.
+    pub expert: bool,
     pub editor_keys: EditorKeys,
     /// The first save of a file in the editor leaves the old one beside it, as `name.bak`. Without
     /// this it is only there while saving.
@@ -329,6 +336,9 @@ impl Default for Settings {
             files_follow_sudo: false,
             files_sort: FileSort::Name,
             external_editor: String::new(),
+            external_editor_in_menu: false,
+            auto_upload: false,
+            expert: false,
             editor_keys: EditorKeys::Normal,
             leave_backups: false,
             frame_prod: true,
@@ -372,6 +382,17 @@ pub struct LocalSession {
 }
 
 impl Settings {
+    /// Whether a save in the external editor goes to the server without asking.
+    pub fn uploads_at_once(&self) -> bool {
+        self.expert && self.auto_upload
+    }
+
+    /// What it unlocks is off at first each time, as each of them is asked about.
+    pub fn set_expert(&mut self, on: bool) {
+        self.expert = on;
+        self.auto_upload = false;
+    }
+
     /// A number written by hand is kept to what a computer has room for.
     /// 1.0 for the usual size. No size leaves the settings out of reach.
     pub fn interface_scale(&self) -> f32 {
@@ -439,6 +460,22 @@ mod tests {
         assert_eq!(old.background_opacity, usual.background_opacity);
         assert_eq!(old.background_blur, Blur::Off);
         assert_eq!(old.background_fit, ImageFit::Fill);
+    }
+
+    #[test]
+    fn expert_settings_only_work_in_expert_mode() {
+        let mut settings = Settings {
+            auto_upload: true,
+            ..Settings::default()
+        };
+        assert!(!settings.uploads_at_once());
+        settings.set_expert(true);
+        assert!(!settings.uploads_at_once());
+        settings.auto_upload = true;
+        assert!(settings.uploads_at_once());
+        settings.set_expert(false);
+        settings.set_expert(true);
+        assert!(!settings.uploads_at_once());
     }
 
     #[test]

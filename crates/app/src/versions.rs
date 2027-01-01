@@ -115,12 +115,17 @@ impl Window {
 
     fn put_back(&mut self, id: PaneId, number: u64, tx: &mut Tx) {
         let version = self.versions.get(number);
+        let version = version.map(|v| (v.form, v.text.to_string()));
+        if let Some((place, host, form, text)) = self.editor(id).and_then(|e| e.not_uploaded()) {
+            // The copy in the other program is replaced too, and there is no undo.
+            self.versions.keep(place, host, form, &text);
+        }
         let editor = self
             .panes
             .get_mut(&id)
             .and_then(|p| p.editor.as_deref_mut());
-        if let (Some(version), Some(editor)) = (version, editor) {
-            let all = editor.put_back(version.form, &version.text);
+        if let (Some((form, text)), Some(editor)) = (version, editor) {
+            let all = editor.put_back(form, &text);
             self.say(match all {
                 true => t("Old version loaded. Save to apply, or undo"),
                 false => t("Old version and line endings loaded. Undo restores text only"),

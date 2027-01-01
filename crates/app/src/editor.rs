@@ -41,7 +41,7 @@ pub struct Editor {
     pub text: TextEdit,
     /// The text on the server.
     saved: String,
-    unsaved: bool,
+    pub unsaved: bool,
     /// `None` for a file that is yet to be made.
     stamp: Option<Stamp>,
     form: Form,
@@ -197,6 +197,10 @@ impl Editor {
         self.text_replaced();
     }
 
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+
     pub fn is_unsaved(&self) -> bool {
         // What was just saved in another program is not here yet.
         self.unsaved || self.outside.as_ref().is_some_and(Outside::is_ahead)
@@ -211,6 +215,13 @@ impl Editor {
 
     pub fn place(&self) -> Place {
         Place::new(self.host.as_deref(), self.inside.as_deref(), &self.path)
+    }
+
+    /// What came from another program and is not on the server.
+    pub fn not_uploaded(&self) -> Option<(Place, String, Form, String)> {
+        let (place, host) = (self.place(), self.host_name());
+        (self.outside.is_some() && self.unsaved)
+            .then(|| (place, host, self.form, self.text.text.clone()))
     }
 
     /// Shows an earlier version, as one step to undo. Returns whether undo brings back all, as it
@@ -362,12 +373,19 @@ impl Window {
         tx: &mut Tx,
     ) {
         if let Some(id) = self.open_in(from, &path, root) {
-            if program.is_some() && self.editor(id).is_some_and(|e| e.outside.is_some()) {
-                self.open_again(id);
-            } else {
-                self.focus_pane(id, tx);
+            let editor = self.editor(id);
+            let (outside, busy) = editor.map_or((false, true), |e| {
+                (e.outside.is_some(), e.saving || e.is_unsaved())
+            });
+            if program.is_none() || outside || busy {
+                match program.is_some() && outside {
+                    true => self.open_again(id),
+                    false => self.focus_pane(id, tx),
+                }
+                return self.read_again(id, files);
             }
-            return self.read_again(id, files);
+            // It moves from the editor here to the other program.
+            self.drop_pane(id, tx);
         }
         let (reader, wanted) = (files.clone(), path.clone());
         let work = async move { reader.read(&wanted, LARGEST).await };
@@ -575,6 +593,10 @@ impl Window {
         let Some(editor) = self.editor(id) else {
             return;
         };
+        let outside = editor.outside.as_mut();
+        if outside.is_some_and(|o| o.waits_for_last(over)) {
+            return;
+        }
         if editor.outside.as_ref().is_some_and(|o| o.refused) {
             return self.not_saved(id, t("Not saved: not UTF-8 text or over 2 MB").into());
         }
@@ -633,13 +655,13 @@ impl Window {
                     editor.check();
                     let files = used;
                     let (from, closing) = (editor.from, editor.closing);
-                    let outside = editor.outside.is_some();
-                    let (more, name) = (outside && editor.unsaved, editor.path.name());
+                    let (more, name) = (editor.unsaved, editor.path.name());
+                    let outside = editor.outside.as_mut().map(|o| o.uploaded(more));
                     s.refresh(from);
-                    if more {
+                    if outside.is_some() && more && s.settings.uploads_at_once() {
                         // Saved again in the other program meanwhile.
                         s.save_file(id, None);
-                    } else if outside {
+                    } else if outside.is_some() {
                         s.say(tf!("{name} uploaded", name));
                     }
                     if closing {
@@ -824,13 +846,17 @@ pub fn header(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
         (true, _) => t("Saving…"),
         // Example pictures open files that never came from a server.
         (false, _) if editor.stamp.is_none() && !cfg!(feature = "demo") => t("New file"),
+        (false, true) if editor.outside.is_some() => t("Not uploaded"),
         (false, true) => t("Not saved"),
         (false, false) => "",
     };
     let save = button(
         "save",
         &icons::SAVE,
-        shown(t("Save (Ctrl+S)"), t("Save (⌘S)")),
+        match editor.outside.is_some() {
+            true => t("Upload"),
+            false => shown(t("Save (Ctrl+S)"), t("Save (⌘S)")),
+        },
     );
     let save = match (editor.unsaved || editor.stamp.is_none()) && !editor.saving {
         true => save.on_press(move |s: &mut Window| s.save_file(id, None)),
@@ -960,7 +986,7 @@ fn bottom(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> Option<E
 
 pub fn view(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
     if let Some(outside) = &editor.outside {
-        return crate::outside::view(l, id, outside);
+        return crate::outside::view(s, l, id, editor, outside);
     }
     let vim = s.settings.editor_keys == EditorKeys::Vim;
     let mut code = CodeEditor::new(&editor.text)
