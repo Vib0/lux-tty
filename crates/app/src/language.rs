@@ -2,13 +2,13 @@
 
 use std::sync::OnceLock;
 
-use rune::{El, Label, Tx, labels, text};
+use rune::{Label, Tx, labels, text};
 use rune_kit::SegmentedControl;
 use tty_core::LanguageChoice;
 use tty_lang::{Language, t, t_in, tf};
 
-use crate::dialogs::setting;
 use crate::look::{Look, SMALL};
+use crate::settings::Line;
 use crate::state::Window;
 
 /// Where to say what is wrong with a translation.
@@ -97,7 +97,7 @@ impl Window {
 }
 
 /// The choice, and in Chinese where to say what could be better.
-pub fn rows(s: &Window, l: &'static Look) -> [Option<El>; 2] {
+pub fn rows(s: &Window, l: &'static Look) -> [Option<Line>; 2] {
     let choices = [
         LanguageChoice::System,
         LanguageChoice::English,
@@ -124,7 +124,11 @@ pub fn rows(s: &Window, l: &'static Look) -> [Option<El>; 2] {
         .role("link")
         .on_press(|s: &mut Window, tx: &mut Tx| s.visit(CORRECTIONS, tx))
     });
-    [Some(setting(l, t("Language"), "", control)), note]
+    let note = note.map(|note| Line::plain(t("Language").into(), note));
+    [
+        Some(Line::new(l, t("Language"), "", control).also(&["English", "简体中文"])),
+        note,
+    ]
 }
 
 #[cfg(test)]

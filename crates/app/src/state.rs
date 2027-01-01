@@ -534,6 +534,10 @@ pub struct Window {
     pub tab_room: f32,
     /// Stays where it was until the window closes.
     pub settings_page: crate::settings::Page,
+    /// What is searched for in the settings.
+    pub settings_find: TextEdit,
+    /// How wide the settings are, as the last layout had them.
+    pub settings_room: f32,
     /// A tab or pane that is being dragged.
     pub carry: Option<crate::arrange::Carry>,
     pub peek: crate::attached::Peek,
@@ -602,6 +606,8 @@ impl Window {
             active: 0,
             tab_room: 800.0,
             settings_page: Default::default(),
+            settings_find: Default::default(),
+            settings_room: crate::settings::WIDTH,
             carry: None,
             peek: Default::default(),
             panes: BTreeMap::new(),

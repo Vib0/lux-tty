@@ -2,17 +2,20 @@
 
 use tty_lang::{t, t_in, tf};
 
-use rune::{Cursor, El, Tx, col, el, icon, row, text};
-use rune_kit::{SegmentedControl, Switch};
+use rune::{
+    Cursor, Curve, Easing, El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text,
+    text_input,
+};
+use rune_kit::{ScrollBar as _, SegmentedControl, Switch};
 use tty_core::{Appearance, EditorKeys, Glass, Grays};
 
 use crate::actions::Action;
-use crate::dialogs::setting;
+use crate::dialogs::Dialog;
 use crate::icons;
 use crate::keys::MAC;
-use crate::look::{BODY, Look, SMALL, STRONG, Under};
-use crate::state::Window;
-use crate::view::icon_button;
+use crate::look::{BODY, Look, RADIUS, SMALL, STRONG, Under};
+use crate::state::{Window, field};
+use crate::view::{icon_button, pressed};
 
 /// What the settings are sorted into.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,54 +49,329 @@ impl Page {
             Page::App => t("General"),
         }
     }
+
+    fn icon(self) -> &'static Icon {
+        match self {
+            Page::Look => &icons::MONITOR,
+            Page::Terminal => &icons::TERMINAL,
+            Page::Sessions => &icons::WINDOW,
+            Page::Hosts => &icons::SERVER,
+            Page::Files => &icons::FILES,
+            Page::App => &icons::SETTINGS,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Page::Look => "settings-look",
+            Page::Terminal => "settings-terminal",
+            Page::Sessions => "settings-sessions",
+            Page::Hosts => "settings-hosts",
+            Page::Files => "settings-files",
+            Page::App => "settings-app",
+        }
+    }
 }
 
-/// Room for the longest page.
-const PAGE_HEIGHT: f32 = 354.0;
+/// One setting, or the start of a card.
+pub struct Line {
+    /// What the search looks through.
+    words: String,
+    what: What,
+}
 
-pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
-    let rows = match s.settings_page {
+enum What {
+    Setting(El),
+    /// A new card starts, with this over it unless it is empty.
+    Head(&'static str),
+}
+
+impl Line {
+    pub fn new(l: &Look, label: &str, about: &str, control: El) -> Line {
+        let line = crate::dialogs::setting(l, label, about, control);
+        Line::plain(format!("{label} {about}"), line)
+    }
+
+    /// One that looks unlike the others, found by `words`.
+    pub fn plain(words: String, line: El) -> Line {
+        Line {
+            words,
+            what: What::Setting(line),
+        }
+    }
+
+    /// More to find it by, such as what can be chosen.
+    pub fn also(mut self, words: &[&str]) -> Line {
+        for word in words {
+            self.words.push(' ');
+            self.words.push_str(word);
+        }
+        self
+    }
+
+    fn head(name: &'static str) -> Line {
+        Line {
+            words: String::new(),
+            what: What::Head(name),
+        }
+    }
+}
+
+/// How wide the content of the dialog is where there is room, and below what the pages lose their names.
+pub const WIDTH: f32 = 728.0;
+const NARROW: f32 = 600.0;
+const HEIGHT: f32 = 556.0;
+const SIDE: f32 = 168.0;
+const PAGE: f32 = 30.0;
+const PAGE_GAP: f32 = 2.0;
+
+fn lines(s: &Window, l: &'static Look, page: Page) -> Vec<Line> {
+    match page {
         Page::Look => look_page(s, l),
         Page::Terminal => terminal_page(s, l),
         Page::Sessions => sessions_page(s, l),
         Page::Hosts => hosts_page(s, l),
         Page::Files => files_page(s, l),
         Page::App => app_page(s, l),
+    }
+}
+
+/// Each run of settings on a card, with a fine line between them, as in the hosts list.
+fn cards(l: &'static Look, lines: Vec<Line>) -> Vec<El> {
+    let mut groups: Vec<(&str, Vec<El>)> = vec![("", Vec::new())];
+    for line in lines {
+        match line.what {
+            What::Head(name) => groups.push((name, Vec::new())),
+            What::Setting(line) => {
+                if let Some((_, rows)) = groups.last_mut() {
+                    rows.push(line);
+                }
+            }
+        }
+    }
+    groups.retain(|(_, rows)| !rows.is_empty());
+    let card = |(name, rows): (&str, Vec<El>)| {
+        let rows = rows.into_iter().enumerate().flat_map(|(at, row)| {
+            let line = (at > 0).then(|| el().w_full().h(1.0).fill(l.line));
+            [line, Some(col().w_full().py(4.0).child(row))]
+        });
+        let head =
+            (!name.is_empty()).then(|| col().px(4.0).child(text(name).font(SMALL).color(l.muted)));
+        let card = col()
+            .w_full()
+            .px(14.0)
+            .py(2.0)
+            .radius(RADIUS)
+            .fill(l.text.alpha(0.035))
+            .border(1.0, l.line)
+            .children(rows.flatten());
+        col().w_full().gap(6.0).children(head).child(card)
     };
-    let at = Page::ALL.iter().position(|p| *p == s.settings_page);
-    let pages = SegmentedControl::new(&Page::ALL.map(Page::name), at)
-        .key("settings-pages")
-        .label(t("Kinds of settings"))
-        .as_tabs()
-        .width(None)
-        .on_pick(|s: &mut Window, at, _| s.settings_page = Page::ALL[at])
-        .build(&l.kit);
-    // A fine line between them, as in the hosts list.
-    let rows = rows.into_iter().enumerate().flat_map(|(at, row)| {
-        let line = (at > 0).then(|| el().w_full().h(1.0).fill(l.line));
-        [line, Some(row)]
-    });
-    let body = col()
+    groups.into_iter().map(card).collect()
+}
+
+/// Whether every word of the search is somewhere in `words`.
+fn fits(wanted: &str, words: &str) -> bool {
+    let words = words.to_lowercase();
+    wanted.split_whitespace().all(|part| words.contains(part))
+}
+
+/// The settings of all pages that fit the search, under the names of their pages.
+fn found(s: &Window, l: &'static Look) -> Vec<Line> {
+    let wanted = s.settings_find.text.to_lowercase();
+    let mut found = Vec::new();
+    for page in Page::ALL {
+        let mut head = "";
+        found.push(Line::head(page.name()));
+        for line in lines(s, l, page) {
+            match line.what {
+                What::Head(name) => head = name,
+                What::Setting(_) => {
+                    if fits(&wanted, &format!("{} {head} {}", page.name(), line.words)) {
+                        found.push(line);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+impl Window {
+    pub fn open_settings(&mut self, tx: &mut Tx) {
+        self.settings_find = field("");
+        self.show(Dialog::Settings, tx);
+    }
+
+    fn searches_settings(&self) -> bool {
+        !self.settings_find.text.trim().is_empty()
+    }
+
+    fn show_page(&mut self, page: Page, tx: &mut Tx) {
+        self.settings_page = page;
+        self.end_settings_search(tx);
+    }
+
+    /// A field with a new text has to be given the keyboard again.
+    fn end_settings_search(&mut self, tx: &mut Tx) {
+        if !self.settings_find.text.is_empty() {
+            self.settings_find = field("");
+            tx.focus(self.first(), false);
+        }
+    }
+
+    /// Up and down turn to another page, and Escape ends the search before it closes the dialog.
+    fn settings_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let at = self.settings_page as usize;
+        let to = match event.key {
+            Key::Escape if !self.settings_find.text.is_empty() => {
+                self.end_settings_search(tx);
+                return true;
+            }
+            Key::Down if !self.searches_settings() => at + 1,
+            Key::Up if !self.searches_settings() => at.saturating_sub(1),
+            _ => return false,
+        };
+        self.show_page(Page::ALL[to.min(Page::ALL.len() - 1)], tx);
+        true
+    }
+}
+
+fn search(s: &Window, l: &Look) -> El {
+    row()
         .w_full()
-        .gap(14.0)
-        .child(pages)
-        // As tall for every page, so that nothing moves when turning to another.
+        .h(30.0)
+        .px(10.0)
+        .gap(7.0)
+        .items_center()
+        .radius(15.0)
+        .fill(l.hover)
+        .child(icon(&icons::SEARCH, 14.0).color(l.faint))
         .child(
-            col()
-                .w_full()
-                .min_h(PAGE_HEIGHT)
-                .gap(8.0)
-                .children(rows.flatten()),
-        );
-    s.frame(t("Settings"), 540.0, Window::close_dialog)
-        .body_scrollable(true)
+            text_input(&s.settings_find, BODY)
+                .key(s.first())
+                .label(t("Search settings"))
+                .placeholder(t("Search"), l.faint)
+                .color(l.text)
+                .caret_color(l.accent)
+                .grow(1.0)
+                .min_w(0.0)
+                .on_edit(|s: &mut Window| &mut s.settings_find)
+                .on_key_preview(Window::settings_key),
+        )
+}
+
+/// The pages below each other, only their icons where there is no room for more.
+fn pages(s: &Window, l: &Look, narrow: bool) -> El {
+    let shown = (!s.searches_settings()).then_some(s.settings_page);
+    let mark = shown.map(|page| {
+        el().key("settings-mark")
+            .pin(
+                Some(0.0),
+                Some(page as usize as f32 * (PAGE + PAGE_GAP)),
+                Some(0.0),
+                None,
+            )
+            .h(PAGE)
+            .radius(8.0)
+            .fill(l.active)
+            .inert()
+            .frame_motion(Curve::tween(0.16, Easing::EASE_OUT))
+    });
+    let page = |page: Page| {
+        let on = shown == Some(page);
+        let ink = if on { l.text } else { l.muted };
+        let line = row()
+            .key(page.key())
+            .w_full()
+            .h(PAGE)
+            .px(10.0)
+            .gap(9.0)
+            .items_center()
+            .radius(8.0)
+            .role("tab")
+            .a11y_selected(on)
+            .label(page.name())
+            .child(icon(page.icon(), 15.0).color(if on { l.accent } else { l.muted }))
+            .children((!narrow).then(|| {
+                let font = if on { STRONG } else { BODY };
+                text(page.name()).font(font).color(ink).truncate()
+            }))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.show_page(page, tx));
+        let line = if on { line } else { line.hover_fill(l.hover) };
+        let line = if narrow { line.help(page.name()) } else { line };
+        pressed(line, l.press)
+    };
+    col()
+        .w(if narrow { 35.0 } else { SIDE })
+        .gap(PAGE_GAP)
+        .role("tablist")
+        .label(t("Kinds of settings"))
+        .children(mark)
+        .children(Page::ALL.map(page))
+        .on_key(Window::settings_key)
+}
+
+pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
+    let searches = s.searches_settings();
+    let narrow = s.settings_room < NARROW;
+    let shown = match searches {
+        true => cards(l, found(s, l)),
+        false => cards(l, lines(s, l, s.settings_page)),
+    };
+    let none = shown.is_empty().then(|| {
+        let none = text(t("No matching setting")).font(BODY).color(l.muted);
+        col().key("settings-none").px(4.0).pt(6.0).child(none)
+    });
+    // Each page stays where it was scrolled to.
+    let key = match searches {
+        true => "settings-found".to_owned(),
+        false => format!("{}-list", s.settings_page.key()),
+    };
+    let list = col()
+        .key(key)
+        .grow(1.0)
+        .shrink()
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .h_full()
+        .gap(16.0)
+        .children(shown)
+        .children(none)
+        .scroll(ScrollSpec::default())
+        .scroll_bar(&l.kit);
+    let side = pages(s, l, narrow);
+    let split = |side: El| {
+        row()
+            .w_full()
+            .grow(1.0)
+            .shrink()
+            .flex_basis(0.0)
+            .min_h(0.0)
+            .gap(20.0)
+            .child(side)
+            .child(list)
+    };
+    let body = col().w_full().grow(1.0).shrink().min_h(0.0).gap(12.0);
+    let body = match narrow {
+        true => body.child(search(s, l)).child(split(side)),
+        false => {
+            let side = col().gap(10.0).w(SIDE).child(search(s, l)).child(side);
+            body.child(split(side))
+        }
+    };
+    let body = body
+        .key("settings-room")
+        .on_layout(|s: &mut Window, [_, _, width, _]| s.settings_room = width);
+    s.frame(t("Settings"), WIDTH + 32.0, Window::close_dialog)
+        .height(HEIGHT)
         .child(body)
         .build(&l.kit, layer);
 }
 
 /// Colours and the background.
-fn look_page(s: &Window, l: &'static Look) -> Vec<El> {
-    let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
+fn look_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let line = |label: &str, about: &str, control: El| Line::new(l, label, about, control);
     let looks = [Appearance::System, Appearance::Light, Appearance::Dark];
     let look_at = looks.iter().position(|a| *a == s.settings.appearance);
     let appearance = SegmentedControl::new(&[t("System"), t("Light"), t("Dark")], look_at)
@@ -132,15 +410,18 @@ fn look_page(s: &Window, l: &'static Look) -> Vec<El> {
             s.settings.colored_icons = !s.settings.colored_icons;
         },
     );
-    let mut rows: Vec<El> = vec![
-        line(t("Mode"), "", appearance),
-        line(t("Interface size"), "", interface_size(s, l)),
+    let mut rows: Vec<Line> = vec![
+        Line::head(t("Theme")),
+        line(t("Mode"), "", appearance).also(&[t("Light"), t("Dark")]),
         line(t("Theme"), "", theme),
         line(t("Accent colour"), "", crate::themes::accents(s, l)),
     ];
     rows.extend(grays.map(|grays| line(t("Tone"), "", grays)));
+    rows.push(Line::head(t("Window")));
+    rows.push(line(t("Interface size"), "", interface_size(s, l)));
     rows.push(line(t("Transparency"), glass_needs, glass));
     rows.push(line(t("Coloured system icons"), "", colors));
+    rows.push(Line::head(t("Background")));
     rows.extend(crate::background::settings(s, l));
     rows
 }
@@ -173,8 +454,8 @@ fn theme_choice(s: &Window, l: &Look) -> El {
 }
 
 /// The font, what is kept, and copying.
-fn terminal_page(s: &Window, l: &'static Look) -> Vec<El> {
-    let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
+fn terminal_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let line = |label: &str, about: &str, control: El| Line::new(l, label, about, control);
     let size = font_size(s, l);
     let font = font_choice(s, l);
     let sizes = [8, 24, 100, 500];
@@ -207,10 +488,12 @@ fn terminal_page(s: &Window, l: &'static Look) -> Vec<El> {
     let plain = switch(l, s.settings.plain_copy, t("Force Ctrl+C copy"), |s| {
         s.settings.plain_copy = !s.settings.plain_copy;
     });
-    let mut rows: Vec<El> = vec![
+    let mut rows: Vec<Line> = vec![
+        Line::head(t("Text")),
         line(t("Font"), "", font),
         line(t("Font size"), "", size),
         line(t("Scrollback"), t("Memory per new terminal"), scrollback),
+        Line::head(t("Clipboard")),
         line(t("Select to copy"), "", copies),
         line(t("Confirm multi-line paste"), "", asks),
         line(
@@ -295,8 +578,8 @@ fn font_choice(s: &Window, l: &Look) -> El {
 }
 
 /// Tabs, logs and the local shell.
-fn sessions_page(s: &Window, l: &'static Look) -> Vec<El> {
-    let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
+fn sessions_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let line = |label: &str, about: &str, control: El| Line::new(l, label, about, control);
     let again = switch(l, s.settings.reconnect, t("Reconnect automatically"), |s| {
         s.settings.reconnect = !s.settings.reconnect;
     });
@@ -312,16 +595,14 @@ fn sessions_page(s: &Window, l: &'static Look) -> Vec<El> {
         None => String::new(),
     };
     let shells = shell_list(s, l);
+    let names = s.shells.iter().map(|shell| shell.name.as_str());
+    let names = names.collect::<Vec<_>>().join(" ");
     vec![
         line(t("Reconnect automatically"), "", again),
         line(t("Restore tabs at start"), "", reopen),
         line(t("Session logging"), &logs_go, logs),
-        col()
-            .w_full()
-            .pt(6.0)
-            .gap(4.0)
-            .child(text(t("Default shell")).font(STRONG).color(l.text))
-            .child(shells),
+        Line::head(t("Default shell")),
+        Line::plain(names, shells),
     ]
 }
 
@@ -366,8 +647,8 @@ fn shell_list(s: &Window, l: &'static Look) -> El {
 }
 
 /// Production hosts and what is asked of hosts.
-fn hosts_page(s: &Window, l: &'static Look) -> Vec<El> {
-    let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
+fn hosts_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let line = |label: &str, about: &str, control: El| Line::new(l, label, about, control);
     let frames = switch(l, s.settings.frame_prod, t("Production frame"), |s| {
         s.settings.frame_prod = !s.settings.frame_prod
     });
@@ -404,11 +685,14 @@ fn hosts_page(s: &Window, l: &'static Look) -> Vec<El> {
     });
     let tags = pill(l, t("Edit…")).on_press(Window::show_tags);
     let mut rows = vec![
+        Line::head(t("Production")),
         line(t("Production frame"), "", frames),
         line(t("Confirm closing on production hosts"), "", sure),
+        Line::head(t("Hosts list")),
         line(t("Tags"), "", tags),
         line(t("Monitoring"), "", usage),
         line(t("Reachability check"), t("Open folders, at start"), checks),
+        Line::head(t("Containers and VMs")),
         line(t("Detect containers and VMs"), "", looks),
     ];
     if s.settings.look_for_guests {
@@ -418,8 +702,8 @@ fn hosts_page(s: &Window, l: &'static Look) -> Vec<El> {
 }
 
 /// Files and the editor.
-fn files_page(s: &Window, l: &'static Look) -> Vec<El> {
-    let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
+fn files_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let line = |label: &str, about: &str, control: El| Line::new(l, label, about, control);
     let after = switch(
         l,
         s.settings.files_after_connect,
@@ -464,15 +748,16 @@ fn files_page(s: &Window, l: &'static Look) -> Vec<El> {
             t("Opens files as root while the shell is root"),
             sudo,
         ),
+        Line::head(t("Editor")),
         crate::outside::setting(s, l),
-        line(t("Editor keys"), "", keys),
+        line(t("Editor keys"), "", keys).also(&["Vim", "nano"]),
         line(t("Keep .bak on save"), "", old_files),
     ]
 }
 
 /// Language, the safe, hotkeys, backups and updates.
-fn app_page(s: &Window, l: &'static Look) -> Vec<El> {
-    let line = |label: &str, about: &str, control: El| setting(l, label, about, control);
+fn app_page(s: &Window, l: &'static Look) -> Vec<Line> {
+    let line = |label: &str, about: &str, control: El| Line::new(l, label, about, control);
     let news = switch(
         l,
         s.settings.look_for_updates,
@@ -514,14 +799,16 @@ fn app_page(s: &Window, l: &'static Look) -> Vec<El> {
         );
         [line(t("Updates"), &crate::update::about(), button), news]
     });
-    let mut rows: Vec<El> = Vec::new();
-    rows.extend(crate::language::rows(s, l).into_iter().flatten());
+    let mut rows: Vec<Line> = crate::language::rows(s, l).into_iter().flatten().collect();
+    rows.push(Line::head(t("Password safe")));
     rows.push(line(t("Master password at every start"), "", ask_master));
     if s.settings.ask_master {
         rows.push(line(t("Auto-lock password safe"), "", locks));
     }
+    rows.push(Line::head(""));
     rows.push(line(t("Hotkeys"), "", hotkeys));
-    rows.push(line(t("Backup"), "", setup));
+    rows.push(line(t("Backup"), "", setup).also(&[t("Import…"), t("Export…")]));
+    rows.push(Line::head(""));
     rows.extend(updates.into_iter().flatten());
     rows
 }
