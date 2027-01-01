@@ -464,6 +464,7 @@ fn files_page(s: &Window, l: &'static Look) -> Vec<El> {
             t("Opens files as root while the shell is root"),
             sudo,
         ),
+        crate::outside::setting(s, l),
         line(t("Editor keys"), "", keys),
         line(t("Keep .bak on save"), "", old_files),
     ]

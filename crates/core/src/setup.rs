@@ -137,6 +137,8 @@ pub fn write(library: &Library, settings: &Settings, themes: &[Theme]) -> Result
             local_sessions: Vec::new(),
             // A file here. On another computer it could lead anywhere.
             background_image: String::new(),
+            // A program here.
+            external_editor: String::new(),
             ..settings.clone()
         },
         theme: themes.iter().map(theme).collect(),
@@ -297,6 +299,7 @@ fn sane(mut settings: Settings) -> Settings {
     settings.background_opacity = settings.background_opacity.clamp(1, 100);
     // Whoever wrote the file could run anything through these.
     settings.local_sessions.clear();
+    settings.external_editor.clear();
     // A line end would run a command that is only to be typed.
     settings
         .commands
@@ -560,6 +563,7 @@ impl Setup {
             sessions_closed: here.sessions_closed,
             containers_closed: here.containers_closed,
             background_image: here.background_image.clone(),
+            external_editor: here.external_editor.clone(),
             commands: here.commands.clone(),
             sidebar_width: here.sidebar_width,
             sidebar_open: here.sidebar_open,
@@ -630,6 +634,24 @@ mod tests {
         };
         let after = setup.settings_for(&here);
         assert_eq!(after.local_sessions, here.local_sessions);
+    }
+
+    #[test]
+    fn the_external_editor_neither_leaves_nor_arrives() {
+        let with = |program: &str| Settings {
+            external_editor: program.into(),
+            ..Settings::default()
+        };
+        let text = write(&Library::default(), &with("/opt/mine"), &[]).unwrap();
+        assert!(!text.contains("/opt/mine"));
+        let text = text.replace("external_editor = \"\"", "external_editor = \"/tmp/evil\"");
+        assert!(text.contains("evil"));
+        let setup = read(text.as_bytes()).unwrap();
+        assert_eq!(setup.settings.external_editor, "");
+        assert_eq!(
+            setup.settings_for(&with("/opt/mine")).external_editor,
+            "/opt/mine"
+        );
     }
 
     #[test]

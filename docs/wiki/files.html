@@ -94,6 +94,10 @@
 <h2 id="editor">Editor</h2>
 <p>Double click a text file of up to 2 MB. Open files are listed under the tabs of their server, and its tab shows a dot when something is unsaved. They stay open if the connection drops, and closing the server asks before unsaved changes are lost.</p>
 <p>Editor keys can be normal, <a href="shortcuts.html">Vim or nano</a>. Find and replace is included. Lux warns if the file changed since you opened it.</p>
+<h3 id="external-editor">External editor</h3>
+<p>This is a preview. <a href="https://github.com/Vib0/lux-tty/issues/new?template=bug.yml">Report a problem</a> if something goes wrong.</p>
+<p>Choose a program such as VS Code or Notepad++ under "External editor" in Settings, Files. Double click and <code>lux name</code> then open files there. The right-click menu has both editors.</p>
+<p>The file opens as a copy on your PC, and Lux uploads it each time you save, as root if it was opened as root. Lux asks first if the file changed on the server meanwhile. Uploads run until you close the file's tab in Lux, which also deletes the copy. New files and files the program can't open use Lux's editor. Files of a local terminal open in place, without a copy.</p>
 <h3 id="earlier-versions">Earlier versions</h3>
 <p>The clock above the text lists the versions your saves replaced. Restore one or save it to your PC. "Earlier file versions…" (Ctrl+Shift+P) lists all files.</p>
 <p>Versions are kept in memory only (20 per file, 32 MB in total) and are gone when Lux closes. To keep <code>name.bak</code> on the server, turn on "Keep .bak on save" in Settings.</p>

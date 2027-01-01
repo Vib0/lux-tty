@@ -406,7 +406,7 @@ impl Window {
             self.link
                 .run(work, move |s, (kind, path), tx: &mut Tx| match kind {
                     Ok(Some(Kind::Folder)) => s.show_folder(id, path),
-                    Ok(Some(_)) => s.edit_file(id, files, path, root, tx),
+                    Ok(Some(_)) => s.open_file(id, files, path, root, tx),
                     Ok(None) => s.new_file(id, files, path, root, tx),
                     Err(e) => s.say(tf!("{name} was not opened. {e}", name = path.name(), e)),
                 });
