@@ -65,6 +65,16 @@
 <li>Saved commands: Ctrl+Shift+S. Lux types the command and you press Enter.</li>
 <li>Clipboard: a program on the server can write to your clipboard, and Lux tells you. It can't read it.</li>
 </ul>
+<h2 id="command-line">Command line</h2>
+<p>A host's name opens it at the start, for shortcuts and scripts. <code>--dir</code> sets the folder on an SSH server:</p>
+<pre class="sh"><code>lux-tty web-01 --dir /var/www</code></pre>
+<ul>
+<li>On Windows the program is <code>Lux.exe</code>, on a Mac <code>/Applications/Lux.app/Contents/MacOS/Lux</code>.</li>
+<li>The host has to be in the list. Write <code>folder/name</code> if several have the same name.</li>
+<li>Local shells and saved sessions open by name too, without <code>--dir</code>.</li>
+<li>Lux types the <code>cd</code> before the host's startup command. <code>~/</code> is the home folder there.</li>
+<li>The folder can have ASCII characters only, and no quotes, <code>\</code> or any of <code>! &amp; | &lt; &gt; ^ %</code>.</li>
+</ul>
 <h2 id="off-by-default">Off by default</h2>
 <p>You can turn these on in Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start and session logging. With select to copy on, a right click set to copy and paste only pastes.</p>
 <p>Logs are plain text with everything the terminal showed, secrets included. Lux never deletes them.</p>

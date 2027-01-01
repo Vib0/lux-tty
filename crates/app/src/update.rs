@@ -253,6 +253,8 @@ impl Window {
         if self.updates.leaves {
             return;
         }
+        // The new program reads it while this one may still be open.
+        self.remember_size();
         self.remember_tabs();
         let note = self.paths.as_ref().map(|p| p.reopen.clone());
         if let Some(note) = &note

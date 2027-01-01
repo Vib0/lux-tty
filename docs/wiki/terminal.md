@@ -11,6 +11,20 @@ The terminal uses Ghostty's engine.
 - Saved commands: Ctrl+Shift+S. Lux types the command and you press Enter.
 - Clipboard: a program on the server can write to your clipboard, and Lux tells you. It can't read it.
 
+## Command line
+
+A host's name opens it at the start, for shortcuts and scripts. `--dir` sets the folder on an SSH server:
+
+```sh
+lux-tty web-01 --dir /var/www
+```
+
+- On Windows the program is `Lux.exe`, on a Mac `/Applications/Lux.app/Contents/MacOS/Lux`.
+- The host has to be in the list. Write `folder/name` if several have the same name.
+- Local shells and saved sessions open by name too, without `--dir`.
+- Lux types the `cd` before the host's startup command. `~/` is the home folder there.
+- The folder can have ASCII characters only, and no quotes, `\` or any of `! & | < > ^ %`.
+
 ## Off by default
 
 You can turn these on in Settings: select to copy, right click to copy and paste, Ctrl+C and Ctrl+V for copy and paste, automatic reconnect, restoring tabs at start and session logging. With select to copy on, a right click set to copy and paste only pastes.

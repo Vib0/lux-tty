@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod arguments;
 mod arrange;
 mod attached;
 mod background;
@@ -60,6 +61,7 @@ mod setup;
 mod shells;
 mod sidebar;
 mod signin;
+mod size;
 mod start;
 mod state;
 mod tags;
@@ -98,13 +100,15 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     language::find_system();
     language::settle(settings.language);
     let mono = fonts::terminal(&settings.font).leak();
+    let saved = size::Size::saved(paths.as_ref());
+    let opening = saved.size(size::SMALLEST).unwrap_or(size::USUAL);
     let spec = AppSpec {
-        min_size: Some((560.0, 360.0)),
+        min_size: Some(size::SMALLEST),
         fonts: FONTS,
         families: (fonts::INTERFACE, mono),
         #[cfg(feature = "demo")]
         scenes: demo::SCENES,
-        ..AppSpec::without_init(NAME, (1180.0, 760.0), view::view)
+        ..AppSpec::without_init(NAME, opening, view::view)
     };
     let app = App::new(spec);
     let link = Link {
@@ -113,9 +117,18 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     };
     // Read before the window opens, so it opens in the right colours.
     let mut window = Window::new(link, paths);
+    window.size = size::Size::opened_with(saved);
     window.watch_updates();
     window.open_remembered();
     window.check_hosts();
+    // Example pictures have arguments of their own.
+    if !cfg!(feature = "demo") {
+        let wanted = arguments::read(start::arguments());
+        window
+            .link
+            .app
+            .update(move |s, tx| s.open_wanted(wanted, tx));
+    }
     let appearance = window.settings.appearance;
     let (transparent, backdrop) = themes::frame(&window.settings);
     #[cfg(target_os = "macos")]
@@ -156,7 +169,13 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
                 _ => false,
             }
         })
-        .on_quit(|s, _| s.remember_at_end())
+        .maximized(saved.maximized)
+        .on_window_geometry(Window::window_changed)
+        .on_placement(Window::window_placed)
+        .on_quit(|s, _| {
+            s.remember_size();
+            s.remember_at_end();
+        })
         .on_open_failed(|_, error, _| start::failed(error))
         .on_close_request(|s, tx| match s.may_close(tx) {
             true => CloseResponse::Close,

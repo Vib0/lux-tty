@@ -2,20 +2,27 @@
 //! printed is one that nobody sees.
 
 use std::any::Any;
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use rune::MessageDialog;
 use tty_core::NAME;
 use tty_lang::tf;
 
-/// Lux starts itself with this when a transparent window did not open.
-#[cfg(windows)]
+/// Lux starts itself with this first when a transparent window did not open.
 const SOLID: &str = "--solid-window";
 
 /// Whether this start is the second try, with a solid window. That one needs no DirectX.
 #[cfg(windows)]
 pub fn is_solid() -> bool {
-    std::env::args_os().skip(1).eq([SOLID])
+    std::env::args_os().nth(1).is_some_and(|a| a == SOLID)
+}
+
+/// What the user started Lux with.
+pub fn arguments() -> impl Iterator<Item = OsString> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    args.next_if(|a| a == SOLID);
+    args
 }
 
 /// Runs the app to its end, or says why that failed.
@@ -48,7 +55,10 @@ fn end(message: String, detail: &str) -> ! {
 #[cfg(windows)]
 fn start_solid() -> bool {
     let program = std::env::current_exe();
-    program.is_ok_and(|p| std::process::Command::new(p).arg(SOLID).spawn().is_ok())
+    program.is_ok_and(|p| {
+        let mut again = std::process::Command::new(p);
+        again.arg(SOLID).args(arguments()).spawn().is_ok()
+    })
 }
 
 /// What a panic said.
