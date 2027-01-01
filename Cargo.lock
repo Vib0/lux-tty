@@ -3935,6 +3935,7 @@ dependencies = [
  "tty-lang",
  "tty-rdp",
  "tty-safe",
+ "tty-serial",
  "tty-session",
  "tty-ssh",
  "tty-update",
@@ -4005,6 +4006,19 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zxcvbn",
+]
+
+[[package]]
+name = "tty-serial"
+version = "0.1.5"
+dependencies = [
+ "libc",
+ "tempfile",
+ "tokio",
+ "tty-core",
+ "tty-lang",
+ "tty-session",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

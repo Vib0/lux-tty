@@ -116,6 +116,12 @@ pub(crate) fn title(host: &Value) -> String {
     let word = |key| host.get(key).and_then(words).filter(|w| !w.is_empty());
     word("name")
         .or_else(|| word("address"))
+        .or_else(|| {
+            host.get("serial")
+                .and_then(|s| s.get("port"))
+                .and_then(words)
+                .filter(|w| !w.is_empty())
+        })
         .unwrap_or_else(|| t("A host").into())
 }
 

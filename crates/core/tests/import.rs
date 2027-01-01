@@ -1,5 +1,8 @@
 use tty_core::import::{Imported, any, export, ssh_config, ssh_config_file, table};
-use tty_core::{Host, Library, Protocol};
+use tty_core::{
+    DataBits, FlowControl, Host, Library, Parity, Protocol, ReceiveNewline, SendNewline,
+    SerialSettings, StopBits,
+};
 
 fn show(found: &Imported) -> Vec<String> {
     let line = |h: &Host| {
@@ -251,6 +254,116 @@ fn what_is_exported_comes_back() {
         back.bring(host);
     }
     assert_eq!(back, library);
+}
+
+#[test]
+fn serial_hosts_survive_a_table() {
+    let mut library = Library::default();
+    let expected_board = SerialSettings {
+        port: "/dev/ttyUSB0".into(),
+        speed: 921600,
+        data_bits: DataBits::Seven,
+        stop_bits: StopBits::Two,
+        parity: Parity::Even,
+        flow_control: FlowControl::RtsCts,
+        receive_newline: ReceiveNewline::Lf,
+        send_newline: SendNewline::Cr,
+        local_echo: false,
+        sysfs_only: true,
+    };
+    library.put(Host {
+        name: "Board".into(),
+        folder: "Embedded".into(),
+        protocol: Protocol::Serial,
+        serial: Some(expected_board.clone()),
+        ..Host::default()
+    });
+    library.put(Host {
+        name: "Plain".into(),
+        protocol: Protocol::Serial,
+        serial: Some(SerialSettings {
+            port: "COM4".into(),
+            ..SerialSettings::default()
+        }),
+        ..Host::default()
+    });
+    let text = export(&library);
+    assert!(text.contains("serial"), "{text}");
+    let found = table(&text).unwrap();
+    assert!(found.skipped.is_empty());
+    assert_eq!(found.hosts.len(), 2);
+    let back = found.hosts.iter().find(|h| h.title() == "Board").unwrap();
+    assert_eq!(back.protocol, Protocol::Serial);
+    assert_eq!(back.folder, "Embedded");
+    // Compare the entire SerialSettings struct (including sysfs_only).
+    assert_eq!(back.serial.as_ref().unwrap(), &expected_board);
+
+    let plain = found.hosts.iter().find(|h| h.title() == "Plain").unwrap();
+    assert_eq!(
+        plain.serial.as_ref().unwrap(),
+        &SerialSettings {
+            port: "COM4".into(),
+            ..SerialSettings::default()
+        }
+    );
+
+    // Friendly column aliases (`serial port`, `baudrate`) are also accepted.
+    let friendly = "name,serial port,baudrate,protocol,parity,flow control,sysfs only\n\
+        Sensor,COM9,57600,serial,Odd,xon-xoff,yes\n";
+    let parsed = table(friendly).unwrap();
+    assert!(parsed.skipped.is_empty());
+    assert_eq!(parsed.hosts.len(), 1);
+    assert_eq!(
+        parsed.hosts[0].serial.as_ref().unwrap(),
+        &SerialSettings {
+            port: "COM9".into(),
+            speed: 57600,
+            parity: Parity::Odd,
+            flow_control: FlowControl::XonXoff,
+            sysfs_only: true,
+            ..SerialSettings::default()
+        }
+    );
+
+    // Invalid non-empty serial parameters are skipped with diagnostics instead of silently defaulting.
+    let broken = "name,address,port,protocol,data bits,stop bits,parity,flow control,receive newline,send newline,local echo,sysfs only\n\
+        BadSpeed,COM3,typo,serial,,,,,,,,\n\
+        BadParity,COM4,115200,serial,,,BAD,,,,,\n\
+        BadFlow,COM5,115200,serial,,,,BAD,,,,\n\
+        BadEcho,COM6,115200,serial,,,,,,,maybe,\n\
+        BadSysfs,COM7,115200,serial,,,,,,,,maybe\n\
+        Good,COM8,,serial,,,,,,,,\n";
+    let checked = table(broken).unwrap();
+    assert_eq!(checked.hosts.len(), 1);
+    assert_eq!(checked.hosts[0].title(), "Good");
+    assert_eq!(checked.skipped.len(), 5);
+    assert!(checked.skipped[0].contains("BadSpeed") && checked.skipped[0].contains("line 2"));
+    assert!(checked.skipped[1].contains("BadParity") && checked.skipped[1].contains("parity=BAD"));
+    assert!(
+        checked.skipped[2].contains("BadFlow") && checked.skipped[2].contains("flow control=BAD")
+    );
+    assert!(
+        checked.skipped[3].contains("BadEcho") && checked.skipped[3].contains("local echo=maybe")
+    );
+    assert!(
+        checked.skipped[4].contains("BadSysfs") && checked.skipped[4].contains("sysfs only=maybe")
+    );
+
+    // A serial row with an empty address keeps its name and an empty port, rather than turning the
+    // name into a device path; exporting a serial host with `serial: None` fills default settings.
+    let mut sparse = Library::default();
+    sparse.put(Host {
+        name: "Unassigned".into(),
+        protocol: Protocol::Serial,
+        serial: None,
+        ..Host::default()
+    });
+    let csv = export(&sparse);
+    let back = table(&csv).unwrap();
+    assert_eq!(back.hosts.len(), 1);
+    assert_eq!(back.hosts[0].name, "Unassigned");
+    assert_eq!(back.hosts[0].serial.as_ref().unwrap().port, "");
+    assert_eq!(back.hosts[0].serial.as_ref().unwrap().speed, 115200);
 }
 
 #[test]

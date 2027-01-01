@@ -187,6 +187,8 @@ pub fn field(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>)
         }
         Protocol::Rdp => vec![SelectOption::new("usual", t("Prompt for password"))],
         Protocol::Vnc => vec![SelectOption::new("usual", t("Prompt for VNC password"))],
+        // A serial port has no sign-in, so this field is not shown for one.
+        Protocol::Serial => vec![SelectOption::new("usual", t("No sign-in"))],
     };
     match s.safe.opened_safe() {
         Some(safe) => {

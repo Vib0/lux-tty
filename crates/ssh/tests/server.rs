@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tty_core::{Forward, Host};
-use tty_session::{End, FromProgram, Size, ToProgram, Wire};
+use tty_session::{End, FromProgram, Size, Wire};
 use tty_ssh::{
     Ask, Connection, Cookie, Display, Error, Files, Pipe, Progress, RemotePath, Replace, Saved,
     Tunnel, Zeroizing,
@@ -221,7 +221,7 @@ async fn end(wire: &mut Wire) -> End {
 
 fn say(wire: &Wire, text: &str) {
     wire.input
-        .send(ToProgram::Input(text.as_bytes().to_vec()))
+        .send_input(text.as_bytes().to_vec(), false)
         .unwrap();
 }
 
@@ -240,13 +240,11 @@ async fn a_shell_runs_resizes_and_exits() {
     // Both answers may come at once.
     let seen = until(&mut wire, "24 80").await;
     assert!(seen.contains("42-xterm-256color"), "{seen:?}");
-    wire.input
-        .send(ToProgram::Resize(Size {
-            cols: 120,
-            rows: 40,
-            ..SIZE
-        }))
-        .unwrap();
+    wire.input.send_resize(Size {
+        cols: 120,
+        rows: 40,
+        ..SIZE
+    });
     say(&wire, "stty size; exit 7\r");
     until(&mut wire, "40 120").await;
     assert_eq!(end(&mut wire).await, End::Exited(7));

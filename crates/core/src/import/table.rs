@@ -1,7 +1,10 @@
 //! A table of hosts, such as one saved from Excel as CSV, or a plain list with one per line.
 
 use super::Imported;
-use crate::hosts::{Host, Library, Protocol};
+use crate::hosts::{
+    DataBits, FlowControl, Host, Library, Parity, Protocol, ReceiveNewline, SendNewline,
+    SerialSettings, StopBits,
+};
 use tty_lang::t;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -11,6 +14,8 @@ enum Column {
     /// A name that is an address too, if there is no better one.
     HostName,
     Port,
+    SerialPort,
+    Speed,
     User,
     Folder,
     Tag,
@@ -19,6 +24,14 @@ enum Column {
     Protocol,
     /// The Windows domain of the user.
     Domain,
+    DataBits,
+    StopBits,
+    Parity,
+    FlowControl,
+    ReceiveNewline,
+    SendNewline,
+    LocalEcho,
+    SysfsOnly,
 }
 
 /// What a column is, by its title. Any other is left out, passwords too.
@@ -31,6 +44,8 @@ fn column(title: &str) -> Option<Column> {
         }
         "host" | "hostname" => Column::HostName,
         "port" => Column::Port,
+        "serialport" | "comport" | "device" => Column::SerialPort,
+        "speed" | "baud" | "baudrate" => Column::Speed,
         "user" | "username" | "login" | "benutzer" | "account" => Column::User,
         "folder" | "group" | "path" | "groups" | "ordner" | "gruppe" => Column::Folder,
         "tag" | "tags" | "environment" | "env" | "umgebung" | "stage" => Column::Tag,
@@ -38,8 +53,39 @@ fn column(title: &str) -> Option<Column> {
         "key" | "keyfile" | "identityfile" | "privatekey" => Column::Key,
         "protocol" | "type" | "kind" | "connectiontype" => Column::Protocol,
         "domain" => Column::Domain,
+        "databits" => Column::DataBits,
+        "stopbits" => Column::StopBits,
+        "parity" => Column::Parity,
+        "flowcontrol" => Column::FlowControl,
+        "autocrlf" | "autolfcrlf" | "receivenewline" => Column::ReceiveNewline,
+        "sendnewline" | "lineending" => Column::SendNewline,
+        "localecho" => Column::LocalEcho,
+        "sysfsonly" => Column::SysfsOnly,
         _ => return None,
     })
+}
+
+fn parse_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_flow_control(raw: &str) -> Option<FlowControl> {
+    let norm: String = raw
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match norm.as_str() {
+        "none" => Some(FlowControl::None),
+        "xonxoff" => Some(FlowControl::XonXoff),
+        "rtscts" => Some(FlowControl::RtsCts),
+        "dsrdtr" => Some(FlowControl::DsrDtr),
+        _ => None,
+    }
 }
 
 pub fn table(text: &str) -> Result<Imported, String> {
@@ -52,10 +98,15 @@ pub fn table(text: &str) -> Result<Imported, String> {
     let columns: Vec<Option<Column>> = titles.iter().map(|t| column(t)).collect();
     let has = |c: Column| columns.contains(&Some(c));
     let mut out = Imported::default();
-    if !(has(Column::Address) || has(Column::HostName) || has(Column::Name)) {
+    if !(has(Column::Address)
+        || has(Column::HostName)
+        || has(Column::Name)
+        || has(Column::SerialPort))
+    {
         return list(text);
     }
-    for line in lines {
+    for (index, line) in lines.enumerate() {
+        let row_no = index + 2;
         let of = |wanted: Column| {
             let at = columns.iter().position(|c| *c == Some(wanted));
             at.and_then(|at| line.get(at)).map_or("", |v| v.trim())
@@ -66,23 +117,194 @@ pub fn table(text: &str) -> Result<Imported, String> {
         if matches!(kind.as_str(), "group" | "credential") {
             continue;
         }
-        let address = match either(Column::Address, Column::HostName) {
+        let raw_address = either(Column::Address, Column::HostName);
+        let name = either(Column::Name, Column::HostName);
+        let protocol = match kind.as_str() {
+            "" | "ssh" | "ssh2" | "sftp" | "linux" | "sshshell" => Protocol::Ssh,
+            "rdp" | "remote desktop" | "windows" | "rdpconfigured" => Protocol::Rdp,
+            "vnc" => Protocol::Vnc,
+            "serial" => Protocol::Serial,
+            _ => {
+                if !raw_address.is_empty() || !name.is_empty() {
+                    out.skipped.push(name.to_owned());
+                }
+                continue;
+            }
+        };
+        if protocol == Protocol::Serial {
+            let serial_port = either(Column::SerialPort, Column::Address);
+            let serial_port = if serial_port.is_empty() {
+                of(Column::HostName)
+            } else {
+                serial_port
+            };
+            if serial_port.is_empty() && name.is_empty() {
+                continue;
+            }
+            let who = if name.is_empty() { serial_port } else { name };
+            let mut bad = None::<(&str, &str)>;
+            let speed_raw = either(Column::Speed, Column::Port);
+            let speed = if speed_raw.is_empty() {
+                SerialSettings::default().speed
+            } else {
+                match speed_raw
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|s| (50..=12_000_000).contains(s))
+                {
+                    Some(v) => v,
+                    None => {
+                        bad = Some(("speed", speed_raw));
+                        0
+                    }
+                }
+            };
+            let data_raw = of(Column::DataBits);
+            let data_bits = if data_raw.is_empty() {
+                DataBits::default()
+            } else {
+                match DataBits::ALL
+                    .into_iter()
+                    .find(|v| data_raw.eq_ignore_ascii_case(v.label()))
+                {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("data bits", data_raw));
+                        DataBits::default()
+                    }
+                }
+            };
+            let stop_raw = of(Column::StopBits);
+            let stop_bits = if stop_raw.is_empty() {
+                StopBits::default()
+            } else {
+                match StopBits::ALL
+                    .into_iter()
+                    .find(|v| stop_raw.eq_ignore_ascii_case(v.label()))
+                {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("stop bits", stop_raw));
+                        StopBits::default()
+                    }
+                }
+            };
+            let parity_raw = of(Column::Parity);
+            let parity = if parity_raw.is_empty() {
+                Parity::default()
+            } else {
+                match Parity::ALL
+                    .into_iter()
+                    .find(|v| parity_raw.eq_ignore_ascii_case(v.label()))
+                {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("parity", parity_raw));
+                        Parity::default()
+                    }
+                }
+            };
+            let flow_raw = of(Column::FlowControl);
+            let flow_control = if flow_raw.is_empty() {
+                FlowControl::default()
+            } else {
+                match parse_flow_control(flow_raw) {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("flow control", flow_raw));
+                        FlowControl::default()
+                    }
+                }
+            };
+            let rx_raw = of(Column::ReceiveNewline);
+            let receive_newline = if rx_raw.is_empty() {
+                ReceiveNewline::default()
+            } else {
+                match parse_bool(rx_raw) {
+                    Some(true) => ReceiveNewline::Auto,
+                    Some(false) => ReceiveNewline::CrLf,
+                    None => match ReceiveNewline::from_id(rx_raw) {
+                        Some(v) => v,
+                        None => {
+                            bad.get_or_insert(("receive newline", rx_raw));
+                            ReceiveNewline::default()
+                        }
+                    },
+                }
+            };
+            let tx_raw = of(Column::SendNewline);
+            let send_newline = if tx_raw.is_empty() {
+                SendNewline::default()
+            } else {
+                match SendNewline::from_id(tx_raw) {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("send newline", tx_raw));
+                        SendNewline::default()
+                    }
+                }
+            };
+            let echo_raw = of(Column::LocalEcho);
+            let local_echo = if echo_raw.is_empty() {
+                SerialSettings::default().local_echo
+            } else {
+                match parse_bool(echo_raw) {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("local echo", echo_raw));
+                        SerialSettings::default().local_echo
+                    }
+                }
+            };
+            let sysfs_raw = of(Column::SysfsOnly);
+            let sysfs_only = if sysfs_raw.is_empty() {
+                SerialSettings::default().sysfs_only
+            } else {
+                match parse_bool(sysfs_raw) {
+                    Some(v) => v,
+                    None => {
+                        bad.get_or_insert(("sysfs only", sysfs_raw));
+                        SerialSettings::default().sysfs_only
+                    }
+                }
+            };
+            if let Some((field, value)) = bad {
+                out.skipped
+                    .push(format!("{who} (line {row_no}: {field}={value})"));
+                continue;
+            }
+            out.add(Host {
+                name: if !serial_port.is_empty() && name == serial_port {
+                    String::new()
+                } else {
+                    name.into()
+                },
+                folder: of(Column::Folder).replace('\\', "/"),
+                protocol,
+                serial: Some(SerialSettings {
+                    port: serial_port.to_owned(),
+                    speed,
+                    data_bits,
+                    stop_bits,
+                    parity,
+                    flow_control,
+                    receive_newline,
+                    send_newline,
+                    local_echo,
+                    sysfs_only,
+                }),
+                tag: of(Column::Tag).into(),
+                ..Host::default()
+            });
+            continue;
+        }
+        let address = match raw_address {
             "" => of(Column::Name),
             address => address,
         };
         if address.is_empty() {
             continue;
         }
-        let name = either(Column::Name, Column::HostName);
-        let protocol = match kind.as_str() {
-            "" | "ssh" | "ssh2" | "sftp" | "linux" | "sshshell" => Protocol::Ssh,
-            "rdp" | "remote desktop" | "windows" | "rdpconfigured" => Protocol::Rdp,
-            "vnc" => Protocol::Vnc,
-            _ => {
-                out.skipped.push(name.to_owned());
-                continue;
-            }
-        };
         let target = Host::parse_target(address).unwrap_or(Host {
             address: address.into(),
             ..Host::default()
@@ -168,18 +390,43 @@ fn rows(text: &str, comma: char) -> Vec<Vec<String>> {
 /// The list as a table that [`table`] reads again, and that Excel opens. It has no passwords, as
 /// the list has none.
 pub fn export(library: &Library) -> String {
-    let mut out =
-        String::from("name,address,port,user,folder,environment,jump,key file,protocol\r\n");
+    let mut out = String::from(
+        "name,address,port,user,folder,environment,jump,key file,protocol,data bits,stop bits,parity,flow control,receive newline,send newline,local echo,sysfs only\r\n",
+    );
     for host in library.hosts() {
         let protocol = match host.protocol {
             Protocol::Ssh => "ssh",
             Protocol::Rdp => "rdp",
             Protocol::Vnc => "vnc",
+            Protocol::Serial => "serial",
         };
-        let port = host.port().to_string();
+        let default_serial = SerialSettings::default();
+        let serial = (host.protocol == Protocol::Serial)
+            .then(|| host.serial.as_ref().unwrap_or(&default_serial));
+        let address = serial.map_or(host.address.as_str(), |s| s.port.as_str());
+        let port = match serial {
+            Some(s) => s.speed.to_string(),
+            None => host.port().to_string(),
+        };
+        let data_bits = serial.map(|s| s.data_bits.label()).unwrap_or("");
+        let stop_bits = serial.map(|s| s.stop_bits.label()).unwrap_or("");
+        let parity = serial.map(|s| s.parity.label()).unwrap_or("");
+        let flow_control = serial.map(|s| s.flow_control.label()).unwrap_or("");
+        let receive_newline = serial.map(|s| s.receive_newline.id()).unwrap_or("");
+        let send_newline = serial.map(|s| s.send_newline.id()).unwrap_or("");
+        let local_echo = match serial {
+            Some(s) if s.local_echo => "true",
+            Some(_) => "false",
+            None => "",
+        };
+        let sysfs_only = match serial {
+            Some(s) if s.sysfs_only => "true",
+            Some(_) => "false",
+            None => "",
+        };
         let cells = [
             host.title(),
-            &host.address,
+            address,
             &port,
             &host.user,
             &host.folder,
@@ -187,6 +434,14 @@ pub fn export(library: &Library) -> String {
             &host.jump,
             &host.key_file,
             protocol,
+            data_bits,
+            stop_bits,
+            parity,
+            flow_control,
+            receive_newline,
+            send_newline,
+            local_echo,
+            sysfs_only,
         ];
         let line: Vec<String> = cells.iter().map(|c| cell(c)).collect();
         out.push_str(&line.join(","));

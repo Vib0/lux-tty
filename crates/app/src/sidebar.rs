@@ -1481,6 +1481,7 @@ pub fn symbol(s: &Window, host: &Host) -> &'static rune::Icon {
     match host.protocol {
         Protocol::Ssh => logos::of(system).unwrap_or(&icons::TERMINAL),
         Protocol::Rdp | Protocol::Vnc => &icons::MONITOR,
+        Protocol::Serial => &icons::SERIAL,
     }
 }
 

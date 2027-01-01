@@ -17,7 +17,7 @@ use tty_core::{
 };
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
-use tty_session::{End, Session, Shell, Size, Update, Wire, local_shells, spawn_local};
+use tty_session::{End, Options, Session, Shell, Size, Update, Wire, local_shells, spawn_local};
 use tty_ssh::{Ask, Connection, Display, Error, Leftover, Pipe, RemotePath};
 
 use crate::actions::Action;
@@ -108,6 +108,8 @@ impl Tab {
 pub enum Source {
     Local(Shell),
     Remote(Box<Host>),
+    /// A serial port on this computer.
+    Serial(Box<Host>),
     /// A container or virtual machine on a host.
     Guest(Box<Host>, Box<Guest>),
     /// A tmux, screen or herdr session on a host, or in a Proxmox container of it.
@@ -250,7 +252,7 @@ impl Pane {
     pub fn name(&self) -> &str {
         match &self.source {
             Source::Local(shell) => &shell.name,
-            Source::Remote(host) | Source::Desktop(host) => host.title(),
+            Source::Remote(host) | Source::Desktop(host) | Source::Serial(host) => host.title(),
             Source::Guest(_, guest) => &guest.name,
             Source::Mux(_, session) => &session.name,
             Source::File(name) => name,
@@ -270,6 +272,7 @@ impl Pane {
             },
             Source::Mux(..) if self.title.is_empty() => tf!("on {host}", host = place),
             Source::Desktop(host) => crate::desktop::describe(host),
+            Source::Serial(host) => crate::serial::about(host),
             _ if !self.title.is_empty() => self.title.clone(),
             _ => self.directory.clone(),
         }
@@ -300,6 +303,7 @@ impl Pane {
         match &self.source {
             Source::Local(_) | Source::File(_) => None,
             Source::Remote(host)
+            | Source::Serial(host)
             | Source::Guest(host, _)
             | Source::Mux(host, _)
             | Source::Desktop(host) => Some(host),
@@ -357,6 +361,7 @@ impl Pane {
     fn signed_in_to(&self) -> Option<&Host> {
         match self.source {
             Source::Desktop(_) => self.gate.as_ref(),
+            Source::Serial(_) => None,
             _ => self.host(),
         }
     }
@@ -421,7 +426,7 @@ impl Pane {
             Source::Local(_) | Source::Remote(_) => true,
             Source::Mux(_, session) => session.lxc.as_ref().is_none_or(|l| l.inside().is_ok()),
             Source::Guest(_, guest) => guest.inside().is_some(),
-            Source::File(_) | Source::Desktop(_) => false,
+            Source::File(_) | Source::Desktop(_) | Source::Serial(_) => false,
         }
     }
 
@@ -1134,6 +1139,11 @@ impl Window {
         self.close_unused();
         self.safe.forget_typed(id);
         self.questions.retain(|q| q.pane != id);
+        self.later
+            .retain(|d| !matches!(d, Dialog::SerialPick(pick) if pick.pane == id));
+        if matches!(&self.dialog, Some(Dialog::SerialPick(pick)) if pick.pane == id) {
+            self.close_dialog(tx);
+        }
         if let Some(at) = self.tab_at(tab)
             && !self.tabs[at].lose(id)
         {
@@ -1219,6 +1229,9 @@ impl Window {
             Protocol::Rdp if host.own_window || !tty_rdp::is_here() => self.open_rdp(host, tx),
             Protocol::Vnc | Protocol::Rdp => {
                 self.open_tab(Source::Desktop(Box::new(host)), tx);
+            }
+            Protocol::Serial => {
+                self.open_tab(Source::Serial(Box::new(host)), tx);
             }
         }
     }
@@ -1363,6 +1376,7 @@ impl Window {
                 ),
             },
             Source::Remote(host) => self.connect(id, *host, None, size),
+            Source::Serial(host) => self.start_serial(id, *host, tx),
             Source::Guest(host, guest) => match guest.command(&mark(id)) {
                 Ok(command) => self.connect(id, *host, Some(command), size),
                 Err(reason) => self.fail(id, tf!("Can't open {guest}", guest = guest.name), reason),
@@ -1403,6 +1417,69 @@ impl Window {
                 Ok((Box::new(stream) as Box<dyn Pipe>, cookie))
             }
         }))
+    }
+
+    /// Opens the serial port of a pane, asking which one first if it was not picked yet.
+    fn start_serial(&mut self, id: PaneId, mut host: Host, tx: &mut Tx) {
+        // Pick up any edits saved to the library (e.g. via "Edit host…" on a failed pane) while
+        // keeping a port already chosen for a legacy host whose saved port is empty.
+        if let Some(mut latest) = self
+            .library
+            .host(host.id)
+            .filter(|h| h.protocol == Protocol::Serial)
+            .cloned()
+        {
+            let chosen_port = host.serial.as_ref().map(|s| s.port.trim()).unwrap_or("");
+            let latest_serial = latest
+                .serial
+                .get_or_insert_with(tty_core::SerialSettings::default);
+            if latest_serial.port.trim().is_empty() && !chosen_port.is_empty() {
+                latest_serial.port = chosen_port.to_owned();
+            }
+            if let Some(pane) = self.panes.get_mut(&id) {
+                pane.source = Source::Serial(Box::new(latest.clone()));
+            }
+            host = latest;
+        }
+        let serial = host.serial.clone().unwrap_or_default();
+        if serial.port.trim().is_empty() {
+            // Leave `Run::Waiting` so window resizes do not queue duplicate port-picker dialogs.
+            if let Some(pane) = self.panes.get_mut(&id) {
+                pane.run = Run::Connecting;
+            }
+            self.choose_serial_port(id, host, tx);
+            return;
+        }
+        let config = serial.clone();
+        let work = async move {
+            match tokio::task::spawn_blocking(move || tty_serial::open_serial(&config)).await {
+                Ok(result) => result,
+                Err(e) => Err(tty_serial::SerialError::Io(e.to_string())),
+            }
+        };
+        self.run_connecting(id, work, move |s, result, _| match result {
+            Ok(wire) => {
+                s.attach_with(
+                    id,
+                    wire,
+                    Options {
+                        local_echo: serial.local_echo,
+                        receive_newline: Some(match serial.receive_newline {
+                            tty_core::ReceiveNewline::Auto => tty_session::ReceiveNewline::Auto,
+                            tty_core::ReceiveNewline::Cr => tty_session::ReceiveNewline::Cr,
+                            tty_core::ReceiveNewline::CrLf => tty_session::ReceiveNewline::CrLf,
+                            tty_core::ReceiveNewline::Lf => tty_session::ReceiveNewline::Lf,
+                        }),
+                        send_newline: Some(match serial.send_newline {
+                            tty_core::SendNewline::Cr => tty_session::SendNewline::Cr,
+                            tty_core::SendNewline::CrLf => tty_session::SendNewline::CrLf,
+                            tty_core::SendNewline::Lf => tty_session::SendNewline::Lf,
+                        }),
+                    },
+                );
+            }
+            Err(e) => s.fail(id, t("Can't open serial port").into(), e.to_string()),
+        });
     }
 
     /// Signs in to `host` and starts `command` there, or a shell.
@@ -1655,6 +1732,11 @@ impl Window {
     }
 
     pub fn attach(&mut self, id: PaneId, wire: Wire) {
+        self.attach_with(id, wire, Options::default());
+    }
+
+    /// The same, with what the program's output needs done to it.
+    pub fn attach_with(&mut self, id: PaneId, wire: Wire, options: Options) {
         let scrollback = self.settings.scrollback_bytes();
         let theme = &self.look_of_terminals().term;
         let Some(pane) = self.panes.get_mut(&id) else {
@@ -1671,10 +1753,10 @@ impl Window {
         // What was printed before stays above what comes now.
         let session = match pane.session.take().filter(Session::is_there) {
             Some(session) => {
-                session.again(wire, notify);
+                session.again_with_options(wire, options, notify);
                 Ok(session)
             }
-            None => Session::start(wire, size, theme, scrollback, notify),
+            None => Session::start_with_options(wire, size, theme, scrollback, options, notify),
         };
         match session {
             Ok(session) => {
@@ -1716,6 +1798,7 @@ impl Window {
                 }
                 self.say(tf!("The log ended. {reason}", reason));
             }
+            Update::Notice(message) => self.say(message),
             Update::Program(event) => return self.program_event(id, event, tx),
             Update::Copied(text) => tx.copy(text),
             Update::RiskyPaste(text) => {

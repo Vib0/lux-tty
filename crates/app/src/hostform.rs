@@ -4,12 +4,13 @@ use tty_lang::{later, t, tf};
 
 use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, Switch, TextInput};
-use tty_core::{Host, HostId, Protocol};
+use tty_core::{Host, HostId, Protocol, SerialSettings};
 
 use crate::dialogs::{Dialog, buttons, cancel, labelled, paragraph, primary, setting};
 use crate::identity::{self, SignIn};
 use crate::keys::MAC;
 use crate::look::{BODY, Look, SMALL};
+use crate::serial::SerialMenu;
 use crate::state::{Window, field};
 
 /// The field that has the keyboard after "More…".
@@ -22,8 +23,8 @@ pub struct HostForm {
     address: TextEdit,
     port: TextEdit,
     pub user: TextEdit,
-    name: TextEdit,
-    folder: TextEdit,
+    pub(crate) name: TextEdit,
+    pub(crate) folder: TextEdit,
     pub key_file: TextEdit,
     /// Which question for a key file is this form's. A dialog does not keep other forms away.
     asked: u64,
@@ -37,6 +38,19 @@ pub struct HostForm {
     pub sign: SignIn,
     /// The ways to sign in are unfolded.
     pub choosing: bool,
+    /// The serial settings typed in the dialog, when this is a serial host.
+    pub serial_port: TextEdit,
+    pub serial_speed: TextEdit,
+    /// The serial ports that were listed when the dialog opened or refreshed.
+    pub serial_ports: Vec<tty_serial::PortInfo>,
+    /// True while a background port scan is in flight.
+    pub serial_ports_loading: bool,
+    /// Window-wide request token so stale or cross-dialog background port scans are ignored.
+    pub serial_ports_req: u64,
+    /// Error from the last background port scan, if the worker task failed.
+    pub serial_ports_error: Option<String>,
+    /// Which serial list is open.
+    pub serial_menu: Option<SerialMenu>,
     error: Option<String>,
 }
 
@@ -47,6 +61,7 @@ impl HostForm {
         } else {
             host.port.to_string()
         };
+        let serial = host.serial.clone().unwrap_or_default();
         HostForm {
             asked: 0,
             address: field(&host.address),
@@ -62,17 +77,71 @@ impl HostForm {
             more: !host.start.is_empty() || host.outdated,
             sign: SignIn::of(&host),
             choosing: false,
+            serial_port: field(&serial.port),
+            serial_speed: field(&serial.speed.to_string()),
+            serial_ports: Vec::new(),
+            serial_ports_loading: false,
+            serial_ports_req: 0,
+            serial_ports_error: None,
+            serial_menu: None,
             error: None,
             opened: host.clone(),
             host,
         }
     }
 
+    /// Takes the protocol picked in the top switch, keeping what was typed for serial.
+    pub fn pick_protocol(&mut self, protocol: Protocol) {
+        // Leaving serial, or picking it again after a trip to Local, must keep what was typed.
+        if self.host.protocol == Protocol::Serial {
+            self.sync_serial();
+        }
+        self.serial_menu = None;
+        if self.host.protocol == protocol {
+            return;
+        }
+        self.error = None;
+        self.serial_ports_req = 0;
+        self.serial_ports_loading = false;
+        self.serial_ports_error = None;
+        self.host.protocol = protocol;
+        if protocol == Protocol::Serial {
+            self.host.serial.get_or_insert_with(SerialSettings::default);
+            self.load_serial();
+        }
+    }
+
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    fn load_serial(&mut self) {
+        if let Some(serial) = &self.host.serial {
+            self.serial_port = field(&serial.port);
+            self.serial_speed = field(&serial.speed.to_string());
+        }
+    }
+
+    /// Saves what was typed in the serial fields, before the protocol is changed or the host saved.
+    fn sync_serial(&mut self) {
+        if let Some(serial) = &mut self.host.serial {
+            serial.port = self.serial_port.text.trim().to_owned();
+            if let Ok(speed) = self.serial_speed.text.trim().parse::<u32>() {
+                serial.speed = speed;
+            }
+        }
+    }
+
     fn read(&self) -> Result<Host, String> {
         let of = |edit: &TextEdit| edit.text.trim().to_owned();
-        let port = match self.port.text.trim() {
-            "" => 0,
-            typed => match typed.parse() {
+        let port = match (
+            self.host.protocol == Protocol::Serial,
+            self.port.text.trim(),
+        ) {
+            // The port field is hidden for serial hosts and does not belong to them.
+            (true, _) => 0,
+            (false, "") => 0,
+            (false, typed) => match typed.parse() {
                 Ok(port) if port != 0 => port,
                 _ => return Err(t("The port is a number from 1 to 65535").into()),
             },
@@ -90,6 +159,41 @@ impl HostForm {
             import_notes: Vec::new(),
             ..self.host.clone()
         };
+        if host.protocol == Protocol::Serial {
+            let port = of(&self.serial_port);
+            if port.is_empty() {
+                return Err(t("Choose a serial port").into());
+            }
+            let speed = match self.serial_speed.text.trim() {
+                "" => 0,
+                typed => typed
+                    .parse::<u32>()
+                    .map_err(|_| t("Serial speed must be from 50 to 12000000").to_owned())?,
+            };
+            let serial = host.serial.get_or_insert_with(SerialSettings::default);
+            serial.port = port;
+            serial.speed = speed;
+            // Fields of the other kinds of host do not belong to a serial one.
+            host.address.clear();
+            host.port = 0;
+            host.user.clear();
+            host.key_file.clear();
+            host.jump.clear();
+            host.x11 = false;
+            host.outdated = false;
+            host.undetected = false;
+            host.look_at_start = false;
+            host.own_window = false;
+            host.own_clipboard = false;
+            host.scaled = false;
+            host.never_save = false;
+            host.start.clear();
+            host.containers.clear();
+            host.ports.clear();
+            host.remote_ports.clear();
+        } else {
+            host.serial = None;
+        }
         // People paste whole targets here.
         if host.address.contains(['@', ':'])
             && let Some(target) = Host::parse_target(&host.address)
@@ -157,7 +261,12 @@ impl Window {
         let Some(Dialog::Host(form)) = &mut self.dialog else {
             return;
         };
-        let (sign, ssh) = (form.sign, form.host.protocol == Protocol::Ssh);
+        let serial = form.host.protocol == Protocol::Serial;
+        let sign = match serial {
+            true => SignIn::Usual,
+            false => form.sign,
+        };
+        let ssh = form.host.protocol == Protocol::Ssh;
         let mut host = match form.read() {
             Ok(host) => host,
             Err(reason) => {
@@ -173,6 +282,12 @@ impl Window {
         }
         if ssh && sign == SignIn::Usual {
             host.key_file.clear();
+        }
+        if serial {
+            host.safe = false;
+            host.user.clear();
+            host.key_file.clear();
+            host.jump.clear();
         }
         if let SignIn::Account(id) = sign {
             let safe = self.safe.opened_safe();
@@ -213,8 +328,10 @@ impl Window {
         }
         self.close_dialog(tx);
         self.show_in_list(host.id, tx);
-        self.settle_sign_in(&host, sign);
-        if leads_elsewhere || detects_again {
+        if !serial {
+            self.settle_sign_in(&host, sign);
+        }
+        if !serial && (leads_elsewhere || detects_again) {
             self.visit_new(host.id);
         }
     }
@@ -243,19 +360,25 @@ pub fn pick_key_file(s: &mut Window, tx: &mut Tx) {
 }
 
 pub fn view(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>) {
-    const ALL: [Protocol; 3] = [Protocol::Ssh, Protocol::Rdp, Protocol::Vnc];
-    const NAMES: [&str; 3] = ["SSH", "RDP", "VNC"];
     let is = |protocol: &Protocol| *protocol == form.host.protocol;
+    let mut kinds = Vec::with_capacity(4);
+    let mut names = Vec::with_capacity(5);
+    kinds.push(Protocol::Ssh);
+    names.push("SSH");
     // Nothing on a Mac shows a remote desktop yet. An imported one stays what it is.
-    let (kinds, names) = match MAC && !is(&Protocol::Rdp) {
-        true => (
-            [Protocol::Ssh, Protocol::Vnc].as_slice(),
-            ["SSH", "VNC"].as_slice(),
-        ),
-        false => (ALL.as_slice(), NAMES.as_slice()),
-    };
+    if !MAC || is(&Protocol::Rdp) {
+        kinds.push(Protocol::Rdp);
+        names.push("RDP");
+    }
+    kinds.push(Protocol::Vnc);
+    names.push("VNC");
+    // Only offer Serial on platforms with a native backend; imported ones can still be viewed.
+    if tty_serial::is_supported() || is(&Protocol::Serial) {
+        kinds.push(Protocol::Serial);
+        names.push("Serial");
+    }
     let vnc = is(&Protocol::Vnc);
-    let mut names = names.to_vec();
+    let serial = is(&Protocol::Serial);
     names.extend(form.is_new.then_some(t("Local")));
     let kind = match form.local {
         true => Some(kinds.len()),
@@ -264,10 +387,24 @@ pub fn view(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>) 
     let protocols = SegmentedControl::new(&names, kind)
         .label(t("Kind"))
         .fit()
-        .on_pick(|s: &mut Window, at, _| {
+        .on_pick(move |s: &mut Window, at, _| {
+            let mut needs_refresh = false;
             if let Some(Dialog::Host(form)) = &mut s.dialog {
+                let was_serial = form.host.protocol == Protocol::Serial && !form.local;
                 form.local = at == kinds.len();
-                form.host.protocol = kinds.get(at).copied().unwrap_or(form.host.protocol);
+                if form.local {
+                    form.serial_menu = None;
+                    form.error = None;
+                }
+                if let Some(protocol) = kinds.get(at).copied() {
+                    form.pick_protocol(protocol);
+                    if protocol == Protocol::Serial && !was_serial {
+                        needs_refresh = true;
+                    }
+                }
+            }
+            if needs_refresh {
+                s.refresh_host_serial_ports();
             }
         })
         .build(&l.kit);
@@ -290,12 +427,19 @@ pub fn view(s: &Window, l: &'static Look, form: &HostForm, layer: &mut Vec<El>) 
             .w_full()
     });
     let mut body = col().w_full().gap(14.0).children(notes).child(protocols);
-    body = address(s, l, form, body);
-    body = sign_in(s, l, form, body, layer);
-    if vnc {
-        body = body.child(paragraph(l, &crate::desktop::advice()));
+    if serial {
+        body = crate::serial::basic(s, l, form, body, layer);
+    } else {
+        body = address(s, l, form, body);
+        body = sign_in(s, l, form, body, layer);
+        if vnc {
+            body = body.child(paragraph(l, &crate::desktop::advice()));
+        }
     }
     body = body.child(labelled(l, t("Tag"), tags(s, l, form)));
+    if serial {
+        body = crate::serial::advanced(s, l, form, body, layer);
+    }
     body = switches(l, form, body);
     body = more(l, form, body);
     if let Some(error) = &form.error {
@@ -516,8 +660,10 @@ fn switches(l: &Look, form: &HostForm, mut body: El) -> El {
 
 /// The settings that few hosts need.
 fn more(l: &Look, form: &HostForm, mut body: El) -> El {
-    let ssh = form.host.protocol == Protocol::Ssh;
-    if ssh && !form.more {
+    if form.host.protocol != Protocol::Ssh {
+        return body;
+    }
+    if !form.more {
         let more = Button::new(t("More…"))
             .variant(ButtonVariant::Ghost)
             .on_press(|s: &mut Window, tx: &mut Tx| {
@@ -529,7 +675,7 @@ fn more(l: &Look, form: &HostForm, mut body: El) -> El {
             })
             .build(&l.kit);
         body = body.child(row().child(more));
-    } else if ssh {
+    } else {
         let start = input(l, &form.start, t("Startup command"), "sudo -i", |f| {
             &mut f.start
         })
@@ -569,7 +715,7 @@ fn more(l: &Look, form: &HostForm, mut body: El) -> El {
 }
 
 /// A field of the form: `of` picks the text that it edits.
-fn input(
+pub(crate) fn input(
     l: &Look,
     edit: &TextEdit,
     label: &str,
@@ -585,4 +731,60 @@ fn input(
         })
         .on_submit(Window::save_host)
         .build(&l.kit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::field;
+
+    #[test]
+    fn a_serial_host_has_no_startup_command() {
+        let form = HostForm::new(Host {
+            protocol: Protocol::Serial,
+            serial: Some(SerialSettings {
+                port: "COM3".into(),
+                ..SerialSettings::default()
+            }),
+            start: "sudo -i".into(),
+            ..Host::default()
+        });
+        let host = form.read().unwrap();
+        assert!(host.start.is_empty());
+    }
+
+    #[test]
+    fn a_serial_host_needs_a_port() {
+        let form = HostForm::new(Host {
+            protocol: Protocol::Serial,
+            serial: Some(SerialSettings::default()),
+            ..Host::default()
+        });
+        assert_eq!(form.read().unwrap_err(), "Choose a serial port");
+    }
+
+    #[test]
+    fn serial_input_survives_a_trip_through_local() {
+        let mut form = HostForm::new(Host::default());
+        form.serial_ports.push(tty_serial::PortInfo {
+            name: "/dev/ttyUSB0".into(),
+            description: String::new(),
+            stable_path: None,
+        });
+        form.pick_protocol(Protocol::Serial);
+        form.serial_port = field("COM3");
+        form.serial_speed = field("115200");
+
+        // Local does not change the host's protocol; returning to Serial keeps the field text.
+        form.local = true;
+        form.local = false;
+        form.pick_protocol(Protocol::Serial);
+        assert_eq!(form.serial_port.text, "COM3");
+        assert_eq!(form.serial_speed.text, "115200");
+
+        // Picking the protocol that is already picked does not reset the fields either.
+        form.pick_protocol(Protocol::Serial);
+        assert_eq!(form.serial_port.text, "COM3");
+        assert_eq!(form.serial_speed.text, "115200");
+    }
 }

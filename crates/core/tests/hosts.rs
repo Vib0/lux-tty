@@ -864,3 +864,200 @@ fn a_huge_number_in_the_file_leaves_it_readable() {
     l.put(host("two", ""));
     assert_eq!(show(&again(&l), ""), ["one", "two"]);
 }
+
+#[test]
+fn serial_hosts_round_trip_and_old_files_still_load() {
+    let serial = SerialSettings {
+        port: "/dev/ttyUSB0".into(),
+        speed: 115200,
+        data_bits: DataBits::Seven,
+        stop_bits: StopBits::Two,
+        parity: Parity::Even,
+        flow_control: FlowControl::RtsCts,
+        receive_newline: ReceiveNewline::Cr,
+        send_newline: SendNewline::Lf,
+        local_echo: false,
+        sysfs_only: true,
+    };
+    let mut l = Library::default();
+    l.put(Host {
+        name: "ESP32-S3 Console".into(),
+        folder: "Embedded".into(),
+        protocol: Protocol::Serial,
+        tag: "dev".into(),
+        serial: Some(serial.clone()),
+        ..Host::default()
+    });
+    let text = toml::to_string(&l).unwrap();
+    assert!(text.contains("protocol = \"serial\""), "{text}");
+    assert!(text.contains("data_bits = \"7\""), "{text}");
+    assert!(text.contains("stop_bits = \"2\""), "{text}");
+    assert!(text.contains("flow_control = \"rts-cts\""), "{text}");
+    // A setting that is off or not the default is kept; a default one is left out.
+    assert!(text.contains("receive_newline = \"cr\""), "{text}");
+    assert!(text.contains("send_newline = \"lf\""), "{text}");
+    assert!(text.contains("local_echo = false"), "{text}");
+    assert!(!text.contains("local_echo = true"), "{text}");
+    assert!(text.contains("sysfs_only = true"), "{text}");
+    let again: Library = toml::from_str(&text).unwrap();
+    assert_eq!(again.hosts()[0].protocol, Protocol::Serial);
+    assert_eq!(again.hosts()[0].serial.as_ref(), Some(&serial));
+    assert_eq!(again.hosts()[0].title(), "ESP32-S3 Console");
+
+    // A file from before serial hosts existed has no serial field.
+    let old: Library = toml::from_str("[[host]]\naddress = \"web\"\nprotocol = \"ssh\"\n").unwrap();
+    assert!(old.hosts()[0].serial.is_none());
+    assert!(!toml::to_string(&old).unwrap().contains("serial"));
+
+    // Keys left out of [host.serial] keep their defaults.
+    let minimal: Library =
+        toml::from_str("[[host]]\nprotocol = \"serial\"\n[host.serial]\nport = \"COM3\"\n")
+            .unwrap();
+    let read = minimal.hosts()[0].serial.as_ref().unwrap();
+    assert_eq!(read.speed, 115200);
+    assert_eq!(read.data_bits, DataBits::Eight);
+    assert_eq!(read.stop_bits, StopBits::One);
+    assert_eq!(read.parity, Parity::None);
+    assert_eq!(read.flow_control, FlowControl::None);
+    assert_eq!(read.receive_newline, ReceiveNewline::Auto);
+    assert_eq!(read.send_newline, SendNewline::CrLf);
+    assert!(read.local_echo);
+    assert!(!read.sysfs_only);
+
+    // A broken serial entry without a name still reports its port in problems().
+    let broken: Library = toml::from_str(
+        "[[host]]\nprotocol = \"serial\"\n[host.serial]\nport = \"COM9\"\nparity = \"bogus\"\n",
+    )
+    .unwrap();
+    let problems = broken.problems();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].starts_with("COM9:"), "{problems:?}");
+}
+
+#[test]
+fn serial_hosts_are_checked_and_named_by_their_port() {
+    let serial = |port: &str, speed| Host {
+        protocol: Protocol::Serial,
+        serial: Some(SerialSettings {
+            port: port.into(),
+            speed,
+            ..SerialSettings::default()
+        }),
+        ..Host::default()
+    };
+    // Empty port means "choose at session start", which is fine.
+    assert!(serial("", 9600).check().is_ok());
+    assert!(serial("COM3", 115200).check().is_ok());
+    assert!(serial("/dev/ttyUSB0", 12_000_000).check().is_ok());
+    for speed in [0, 49, 12_000_001, u32::MAX] {
+        assert_eq!(
+            serial("COM3", speed).check().unwrap_err(),
+            "Serial speed must be from 50 to 12000000"
+        );
+    }
+    for port in ["COM\n3", "COM\u{0}3", "/dev/tty\r"] {
+        assert_eq!(
+            serial(port, 9600).check().unwrap_err(),
+            "Invalid serial port"
+        );
+    }
+    assert_eq!(serial("COM3", 9600).title(), "COM3");
+    assert_eq!(serial("", 9600).title(), "Serial");
+    let named = Host {
+        name: "Board".into(),
+        ..serial("/dev/ttyUSB0", 9600)
+    };
+    assert_eq!(named.title(), "Board");
+    assert_eq!(named.target(), "/dev/ttyUSB0");
+    assert_eq!(serial("", 9600).target(), "");
+    assert_eq!(
+        SerialSettings {
+            port: r"\\.\com12".into(),
+            ..SerialSettings::default()
+        }
+        .port_key(),
+        "COM12"
+    );
+    assert_eq!(
+        SerialSettings {
+            port: "/dev/ttyUSB0".into(),
+            ..SerialSettings::default()
+        }
+        .port_key(),
+        "/dev/ttyUSB0"
+    );
+    // A serial host has no network address, and its port does not make one.
+    let mut library = Library::default();
+    let id = library.put(serial("/dev/ttyUSB0", 115200));
+    let saved = library.host(id).unwrap();
+    assert_eq!(library.door(saved), None);
+    assert_eq!(saved.port(), 0);
+}
+
+#[test]
+fn serial_summary_reads_like_a_terminal_setting() {
+    let settings = SerialSettings::default();
+    assert_eq!(settings.summary(), "115200 8N1");
+    let xon_xoff = SerialSettings {
+        flow_control: FlowControl::XonXoff,
+        ..SerialSettings::default()
+    };
+    assert_eq!(xon_xoff.summary(), "115200 8N1 · XON/XOFF");
+    let eight_e_one = SerialSettings {
+        port: "/dev/ttyUSB0".into(),
+        speed: 9600,
+        parity: Parity::Even,
+        flow_control: FlowControl::None,
+        ..SerialSettings::default()
+    };
+    assert_eq!(eight_e_one.summary(), "9600 8E1");
+    let one_point_five = SerialSettings {
+        speed: 300,
+        data_bits: DataBits::Seven,
+        stop_bits: StopBits::OnePointFive,
+        parity: Parity::Mark,
+        flow_control: FlowControl::DsrDtr,
+        ..SerialSettings::default()
+    };
+    assert_eq!(one_point_five.summary(), "300 7M1.5 · DSR/DTR");
+}
+
+#[test]
+fn imports_mobaxterm_serial_sessions() {
+    let file = "[Bookmarks]\r\nSubRep=Embedded\r\nImgNum=42\r\n\
+        board= #131#8%0%100115200%3%0%0%1%2%COM3 (USB-SERIAL CH340 (COM3))#MobaFont%10%0%0%-1\r\n\
+        console= #131#8%-2%1009600%3%0%0%1%2%COM7#MobaFont%10%0%0%-1\r\n\
+        fast= #131#8%0%1000500%3%0%0%1%2%COM8#MobaFont%10%0%0%-1\r\n\
+        odd= #131#8%0%not-a-baud%%%%%%COM9#MobaFont%10%0%0%-1\r\n";
+    let got = mobaxterm(file.as_bytes());
+    assert_eq!(got.skipped, [""; 0]);
+    let list: Vec<_> = got
+        .hosts
+        .iter()
+        .map(|h| {
+            let serial = h.serial.as_ref().unwrap();
+            (
+                h.folder.as_str(),
+                h.title(),
+                h.protocol,
+                serial.port.as_str(),
+                serial.speed,
+            )
+        })
+        .collect();
+    assert_eq!(
+        list,
+        [
+            ("Embedded", "board", Protocol::Serial, "COM3", 115200),
+            ("Embedded", "console", Protocol::Serial, "COM7", 9600),
+            ("Embedded", "fast", Protocol::Serial, "COM8", 1_000_500),
+            ("Embedded", "odd", Protocol::Serial, "COM9", 115200),
+        ]
+    );
+    assert!(got.ignored.contains("serial line settings"));
+    assert!(got.ignored.contains("serial speed"));
+    let board = got.hosts.iter().find(|h| h.title() == "board").unwrap();
+    assert_eq!(board.import_notes, ["Not imported: serial line settings"]);
+    let odd = got.hosts.iter().find(|h| h.title() == "odd").unwrap();
+    assert_eq!(odd.import_notes, ["Not imported: serial speed"]);
+}

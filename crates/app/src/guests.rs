@@ -200,7 +200,11 @@ impl Window {
     pub fn source_of(&self, one: &Selected) -> Result<Source, String> {
         let host = |id: HostId| self.library.host(id).cloned().map(Box::new);
         let source = match one {
-            Selected::Host(id) => host(*id).map(Source::Remote),
+            Selected::Host(id) => host(*id).map(|h| match h.protocol {
+                Protocol::Serial => Source::Serial(h),
+                Protocol::Rdp | Protocol::Vnc => Source::Desktop(h),
+                Protocol::Ssh => Source::Remote(h),
+            }),
             Selected::Guest(id) => match host(id.host).zip(self.guest(id)) {
                 Some((host, guest)) => {
                     guest.command("")?;

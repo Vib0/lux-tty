@@ -17,7 +17,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 use tty_core::Host;
-use tty_session::{End, FromProgram, OUTPUT_QUEUE, Size, ToProgram, Wire};
+use tty_session::{End, FromProgram, OUTPUT_QUEUE, Size, ToProgram, Wire, WireInput};
 use zeroize::Zeroizing;
 
 use crate::auth::{Login, Outcome, printable, secrets};
@@ -586,8 +586,9 @@ impl Connection {
         });
         let wire = Wire {
             output: output_rx,
-            input,
+            input: WireInput::unbounded(input),
             process: None,
+            close_guard: None,
         };
         Ok((wire, number))
     }

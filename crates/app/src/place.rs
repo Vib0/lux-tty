@@ -67,7 +67,7 @@ impl Place {
             },
             // What is in front there is a child of the session's server, not of this terminal.
             Source::Mux(..) => None,
-            Source::Local(_) | Source::File(_) | Source::Desktop(_) => None,
+            Source::Local(_) | Source::File(_) | Source::Desktop(_) | Source::Serial(_) => None,
         };
         Place {
             finder: finder.map(Arc::new),

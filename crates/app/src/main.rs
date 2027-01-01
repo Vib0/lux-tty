@@ -54,6 +54,7 @@ mod replace;
 mod root;
 mod safe;
 mod saved;
+mod serial;
 mod sessions;
 mod settings;
 mod setup;

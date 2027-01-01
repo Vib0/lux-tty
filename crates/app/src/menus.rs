@@ -129,10 +129,20 @@ fn by_name(folder: &str) -> MenuItem {
     then(t("Sort by name"), sort).icon(&icons::SORT)
 }
 
+/// Selected hosts that can hold a sign-in identity (serial ports do not sign in).
+fn picked_sign_in_hosts(s: &Window) -> Vec<Host> {
+    s.picked_hosts()
+        .into_iter()
+        .filter(|h| h.protocol != Protocol::Serial)
+        .collect()
+}
+
 /// Chooses one identity for everything selected, folders and all.
 fn pick_identity(s: &mut Window, tx: &mut Tx) {
-    let hosts = s.picked_hosts();
-    s.show_safe(hosts, tx);
+    let hosts = picked_sign_in_hosts(s);
+    if !hosts.is_empty() {
+        s.show_safe(hosts, tx);
+    }
 }
 
 fn beside() -> MenuItem {
@@ -186,12 +196,14 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 let ports = move |s: &mut Window, tx: &mut Tx| s.show_host_ports(id, tx);
                 menu = menu.item(then(t("Forward ports…"), ports).icon(&icons::PORTS));
             }
-            let account = host.clone();
-            let identity = move |s: &mut Window, tx: &mut Tx| {
-                s.show_safe(vec![account.clone()], tx);
-            };
+            if host.protocol != Protocol::Serial {
+                let account = host.clone();
+                let identity = move |s: &mut Window, tx: &mut Tx| {
+                    s.show_safe(vec![account.clone()], tx);
+                };
+                menu = menu.item(then(t("Identity…"), identity).icon(&icons::KEY));
+            }
             menu = menu
-                .item(then(t("Identity…"), identity).icon(&icons::KEY))
                 .item(then(t("Edit…"), move |s, tx| s.edit_host(id, tx)).icon(&icons::PENCIL))
                 .item(
                     then(t("Duplicate…"), move |s, tx| s.duplicate_host(id, tx))
@@ -284,7 +296,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             if s.library.has_order(path) {
                 menu = menu.item(by_name(path));
             }
-            if !s.picked_hosts().is_empty() {
+            if !picked_sign_in_hosts(s).is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
             let picked: Vec<HostId> = s.picked_hosts().iter().map(|h| h.id).collect();
@@ -319,7 +331,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             if s.picked_to_connect().len() > 1 {
                 menu = menu.item(beside());
             }
-            if !s.picked_hosts().is_empty() {
+            if !picked_sign_in_hosts(s).is_empty() {
                 menu = menu.item(then(t("Identity…"), pick_identity).icon(&icons::KEY));
             }
             let batch = s.picks().batch();

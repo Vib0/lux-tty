@@ -5,7 +5,7 @@ use std::time::Duration;
 use tty_lang::{t, t_in};
 
 use rune::{Curve, Easing, El, TextStyle, Tx, col, el, icon, row, text};
-use tty_core::HostId;
+use tty_core::{HostId, Protocol};
 
 use crate::guests;
 use crate::logos;
@@ -107,21 +107,26 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         false => f.system_name.clone(),
     });
     let tag = s.library.tag_of(host).map_or(String::new(), |t| t.name);
-    let known = [
-        // Its line is not in the folder.
-        (
-            t("Folder"),
-            match host.pinned {
-                true => host.folder.clone(),
-                false => String::new(),
-            },
-        ),
-        (t("Address"), login),
-        (t("Port"), host.port().to_string()),
-        (t("Through"), host.jump.clone()),
-        (t("Tag"), tag),
-        (t_in("host", "System"), system),
-    ];
+    let mut known: Vec<(&str, String)> = Vec::new();
+    // Its line is not in the folder.
+    if host.pinned {
+        known.push((t("Folder"), host.folder.clone()));
+    }
+    if host.protocol == Protocol::Serial {
+        let serial = host.serial.clone().unwrap_or_default();
+        let port = match serial.port.as_str() {
+            "" => t("Choose at session start").to_owned(),
+            port => port.to_owned(),
+        };
+        known.push((t("Serial port"), port));
+        known.push((t("Settings"), serial.summary()));
+    } else {
+        known.push((t("Address"), login));
+        known.push((t("Port"), host.port().to_string()));
+        known.push((t("Through"), host.jump.clone()));
+    }
+    known.push((t("Tag"), tag));
+    known.push((t_in("host", "System"), system));
     let known = known.into_iter().filter(|(_, what)| !what.is_empty());
     let known = known.map(|(name, what)| line(l, name, &what));
     let notes = found.and_then(guests::refusal).into_iter();

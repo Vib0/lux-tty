@@ -469,6 +469,20 @@ impl Terminal {
         self.size
     }
 
+    /// Cursor column (0-based), row (0-based), and whether the next print will soft-wrap.
+    pub fn cursor_pos(&self) -> (u16, u16, bool) {
+        (
+            self.get::<u16>(GHOSTTY_TERMINAL_DATA_CURSOR_X),
+            self.get::<u16>(GHOSTTY_TERMINAL_DATA_CURSOR_Y),
+            self.get::<bool>(GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP),
+        )
+    }
+
+    /// Total rows in the active screen including scrollback.
+    pub fn total_rows(&self) -> usize {
+        self.get::<usize>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS)
+    }
+
     pub fn resize(&mut self, cols: u16, rows: u16, cell_width: u32, cell_height: u32) {
         self.size = (cols.max(2), rows.max(1));
         self.cell = (cell_width.max(1), cell_height.max(1));

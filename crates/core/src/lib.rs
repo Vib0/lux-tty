@@ -21,7 +21,8 @@ pub use found::{
     Sessions, hides, hides_at_sign_in, look_without, read_look, read_sessions,
 };
 pub use hosts::{
-    ContainerStart, Forward, Host, HostId, Library, Protocol, TreeRow, Tunnel, is_here,
+    ContainerStart, DataBits, FlowControl, Forward, Host, HostId, Library, Parity, Protocol,
+    ReceiveNewline, SendNewline, SerialSettings, StopBits, TreeRow, Tunnel, is_here,
 };
 pub use import::is_elsewhere;
 pub use open::{OpenPart, OpenTab, OpenTabs};
