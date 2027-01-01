@@ -507,6 +507,10 @@ pub const SCENES: &[Scene] = &[
         s.dialog = Some(Dialog::Settings);
         s.settings_page = crate::settings::Page::App;
     }),
+    ("news", |s| {
+        work(s);
+        s.news = true;
+    }),
     ("updates-ready", |s| {
         work(s);
         s.picture_updates(0);
