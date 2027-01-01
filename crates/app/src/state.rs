@@ -17,10 +17,13 @@ use tty_core::{
 };
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
-use tty_session::{End, Session, Shell, Size, ToProgram, Update, Wire, local_shells, spawn_local};
+use tty_session::{
+    End, Saved, Session, Shell, Size, ToProgram, Update, Wire, local_shells, spawn_local,
+};
 use tty_ssh::{Ask, Connection, Display, Error, Leftover, Pipe, RemotePath};
 
 use crate::actions::Action;
+use crate::arguments::enter;
 use crate::background::Background;
 use crate::checks::Checks;
 use crate::desktop::Desktop;
@@ -31,6 +34,7 @@ use crate::guests::Spot;
 use crate::identity::Waiting;
 use crate::layout::{Layout, PaneId};
 use crate::look::{Look, TERM_PAD};
+use crate::menus::{About, At};
 use crate::pace::Pace;
 use crate::palette::Palette;
 use crate::place::Place;
@@ -161,6 +165,9 @@ pub struct Pane {
     pub directory: String,
     /// Typed first in each new shell, to begin in the folder Lux was started for.
     pub enter: Option<String>,
+    /// Where the shell begins the first time. The startup command is left out then: it can lead
+    /// elsewhere, or mean something else there.
+    pub folder: Option<String>,
     pub place: Place,
     pub files: Option<FilesPanel>,
     /// The sidebar has yet to turn for this pane. Only its first connection does that, so one that
@@ -224,6 +231,7 @@ impl Pane {
             title: String::new(),
             directory: String::new(),
             enter: None,
+            folder: None,
             place: Place::default(),
             files: None,
             turns: true,
@@ -564,6 +572,8 @@ pub struct Window {
     pub questions: VecDeque<Question>,
     pub palette: Option<Palette>,
     pub menu: Option<crate::menus::Open>,
+    /// Counts them.
+    pub menus: u64,
     pub notice: Option<String>,
     notices: u64,
     /// Turns of the wheel that did not add up to a size yet.
@@ -625,6 +635,7 @@ impl Window {
             questions: VecDeque::new(),
             palette: None,
             menu: None,
+            menus: 0,
             notice: None,
             notices: 0,
             zoom: 0.0,
@@ -1204,13 +1215,84 @@ impl Window {
         self.duplicable(id).is_some()
     }
 
+    /// Whether that can also be in a folder that the system tells.
+    pub fn can_duplicate_in_folder(&self, id: u64) -> bool {
+        let pane = self.duplicable(id).map(|(_, pane)| &self.panes[&pane]);
+        pane.is_some_and(|p| matches!(p.source, Source::Local(_) | Source::Remote(_)))
+    }
+
+    /// Looks for the folder of the tab that the menu is about, to open a copy in it.
+    pub fn find_menu_folder(&mut self) {
+        let Some(menu) = self.menu.clone() else {
+            return;
+        };
+        let About::Tab(tab) = menu.about else { return };
+        let Some((_, id)) = self.duplicable(tab) else {
+            return;
+        };
+        let pane = &self.panes[&id];
+        if !pane.is_live() {
+            return;
+        }
+        let start = pane.start;
+        let found = move |s: &mut Window, folder: Option<String>, _: &mut Tx| {
+            if let Some(open) = s.menu.as_mut().filter(|open| **open == menu) {
+                open.found = folder.map(|folder| At {
+                    pane: id,
+                    start,
+                    folder,
+                });
+            }
+        };
+        if let Some(files) = pane.files_here(None) {
+            let linux = matches!(&pane.source, Source::Local(shell) if shell.linux().is_some());
+            let work = async move {
+                let folder = files.await.1?.to_string();
+                // Lossy, or for WSL to read as more than a path.
+                let bad = |c: char| {
+                    c == '\u{fffd}' || linux && (c.is_control() || matches!(c, '"' | '\\'))
+                };
+                Some(folder).filter(|f| !f.contains(bad))
+            };
+            self.link.run(work, found);
+        } else if let (Source::Remote(_), Some(finder)) = (&pane.source, pane.place.finder()) {
+            let work = async move {
+                let folder = finder.find().await.ok()??.folder?.to_string();
+                // What Linux calls a folder that is gone.
+                let gone = folder.ends_with(" (deleted)");
+                (!gone && enter(&folder).is_ok()).then_some(folder)
+            };
+            self.link.run(work, found);
+        }
+    }
+
     /// Opens a new tab after this one from its one session.
     pub fn duplicate_tab(&mut self, id: u64, tx: &mut Tx) {
+        self.duplicate(id, None, tx);
+    }
+
+    /// Whether `at` is about what the tab has in it now.
+    pub fn is_still_at(&self, id: u64, at: &At) -> bool {
+        let pane = self.duplicable(id).map(|(_, pane)| pane);
+        pane == Some(at.pane) && self.panes[&at.pane].start == at.start
+    }
+
+    /// The same, in the folder that the session is in.
+    pub fn duplicate_tab_in(&mut self, id: u64, at: &At, tx: &mut Tx) {
+        if self.is_still_at(id, at) {
+            self.duplicate(id, Some(at.folder.clone()), tx);
+        }
+    }
+
+    fn duplicate(&mut self, id: u64, folder: Option<String>, tx: &mut Tx) {
         let Some((at, pane)) = self.duplicable(id) else {
             return;
         };
         let source = self.panes[&pane].source.clone();
         let new = self.add_pane(source);
+        if let Some(pane) = self.panes.get_mut(&new) {
+            pane.folder = folder;
+        }
         let tab = self.new_tab(Layout::Pane(new), new);
         self.tabs.insert(at + 1, tab);
         self.show_tab(at + 1, tx);
@@ -1395,7 +1477,16 @@ impl Window {
         pane.find = None;
         pane.stranger = None;
         pane.log = None;
-        let source = pane.source.clone();
+        let mut source = pane.source.clone();
+        // A host's has to wait for the connection.
+        if let Source::Local(shell) = &mut source
+            && let Some(folder) = pane.folder.take()
+        {
+            shell.saved = Some(Saved {
+                folder,
+                start: String::new(),
+            });
+        }
         self.close_unused();
         match source {
             Source::Local(shell) => match spawn_local(&shell, size) {
@@ -1513,8 +1604,11 @@ impl Window {
                     s.heard_from(&host, Ok(()));
                     s.open_ports(host.id, &connection);
                     s.attach(id, wire);
+                    let folder = s.panes.get_mut(&id).and_then(|p| p.folder.take());
                     if let Some(pane) = s.panes.get(&id) {
-                        if own {
+                        if let Some(folder) = folder {
+                            begin(pane, &enter(&folder).unwrap_or_default());
+                        } else if own {
                             begin(pane, pane.enter.as_deref().unwrap_or_default());
                             begin(pane, &host.start);
                         } else {
