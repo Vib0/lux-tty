@@ -171,6 +171,7 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         })
         .maximized(saved.maximized)
         .on_window_geometry(Window::window_changed)
+        .on_placement(Window::window_placed)
         .on_quit(|s, _| {
             s.remember_size();
             s.remember_at_end();
