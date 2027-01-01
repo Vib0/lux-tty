@@ -8,7 +8,7 @@ use tty_lang::{t, tf};
 use crate::actions::Action;
 use crate::dialogs::Dialog;
 use crate::icons;
-use crate::layout::{Layout, PaneId};
+use crate::layout::{Layout, PaneId, Split};
 use crate::look::{GAP, Look, MEDIUM, SMALL};
 use crate::picks::Selected;
 use crate::state::{Pane, Tab, Window};
@@ -242,6 +242,30 @@ impl Window {
             return;
         };
         self.scatter_tab(id, tx);
+    }
+
+    /// Puts the tab with `id` beside the shown one, each taking half of the room.
+    /// `across` lays them left and right; otherwise one above the other.
+    pub fn tile_with_current(&mut self, id: u64, across: bool, tx: &mut Tx) {
+        let Some(shown) = self.tab().and_then(|tab| self.tab_at(self.root_of(tab.id))) else {
+            return;
+        };
+        let Some(at) = self.tab_at(id).filter(|at| *at != shown) else {
+            return;
+        };
+        if self.tabs[shown].layout.panes().len() + self.tabs[at].layout.panes().len() > MOST {
+            return self.say(tf!("Maximum {MOST} panes per tab", MOST));
+        }
+        let other = self.tabs.remove(at);
+        let shown = shown - usize::from(at < shown);
+        let left = self.tabs[shown].layout.clone();
+        self.tabs[shown].layout = Layout::Split(Box::new(Split {
+            across,
+            ratio: 0.5,
+            parts: [left, other.layout],
+        }));
+        self.show_tab(shown, tx);
+        self.remember_tabs();
     }
 
     /// Gives each pane of the tab with `id` a tab of its own.

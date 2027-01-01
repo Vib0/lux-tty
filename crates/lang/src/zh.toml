@@ -576,6 +576,8 @@
 "Open terminal" = "打开终端"
 "Pin to top" = "置顶"
 "Save to hosts…" = "保存到主机列表…"
+"Split down with current tab" = "与当前标签页向下拆分"
+"Split right with current tab" = "与当前标签页向右拆分"
 "Start logging" = "开始记录日志"
 "Startup command…" = "启动命令…"
 "Stop logging" = "停止记录日志"
