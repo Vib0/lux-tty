@@ -1443,3 +1443,57 @@
 "{name} (not found)" = "{name}（未找到）"
 "Shell not found" = "找不到 Shell"
 "Folder must be a full path" = "请输入完整的文件夹路径"
+
+# app/src/pane.rs
+"Preparing…" = "准备中…"
+"Waiting for files…" = "等待选择文件…"
+"Waiting for folder…" = "等待选择文件夹…"
+"Waiting for protocol response ({idle}s / {timeout}s)" = "等待协议响应（已静默 {idle} 秒 / {timeout} 秒）"
+
+# app/src/settings.rs
+"Stop waiting after this long without protocol progress" = "超过此时长没有协议进展就停止等待"
+"ZMODEM file transfer" = "ZMODEM 文件传输"
+"ZMODEM idle timeout" = "ZMODEM 空闲超时"
+
+# app/src/state.rs
+"Save ZMODEM files to" = "将 ZMODEM 文件保存到"
+"Select files to upload (ZMODEM)" = "选择要上传的文件（ZMODEM）"
+"ZMODEM file dialog failed. {why}" = "ZMODEM 文件对话框失败。{why}"
+"ZMODEM transfer cancelled" = "ZMODEM 传输已取消"
+"ZMODEM transfer cancelled by the remote side" = "ZMODEM 传输已被远端取消"
+"ZMODEM transfer ended with the connection" = "ZMODEM 传输随连接结束"
+"ZMODEM transfer finished: {completed} file(s)" = "ZMODEM 传输完成：{completed} 个文件"
+"ZMODEM transfer finished: {completed} file(s), {skipped} skipped" = "ZMODEM 传输完成：{completed} 个文件，跳过 {skipped} 个"
+"ZMODEM transfer stopped: {why}" = "ZMODEM 传输已停止：{why}"
+"ZMODEM transfer timed out and was stopped" = "ZMODEM 传输超时，已停止"
+
+# session/src/session.rs
+"[Lux] ZMODEM transfer timed out ({minutes} minutes without a protocol response); it was stopped." = "[Lux] ZMODEM 传输超时（连续 {minutes} 分钟没有协议响应），已停止。"
+"[Lux] ZMODEM transfer timed out ({secs} seconds without a protocol response); it was stopped." = "[Lux] ZMODEM 传输超时（连续 {secs} 秒没有协议响应），已停止。"
+
+# zmodem/src/host.rs
+"Could not create the downloaded file" = "无法创建下载文件"
+"Could not read the file" = "无法读取文件"
+"Could not save the downloaded file" = "无法保存下载文件"
+"Could not write the downloaded file" = "无法写入下载文件"
+"No selected file could be read" = "无法读取所选文件"
+"The chosen folder does not exist" = "所选文件夹不存在"
+"The remote side asked for a position past the file" = "远端请求的位置超出了文件范围"
+"The remote side could not write the file" = "远端无法写入文件"
+"ZMODEM cannot receive files of 4 GiB or more; use the SFTP file manager" = "ZMODEM 无法接收 4 GiB 及以上的文件，请使用 SFTP 文件管理器"
+"ZMODEM cannot send files of 4 GiB or more; use the SFTP file manager" = "ZMODEM 无法发送 4 GiB 及以上的文件，请使用 SFTP 文件管理器"
+
+# zmodem/src/host.rs
+"The downloaded file ended before its declared size" = "下载的文件在声明大小之前结束"
+"The downloaded file exceeded its declared size" = "下载的文件超出了声明大小"
+"The file ended before its expected size" = "文件在预期大小之前结束"
+"The remote side ended the transfer before finishing the file" = "远端在文件传输完成前结束了会话"
+
+# zmodem/src/io.rs
+"Not a regular file" = "不是普通文件"
+
+# app/src/state.rs (ZMODEM transfer summary)
+"Size: {size} · Time: {time} · Speed: {speed}" = "大小：{size} · 耗时：{time} · 速度：{speed}"
+"Saved to {paths}" = "保存到 {paths}"
+"Sent {paths}" = "已发送 {paths}"
+"Skipped: {items}" = "已跳过：{items}"

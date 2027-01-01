@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 use tty_lang::t;
 
 use serde::{Deserialize, Serialize};
@@ -255,6 +256,10 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// Ask before pasting several lines into a program that would run them.
     pub confirm_multiline_paste: bool,
+    /// Take over remote `rz` and `sz` ZMODEM transfers.
+    pub zmodem_enabled: bool,
+    /// Seconds without useful ZMODEM progress before a transfer is stopped. At least 30.
+    pub zmodem_idle_timeout_secs: u64,
     /// See which hosts answer, at the start and when the list shows more of them. It was on at first
     /// under the name `check_hosts`, which every older file has, chosen or not.
     #[serde(rename = "ask_hosts")]
@@ -332,6 +337,8 @@ impl Default for Settings {
             confirm_prod: true,
             copy_on_select: false,
             confirm_multiline_paste: true,
+            zmodem_enabled: true,
+            zmodem_idle_timeout_secs: 120,
             check_hosts: false,
             look_for_guests: true,
             look_at_new_hosts: true,
@@ -377,6 +384,11 @@ impl Settings {
 
     pub fn scrollback_bytes(&self) -> usize {
         (self.scrollback.clamp(1, 1024) as usize) << 20
+    }
+
+    /// How long ZMODEM may wait without useful progress. Kept between 30 seconds and 1 hour.
+    pub fn zmodem_idle_timeout(&self) -> Duration {
+        Duration::from_secs(self.zmodem_idle_timeout_secs.clamp(30, 3600))
     }
 }
 
@@ -436,6 +448,24 @@ mod tests {
         assert_eq!(old.background_opacity, usual.background_opacity);
         assert_eq!(old.background_blur, Blur::Off);
         assert_eq!(old.background_fit, ImageFit::Fill);
+    }
+
+    #[test]
+    fn zmodem_is_on_and_waits_two_minutes_by_default() {
+        let old: Settings = toml::from_str("font_size = 12.0").unwrap();
+        assert!(old.zmodem_enabled);
+        assert_eq!(old.zmodem_idle_timeout_secs, 120);
+        assert_eq!(old.zmodem_idle_timeout(), Duration::from_secs(120));
+        let short = Settings {
+            zmodem_idle_timeout_secs: 5,
+            ..Settings::default()
+        };
+        assert_eq!(short.zmodem_idle_timeout(), Duration::from_secs(30));
+        let huge = Settings {
+            zmodem_idle_timeout_secs: u64::MAX,
+            ..Settings::default()
+        };
+        assert_eq!(huge.zmodem_idle_timeout(), Duration::from_secs(3600));
     }
 
     #[test]

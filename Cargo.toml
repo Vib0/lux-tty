@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/core", "crates/cursor", "crates/ghostty", "crates/lang", "crates/rdp", "crates/release", "crates/safe", "crates/session", "crates/ssh", "crates/update", "crates/vnc", "crates/x11"]
+members = ["crates/app", "crates/core", "crates/cursor", "crates/ghostty", "crates/lang", "crates/rdp", "crates/release", "crates/safe", "crates/session", "crates/ssh", "crates/update", "crates/vnc", "crates/x11", "crates/zmodem"]
 
 [workspace.package]
 version = "0.1.5"

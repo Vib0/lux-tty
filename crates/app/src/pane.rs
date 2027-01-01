@@ -12,7 +12,7 @@ use tty_core::HostId;
 use tty_ghostty::{
     CursorShape, ImageLayer, MouseButton, MouseEvent, MouseKind, Point, Screen, Scroll, Select,
 };
-use tty_session::Session;
+use tty_session::{Direction, Session, TransferProgress};
 
 use crate::actions::Action;
 use crate::arrange;
@@ -357,7 +357,179 @@ fn terminal(
         }
         base = base.children(crate::find::bar(l, id, pane));
     }
+    if let Some(ui) = pane.zmodem.as_ref() {
+        base = base.child(match ui.progress.as_ref() {
+            Some(progress) => zmodem_bar(l, id, progress, ui.rate),
+            None => zmodem_waiting_bar(l, id, ui.direction),
+        });
+    }
     base
+}
+
+/// Shown while a native file or folder dialog is open for a ZMODEM transfer.
+fn zmodem_waiting_bar(l: &'static Look, id: PaneId, direction: Direction) -> El {
+    let label = match direction {
+        Direction::Download => t("Waiting for folder…"),
+        Direction::Upload => t("Waiting for files…"),
+    };
+    col()
+        .key(format!("zmodem-bar-{}", id.0))
+        .pin(Some(8.0), None, Some(8.0), Some(8.0))
+        .min_w(280.0)
+        .max_w(540.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(8.0)
+        .fill(l.kit.c.layer_02)
+        .border(1.0, l.line)
+        .cursor(Cursor::Default)
+        .child(
+            row()
+                .w_full()
+                .gap(7.0)
+                .items_center()
+                .child(
+                    icon(
+                        match direction {
+                            Direction::Download => &icons::DOWNLOAD,
+                            Direction::Upload => &icons::UPLOAD,
+                        },
+                        14.0,
+                    )
+                    .color(l.accent),
+                )
+                .child(
+                    text(label)
+                        .font(SMALL)
+                        .color(l.text)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    icon_button(
+                        l,
+                        format!("zmodem-cancel-{}", id.0),
+                        &icons::CLOSE,
+                        t("Cancel"),
+                    )
+                    .size(20.0, 20.0)
+                    .on_press(move |s: &mut Window, _: &mut Tx| s.cancel_zmodem(id)),
+                ),
+        )
+}
+
+/// A compact transfer bar floating at the bottom of a terminal.
+fn zmodem_bar(l: &'static Look, id: PaneId, progress: &TransferProgress, rate: u64) -> El {
+    let verb = match progress.direction {
+        Direction::Download => t("Downloading"),
+        Direction::Upload => t("Uploading"),
+    };
+    let (frac, amount) = match progress.total_bytes {
+        Some(total) if total > 0 => {
+            let frac = (progress.transferred_bytes as f32 / total as f32).clamp(0.0, 1.0);
+            (
+                frac,
+                format!(
+                    "{} / {} ({:.0}%)",
+                    crate::files::size(progress.transferred_bytes),
+                    crate::files::size(total),
+                    frac * 100.0
+                ),
+            )
+        }
+        Some(total) => (
+            0.0,
+            format!(
+                "{} / {}",
+                crate::files::size(progress.transferred_bytes),
+                crate::files::size(total)
+            ),
+        ),
+        None => (0.0, crate::files::size(progress.transferred_bytes)),
+    };
+    let name = match progress.file_name.is_empty() {
+        true => t("Preparing…"),
+        false => progress.file_name.as_str(),
+    };
+    let heading = match progress.total_files {
+        Some(total) if total > 1 && progress.file_index > 0 => {
+            format!("{verb} ({}/{total}) {name}", progress.file_index)
+        }
+        None if progress.file_index > 1 => format!("{verb} (#{}) {name}", progress.file_index),
+        _ => format!("{verb} {name}"),
+    };
+    let warning = (progress.idle_secs >= 15).then(|| {
+        text(tf!(
+            "Waiting for protocol response ({idle}s / {timeout}s)",
+            idle = progress.idle_secs,
+            timeout = progress.idle_timeout_secs
+        ))
+        .font(TINY)
+        .color(l.prod)
+    });
+    col()
+        .key(format!("zmodem-bar-{}", id.0))
+        .pin(Some(8.0), None, Some(8.0), Some(8.0))
+        .min_w(280.0)
+        .max_w(540.0)
+        .px(10.0)
+        .py(6.0)
+        .gap(5.0)
+        .radius(8.0)
+        .fill(l.kit.c.layer_02)
+        .border(1.0, l.line)
+        .cursor(Cursor::Default)
+        .child(
+            row()
+                .w_full()
+                .gap(7.0)
+                .items_center()
+                .child(
+                    icon(
+                        match progress.direction {
+                            Direction::Download => &icons::DOWNLOAD,
+                            Direction::Upload => &icons::UPLOAD,
+                        },
+                        14.0,
+                    )
+                    .color(l.accent),
+                )
+                .child(
+                    text(heading)
+                        .font(SMALL)
+                        .color(l.text)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(text(amount).font(SMALL).color(l.faint))
+                .children((rate > 0).then(|| {
+                    text(format!("{}/s", crate::files::size(rate)))
+                        .font(SMALL)
+                        .color(l.faint)
+                }))
+                .child(
+                    icon_button(
+                        l,
+                        format!("zmodem-cancel-{}", id.0),
+                        &icons::CLOSE,
+                        t("Cancel"),
+                    )
+                    .size(20.0, 20.0)
+                    .on_press(move |s: &mut Window, _: &mut Tx| s.cancel_zmodem(id)),
+                ),
+        )
+        .child(
+            el().w_full()
+                .h(3.0)
+                .radius(1.5)
+                .fill(l.active)
+                .role("progressbar")
+                .label(verb)
+                .child(el().h_full().w_frac(frac).radius(1.5).fill(l.accent)),
+        )
+        .children(warning)
 }
 
 /// A single image placement's position (in points) in the terminal viewport and the full

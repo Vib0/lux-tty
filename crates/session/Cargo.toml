@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 tty-lang = { path = "../lang" }
 tty-ghostty = { path = "../ghostty" }
+tty-zmodem = { path = "../zmodem" }
 portable-pty = "0.9"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 

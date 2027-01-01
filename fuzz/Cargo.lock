@@ -410,6 +410,7 @@ dependencies = [
  "libfuzzer-sys",
  "tty-core",
  "tty-ghostty",
+ "tty-zmodem",
 ]
 
 [[package]]
@@ -422,6 +423,13 @@ dependencies = [
 [[package]]
 name = "tty-lang"
 version = "0.1.5"
+
+[[package]]
+name = "tty-zmodem"
+version = "0.1.5"
+dependencies = [
+ "tty-lang",
+]
 
 [[package]]
 name = "unicode-ident"

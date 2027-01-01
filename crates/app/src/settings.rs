@@ -207,6 +207,28 @@ fn terminal_page(s: &Window, l: &'static Look) -> Vec<El> {
     let plain = switch(l, s.settings.plain_copy, t("Force Ctrl+C copy"), |s| {
         s.settings.plain_copy = !s.settings.plain_copy;
     });
+    let zmodem = switch(
+        l,
+        s.settings.zmodem_enabled,
+        t("ZMODEM file transfer"),
+        |s| {
+            s.settings.zmodem_enabled = !s.settings.zmodem_enabled;
+            s.update_zmodem_options();
+        },
+    );
+    let timeouts = [30u64, 60, 120, 300];
+    let timeout_at = timeouts
+        .iter()
+        .position(|t| *t == s.settings.zmodem_idle_timeout_secs);
+    let timeout = SegmentedControl::new(&["30 s", "1 min", "2 min", "5 min"], timeout_at)
+        .label(t("ZMODEM idle timeout"))
+        .fit()
+        .on_pick(move |s: &mut Window, at, _| {
+            s.settings.zmodem_idle_timeout_secs = timeouts[at];
+            s.update_zmodem_options();
+            s.save_settings();
+        })
+        .build(&l.kit);
     let mut rows: Vec<El> = vec![
         line(t("Font"), "", font),
         line(t("Font size"), "", size),
@@ -217,6 +239,12 @@ fn terminal_page(s: &Window, l: &'static Look) -> Vec<El> {
             t("Right click to copy and paste"),
             t("Overrides program mouse input. Shift+right click opens the menu"),
             right,
+        ),
+        line(t("ZMODEM file transfer"), "", zmodem),
+        line(
+            t("ZMODEM idle timeout"),
+            t("Stop waiting after this long without protocol progress"),
+            timeout,
         ),
     ];
     rows.extend((!MAC).then(|| line(t("Force Ctrl+C copy"), t("And Ctrl+V paste"), plain)));

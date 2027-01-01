@@ -78,7 +78,11 @@ impl Window {
     /// The sessions of a tab that are running.
     fn live(&self, tab: &Tab) -> Vec<PaneId> {
         let mut panes = self.terminals(tab);
-        panes.retain(|id| self.panes.get(id).is_some_and(|p| p.is_live()));
+        panes.retain(|id| {
+            self.panes
+                .get(id)
+                .is_some_and(|p| p.is_live() && p.zmodem.is_none())
+        });
         panes
     }
 
@@ -110,7 +114,11 @@ impl Window {
         let Some(chosen) = tab.and_then(|t| t.together.as_ref()) else {
             return vec![id];
         };
-        let live = |id: &PaneId| self.panes.get(id).is_some_and(|p| p.is_live());
+        let live = |id: &PaneId| {
+            self.panes
+                .get(id)
+                .is_some_and(|p| p.is_live() && p.zmodem.is_none())
+        };
         chosen.iter().copied().filter(live).collect()
     }
 
@@ -124,9 +132,11 @@ impl Window {
     /// Those of several that take typing now. While a question was open, one may have ended and
     /// another begun in its place.
     pub fn still_typed_into(&self, panes: &[PaneId]) -> Vec<PaneId> {
-        let takes = |id: &PaneId| self.tabs.iter().any(|t| t.takes_typing(*id));
-        let kept = panes.iter().copied();
-        kept.filter(|id| panes.len() == 1 || takes(id)).collect()
+        let takes = |id: &PaneId| {
+            self.panes.get(id).is_some_and(|p| p.zmodem.is_none())
+                && (panes.len() == 1 || self.tabs.iter().any(|t| t.takes_typing(*id)))
+        };
+        panes.iter().copied().filter(takes).collect()
     }
 
     /// Pastes into several sessions. They are asked about together, not one by one.

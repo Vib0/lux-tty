@@ -4017,6 +4017,7 @@ dependencies = [
  "tokio",
  "tty-ghostty",
  "tty-lang",
+ "tty-zmodem",
  "windows-sys 0.61.2",
  "winreg 0.56.0",
 ]
@@ -4082,6 +4083,16 @@ dependencies = [
  "tty-lang",
  "windows-sys 0.61.2",
  "xwayland-satellite",
+]
+
+[[package]]
+name = "tty-zmodem"
+version = "0.1.5"
+dependencies = [
+ "rustix",
+ "tempfile",
+ "tty-lang",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

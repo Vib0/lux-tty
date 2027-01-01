@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tty_lang::{t, tf};
 
-use rune::{AppHandle, MagnifyEvent, NativeView, TextEdit, Tx};
+use rune::{AppHandle, FileDialogOptions, MagnifyEvent, NativeView, TextEdit, Tx};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -17,7 +17,10 @@ use tty_core::{
 };
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
-use tty_session::{End, Session, Shell, Size, Update, Wire, local_shells, spawn_local};
+use tty_session::{
+    Direction, End, Session, Shell, Size, TransferProgress, TransferSummary, Update, Wire,
+    ZmodemOptions, ZmodemUpdate, local_shells, spawn_local,
+};
 use tty_ssh::{Ask, Connection, Display, Error, Leftover, Pipe, RemotePath};
 
 use crate::actions::Action;
@@ -148,6 +151,47 @@ pub struct Stranger {
     pub file: PathBuf,
 }
 
+/// A running ZMODEM transfer in a pane. Dropping it cancels any pending native dialog.
+#[derive(Debug)]
+pub struct ZmodemUi {
+    pub direction: Direction,
+    pub progress: Option<TransferProgress>,
+    /// Bytes per second, smoothed over progress updates.
+    pub rate: u64,
+    sample: Option<(Instant, u64)>,
+    dialog: Option<crate::picker::DialogHandle>,
+}
+
+impl ZmodemUi {
+    fn waiting(direction: Direction, dialog: crate::picker::DialogHandle) -> ZmodemUi {
+        ZmodemUi {
+            direction,
+            progress: None,
+            rate: 0,
+            sample: None,
+            dialog: Some(dialog),
+        }
+    }
+
+    fn running(direction: Direction) -> ZmodemUi {
+        ZmodemUi {
+            direction,
+            progress: None,
+            rate: 0,
+            sample: None,
+            dialog: None,
+        }
+    }
+}
+
+impl Drop for ZmodemUi {
+    fn drop(&mut self) {
+        if let Some(mut dialog) = self.dialog.take() {
+            dialog.cancel();
+        }
+    }
+}
+
 pub struct Pane {
     pub source: Source,
     pub run: Run,
@@ -199,6 +243,8 @@ pub struct Pane {
     /// It was started by itself, and nobody has answered it a question since.
     pub unattended: bool,
     pub pointer: crate::pane::Pointer,
+    /// Set while a ZMODEM transfer waits for a dialog or runs in this pane.
+    pub zmodem: Option<ZmodemUi>,
 }
 
 /// The user in a title such as `root@web: ~`, which most shells set. Programs set others.
@@ -244,6 +290,7 @@ impl Pane {
             signs_in: None,
             unattended: false,
             pointer: Default::default(),
+            zmodem: None,
         }
     }
 
@@ -1656,6 +1703,10 @@ impl Window {
 
     pub fn attach(&mut self, id: PaneId, wire: Wire) {
         let scrollback = self.settings.scrollback_bytes();
+        let zmodem = ZmodemOptions {
+            enabled: self.settings.zmodem_enabled,
+            idle_timeout: self.settings.zmodem_idle_timeout(),
+        };
         let theme = &self.look_of_terminals().term;
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
@@ -1672,13 +1723,15 @@ impl Window {
         let session = match pane.session.take().filter(Session::is_there) {
             Some(session) => {
                 session.again(wire, notify);
+                session.set_zmodem_options(zmodem);
                 Ok(session)
             }
-            None => Session::start(wire, size, theme, scrollback, notify),
+            None => Session::start_with_options(wire, size, theme, scrollback, zmodem, notify),
         };
         match session {
             Ok(session) => {
                 pane.session = Some(session);
+                pane.zmodem = None;
                 pane.run = Run::Live;
                 pane.live_since = Some(Instant::now());
                 pane.lost = false;
@@ -1699,6 +1752,7 @@ impl Window {
             pane.screen = None;
             pane.images.clear();
             (pane.desktop, pane.gate, pane.remote) = (None, None, None);
+            pane.zmodem = None;
             pane.run = Run::Failed { title, detail };
             pane.unreached = false;
         }
@@ -1716,6 +1770,7 @@ impl Window {
                 }
                 self.say(tf!("The log ended. {reason}", reason));
             }
+            Update::Zmodem(update) => return self.zmodem_update(id, update, tx),
             Update::Program(event) => return self.program_event(id, event, tx),
             Update::Copied(text) => tx.copy(text),
             Update::RiskyPaste(text) => {
@@ -1754,6 +1809,7 @@ impl Window {
                     pane.place = Place::default();
                     pane.monitor = Monitor::default();
                     pane.log = None;
+                    pane.zmodem = None;
                     pane.run = Run::Ended(match end {
                         End::Exited(0) if ran && files => crate::attached::ENDED.into(),
                         End::Exited(0) if ran => crate::attached::COPYING.into(),
@@ -1777,6 +1833,185 @@ impl Window {
         let mut tabs = self.tabs.iter_mut();
         let tab = tabs.find(|t| t.layout.panes().contains(&id));
         !shown && tab.is_some_and(|tab| !std::mem::replace(&mut tab.bell, true))
+    }
+
+    /// Active ZMODEM transfer events: system dialog, progress, finish or abort.
+    fn zmodem_update(&mut self, id: PaneId, update: ZmodemUpdate, tx: &mut Tx) -> bool {
+        match update {
+            ZmodemUpdate::PickDownloadDir { token } => {
+                let Some(start) = self.panes.get(&id).map(Pane::start_count) else {
+                    return false;
+                };
+                let options = FileDialogOptions {
+                    title: t("Save ZMODEM files to").into(),
+                    directory: downloads(),
+                    ..Default::default()
+                };
+                let link = self.link.clone();
+                let handle = crate::picker::open_folder(&link, tx, options, move |s, picked, _| {
+                    let current = s.panes.get(&id).is_some_and(|p| p.start_count() == start);
+                    if !current {
+                        return;
+                    }
+                    match picked {
+                        Ok(dir) => {
+                            if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref())
+                            {
+                                session.zmodem_download_dir(token, dir);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref())
+                            {
+                                session.zmodem_fail(token, e.to_string());
+                            } else {
+                                s.say(tf!("ZMODEM file dialog failed. {why}", why = e));
+                            }
+                        }
+                    }
+                });
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    pane.zmodem = Some(ZmodemUi::waiting(Direction::Download, handle));
+                }
+                true
+            }
+            ZmodemUpdate::PickUploadFiles { token } => {
+                let Some(start) = self.panes.get(&id).map(Pane::start_count) else {
+                    return false;
+                };
+                let options = FileDialogOptions {
+                    title: t("Select files to upload (ZMODEM)").into(),
+                    ..Default::default()
+                };
+                let link = self.link.clone();
+                let handle = crate::picker::open_files(&link, tx, options, move |s, picked, _| {
+                    let current = s.panes.get(&id).is_some_and(|p| p.start_count() == start);
+                    if !current {
+                        return;
+                    }
+                    match picked {
+                        Ok(files) => {
+                            if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref())
+                            {
+                                session.zmodem_upload_files(token, files);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(session) = s.panes.get(&id).and_then(|p| p.session.as_ref())
+                            {
+                                session.zmodem_fail(token, e.to_string());
+                            } else {
+                                s.say(tf!("ZMODEM file dialog failed. {why}", why = e));
+                            }
+                        }
+                    }
+                });
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    pane.zmodem = Some(ZmodemUi::waiting(Direction::Upload, handle));
+                }
+                true
+            }
+            ZmodemUpdate::Progress(progress) => {
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    let now = Instant::now();
+                    let direction = progress.direction;
+                    let ui = pane
+                        .zmodem
+                        .get_or_insert_with(|| ZmodemUi::running(direction));
+                    ui.direction = direction;
+                    ui.dialog = None;
+                    let same = ui.progress.as_ref().is_some_and(|p| {
+                        p.direction == progress.direction
+                            && p.file_index == progress.file_index
+                            && p.file_name == progress.file_name
+                    });
+                    if !same {
+                        ui.rate = 0;
+                        ui.sample = Some((now, progress.transferred_bytes));
+                    } else if let Some((at, bytes)) = ui.sample {
+                        let dt = now.saturating_duration_since(at);
+                        if dt >= Duration::from_millis(150) && progress.transferred_bytes >= bytes {
+                            let instant =
+                                (progress.transferred_bytes - bytes) as f64 / dt.as_secs_f64();
+                            ui.rate = if ui.rate == 0 {
+                                instant as u64
+                            } else {
+                                ((ui.rate as f64 + instant) / 2.0) as u64
+                            };
+                            ui.sample = Some((now, progress.transferred_bytes));
+                        }
+                    } else {
+                        ui.sample = Some((now, progress.transferred_bytes));
+                    }
+                    ui.progress = Some(progress);
+                }
+                true
+            }
+            ZmodemUpdate::Finished(summary) => {
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    pane.zmodem = None;
+                }
+                self.say(zmodem_finished_notice(&summary));
+                true
+            }
+            ZmodemUpdate::Aborted {
+                direction: _,
+                reason,
+            } => {
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    pane.zmodem = None;
+                }
+                let words = match reason {
+                    tty_session::AbortReason::IdleTimeout => {
+                        t("ZMODEM transfer timed out and was stopped").to_owned()
+                    }
+                    tty_session::AbortReason::UserCancelled => {
+                        t("ZMODEM transfer cancelled").to_owned()
+                    }
+                    tty_session::AbortReason::RemoteCancelled => {
+                        t("ZMODEM transfer cancelled by the remote side").to_owned()
+                    }
+                    tty_session::AbortReason::DialogFailed(why) => {
+                        tf!("ZMODEM file dialog failed. {why}", why)
+                    }
+                    tty_session::AbortReason::ProtocolError(why) => {
+                        tf!("ZMODEM transfer stopped: {why}", why)
+                    }
+                    tty_session::AbortReason::Disconnected => {
+                        t("ZMODEM transfer ended with the connection").to_owned()
+                    }
+                };
+                self.say(words);
+                true
+            }
+        }
+    }
+
+    /// Stops a ZMODEM transfer from the progress bar's cancel button.
+    pub fn cancel_zmodem(&mut self, id: PaneId) {
+        if let Some(pane) = self.panes.get_mut(&id) {
+            if let Some(ui) = &mut pane.zmodem
+                && let Some(mut dialog) = ui.dialog.take()
+            {
+                dialog.cancel();
+            }
+            if let Some(session) = pane.session.as_ref() {
+                session.zmodem_cancel(None);
+            }
+        }
+    }
+
+    /// Pushes current ZMODEM settings to every open terminal session.
+    pub fn update_zmodem_options(&self) {
+        let options = ZmodemOptions {
+            enabled: self.settings.zmodem_enabled,
+            idle_timeout: self.settings.zmodem_idle_timeout(),
+        };
+        for pane in self.panes.values() {
+            if let Some(session) = &pane.session {
+                session.set_zmodem_options(options);
+            }
+        }
     }
 
     fn program_event(&mut self, id: PaneId, event: Event, tx: &mut Tx) -> bool {
@@ -1940,6 +2175,7 @@ impl Window {
         self.set_glass(self.settings.glass, tx);
         self.restyle();
         self.refit();
+        self.update_zmodem_options();
         self.watch_usage();
         self.remember_tabs();
     }
@@ -2027,6 +2263,109 @@ fn directory(url: &str) -> String {
 }
 
 /// Where downloads go unless another folder is picked.
+/// The notice shown when a ZMODEM transfer finishes: size, time, average speed and paths.
+fn zmodem_finished_notice(summary: &TransferSummary) -> String {
+    let mut lines = vec![match summary.skipped {
+        0 => tf!(
+            "ZMODEM transfer finished: {completed} file(s)",
+            completed = summary.completed
+        ),
+        skipped => tf!(
+            "ZMODEM transfer finished: {completed} file(s), {skipped} skipped",
+            completed = summary.completed,
+            skipped
+        ),
+    }];
+    let size = crate::files::size(summary.total_bytes);
+    let time = duration_text(summary.duration);
+    let speed = if summary.duration.is_zero() {
+        "—".to_owned()
+    } else {
+        let per_second =
+            (summary.total_bytes as f64 / summary.duration.as_secs_f64()).round() as u64;
+        format!("{}/s", crate::files::size(per_second))
+    };
+    lines.push(tf!(
+        "Size: {size} · Time: {time} · Speed: {speed}",
+        size = size,
+        time = time,
+        speed = speed
+    ));
+    if let Some(where_paths) = paths_text(summary) {
+        lines.push(where_paths);
+    }
+    if let Some(skipped) = skipped_text(&summary.skipped_details) {
+        lines.push(skipped);
+    }
+    lines.join("\n")
+}
+
+fn skipped_text(details: &[(String, String)]) -> Option<String> {
+    if details.is_empty() {
+        return None;
+    }
+    let mut shown: Vec<String> = details
+        .iter()
+        .take(3)
+        .map(|(name, why)| format!("{name} ({why})"))
+        .collect();
+    if details.len() > 3 {
+        shown.push(tf!("and {n} more", n = details.len() - 3));
+    }
+    Some(tf!("Skipped: {items}", items = shown.join(", ")))
+}
+
+/// A single file is named in full. Several files show their common folder, or at most
+/// three paths followed by how many others there were, so the notice stays small.
+fn paths_text(summary: &TransferSummary) -> Option<String> {
+    let paths = match summary.paths.as_slice() {
+        [] => return None,
+        [one] => one.display().to_string(),
+        many => {
+            let common = many[0].parent().filter(|parent| {
+                !parent.as_os_str().is_empty()
+                    && many.iter().all(|path| path.parent() == Some(*parent))
+            });
+            match common {
+                Some(dir) => dir.display().to_string(),
+                None => {
+                    let shown: Vec<String> = many
+                        .iter()
+                        .take(3)
+                        .map(|path| path.display().to_string())
+                        .collect();
+                    let rest = many.len().saturating_sub(3);
+                    match rest {
+                        0 => shown.join("\n"),
+                        n => format!("{}\n{}", shown.join("\n"), tf!("and {n} more", n = n)),
+                    }
+                }
+            }
+        }
+    };
+    Some(match summary.direction {
+        Direction::Download => tf!("Saved to {paths}", paths = paths),
+        Direction::Upload => tf!("Sent {paths}", paths = paths),
+    })
+}
+
+/// How long a transfer took, in ms, seconds or minutes.
+fn duration_text(duration: Duration) -> String {
+    let millis = duration.as_millis();
+    if millis < 1000 {
+        format!("{millis} ms")
+    } else {
+        let seconds = duration.as_secs_f64();
+        if seconds < 60.0 {
+            format!("{seconds:.1} s")
+        } else {
+            let minutes = (seconds / 60.0).floor() as u64;
+            let rest = seconds - minutes as f64 * 60.0;
+            format!("{minutes} m {rest:.1} s")
+        }
+    }
+}
+
 pub fn downloads() -> Option<PathBuf> {
     let folder = std::env::home_dir()?.join("Downloads");
     Path::is_dir(&folder).then_some(folder)
@@ -2041,7 +2380,104 @@ pub fn field(text: &str) -> TextEdit {
 
 #[cfg(test)]
 mod tests {
-    use super::{directory, user_in};
+    use super::{directory, user_in, zmodem_finished_notice};
+    use std::path::PathBuf;
+    use std::time::Duration;
+    use tty_session::{Direction, TransferSummary};
+
+    fn summary(
+        direction: Direction,
+        total_bytes: u64,
+        duration: Duration,
+        paths: Vec<PathBuf>,
+    ) -> TransferSummary {
+        TransferSummary {
+            direction,
+            completed: paths.len(),
+            skipped: 0,
+            total_bytes,
+            duration,
+            paths,
+            skipped_details: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_finished_transfer_says_size_time_speed_and_path() {
+        let words = zmodem_finished_notice(&summary(
+            Direction::Download,
+            2048,
+            Duration::from_millis(1500),
+            vec![PathBuf::from("/tmp/out/README.md")],
+        ));
+        assert!(words.contains("2.0 KB"), "{words}");
+        assert!(words.contains("1.5 s"), "{words}");
+        assert!(words.contains("1.3 KB/s"), "{words}");
+        assert!(words.contains("/tmp/out/README.md"), "{words}");
+    }
+
+    #[test]
+    fn a_zero_duration_does_not_show_a_huge_speed() {
+        let words = zmodem_finished_notice(&summary(
+            Direction::Download,
+            1024,
+            Duration::ZERO,
+            vec![PathBuf::from("/tmp/out/empty")],
+        ));
+        assert!(words.contains("—"), "{words}");
+        assert!(!words.contains("inf"), "{words}");
+        assert!(!words.contains("NaN"), "{words}");
+    }
+
+    #[test]
+    fn many_files_show_their_folder_or_a_bounded_list() {
+        let paths: Vec<PathBuf> = (0..10)
+            .map(|i| PathBuf::from(format!("/tmp/out/file-{i}.bin")))
+            .collect();
+        let words = zmodem_finished_notice(&summary(
+            Direction::Download,
+            10 * 1024,
+            Duration::from_secs(2),
+            paths,
+        ));
+        assert!(words.contains("/tmp/out"), "{words}");
+        assert!(!words.contains("file-9.bin"), "{words}");
+        assert_eq!(words.lines().count(), 3, "{words}");
+
+        let paths: Vec<PathBuf> = ["/a/one", "/b/two", "/c/three", "/d/four", "/e/five"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let words = zmodem_finished_notice(&summary(
+            Direction::Upload,
+            5 * 1024,
+            Duration::from_secs(2),
+            paths,
+        ));
+        assert!(words.contains("/a/one"), "{words}");
+        assert!(words.contains("/c/three"), "{words}");
+        assert!(!words.contains("/e/five"), "{words}");
+        assert_eq!(words.lines().count(), 6, "{words}");
+    }
+
+    #[test]
+    fn skipped_upload_files_and_reasons_are_shown_in_the_notice() {
+        let mut s = summary(
+            Direction::Upload,
+            1024,
+            Duration::from_secs(1),
+            vec![PathBuf::from("/tmp/good.txt")],
+        );
+        s.skipped = 2;
+        s.skipped_details = vec![
+            ("gone.txt".into(), "No such file".into()),
+            ("dir".into(), "Not a regular file".into()),
+        ];
+        let words = zmodem_finished_notice(&s);
+        assert!(words.contains("2 skipped"), "{words}");
+        assert!(words.contains("gone.txt (No such file)"), "{words}");
+        assert!(words.contains("dir (Not a regular file)"), "{words}");
+    }
 
     #[test]
     fn a_directory_report_is_a_url_or_a_path() {

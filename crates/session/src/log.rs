@@ -79,6 +79,16 @@ impl Log {
         self.state = strip(self.state, bytes, &mut self.plain);
         self.file.write_all(&self.plain)
     }
+
+    /// A readable line for something that is not terminal output, such as a ZMODEM transfer.
+    pub(crate) fn note(&mut self, line: &str) -> io::Result<()> {
+        self.plain.clear();
+        self.plain.extend_from_slice(line.as_bytes());
+        if !line.ends_with('\n') {
+            self.plain.push(b'\n');
+        }
+        self.file.write_all(&self.plain)
+    }
 }
 
 /// Text without the colours and other commands to a terminal in it.

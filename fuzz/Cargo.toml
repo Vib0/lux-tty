@@ -13,10 +13,18 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 tty-core = { path = "../crates/core" }
 tty-ghostty = { path = "../crates/ghostty" }
+tty-zmodem = { path = "../crates/zmodem" }
 
 [[bin]]
 name = "terminal"
 path = "targets/terminal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zmodem"
+path = "targets/zmodem.rs"
 test = false
 doc = false
 bench = false
