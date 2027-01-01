@@ -29,6 +29,8 @@ pub enum About {
     Hosts,
     /// What a new tab can be.
     New,
+    /// A tab along the top, by id.
+    Tab(u64),
     Terminal(PaneId),
     Desktop(PaneId),
     Files(PaneId),
@@ -44,6 +46,7 @@ pub struct Open {
 
 impl Window {
     pub fn open_menu(&mut self, about: About, at: PointerPress) {
+        self.close_peek();
         self.menu = Some(Open {
             about,
             at,
@@ -399,6 +402,31 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .separator()
                 .item(item(s, Action::Gather).icon(&icons::GRID))
                 .item(item(s, Action::Palette).icon(&icons::SEARCH));
+        }
+        About::Tab(id) => {
+            let id = *id;
+            if s.tab_at(id).is_none() {
+                return;
+            }
+            if s.can_duplicate(id) {
+                menu = menu
+                    .item(
+                        then(t("Duplicate tab"), move |s, tx| s.duplicate_tab(id, tx))
+                            .key("duplicate-tab")
+                            .icon(&icons::COPY),
+                    )
+                    .separator();
+            }
+            let close = move |s: &mut Window, tx: &mut Tx| {
+                if let Some(at) = s.tab_at(id) {
+                    s.close_tab(at, tx);
+                }
+            };
+            menu = menu.item(
+                then(t("Close tab"), close)
+                    .key("close-tab")
+                    .icon(&icons::CLOSE),
+            );
         }
         About::Terminal(id) => {
             let host = s.panes.get(id).and_then(|p| p.host());

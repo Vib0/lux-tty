@@ -1161,6 +1161,35 @@ impl Window {
         self.close_panes(&panes, tx);
     }
 
+    /// The tab and pane a tab can open again from: its one session, when that is no file.
+    fn duplicable(&self, id: u64) -> Option<(usize, PaneId)> {
+        let at = self.tab_at(id)?;
+        let panes = self.tabs[at].layout.panes();
+        let [pane] = panes.as_slice() else {
+            return None;
+        };
+        let no_file = !matches!(self.panes.get(pane)?.source, Source::File(_));
+        no_file.then_some((at, *pane))
+    }
+
+    /// Whether a tab can open again from what is in it.
+    pub fn can_duplicate(&self, id: u64) -> bool {
+        self.duplicable(id).is_some()
+    }
+
+    /// Opens a new tab after this one from its one session.
+    pub fn duplicate_tab(&mut self, id: u64, tx: &mut Tx) {
+        let Some((at, pane)) = self.duplicable(id) else {
+            return;
+        };
+        let source = self.panes[&pane].source.clone();
+        let new = self.add_pane(source);
+        let tab = self.new_tab(Layout::Pane(new), new);
+        self.tabs.insert(at + 1, tab);
+        self.show_tab(at + 1, tx);
+        self.remember_tabs();
+    }
+
     pub fn live_panes(&self) -> usize {
         let live = |p: &&Pane| {
             let desktop = p.desktop_link().is_some() || p.remote_link().is_some();

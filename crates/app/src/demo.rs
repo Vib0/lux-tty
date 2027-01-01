@@ -408,6 +408,15 @@ pub const SCENES: &[Scene] = &[
         s.settings.sidebar_files = false;
         s.open_menu(About::New, PointerPress { x: 900.0, y: 44.0 });
     }),
+    ("tab-menu", |s| {
+        work(s);
+        tab_menu(s, 1, 470.0);
+    }),
+    ("tab-menu-many", |s| {
+        split(s);
+        s.tab_room = tab_room();
+        tab_menu(s, 0, 330.0);
+    }),
     ("shell-menu", |s| {
         work(s);
         s.settings.sidebar_files = false;
@@ -1267,6 +1276,14 @@ fn tab_room() -> f32 {
     let width = size.and_then(|size| size.split('x').next()?.parse::<f32>().ok());
     // Without the sidebar and the buttons in the first line.
     width.unwrap_or(1180.0) - 416.0
+}
+
+/// Right clicks the root tab at `at` in a picture, when there is one.
+fn tab_menu(s: &mut Window, at: usize, x: f32) {
+    let Some(id) = s.roots().get(at).map(|tab| tab.id) else {
+        return;
+    };
+    s.open_menu(About::Tab(id), PointerPress { x, y: 26.0 });
 }
 
 /// Sessions of MobaXterm, some with what can't be taken over.
@@ -2394,6 +2411,67 @@ mod tests {
         }
         let new = format!("pane-{}", tabs[to][0]);
         assert_eq!(run.presented(new.as_str()).unwrap().1, 1.0);
+    }
+
+    #[test]
+    fn a_tab_menu_copies_only_a_single_session_tab() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        let (before, _) = order(&run.state);
+
+        // Several sessions in one tab: there is nothing to copy.
+        let many = run.state.tabs[0].id;
+        right_click(&mut run, &crate::view::tab_key(many));
+        assert!(says(&run, "Close tab"));
+        assert!(!says(&run, "Duplicate tab"));
+        run.update(|s, _| s.menu = None);
+        (0..30).for_each(|_| _ = run.frame(0.016));
+
+        // One session: it is copied into a new tab right after its own.
+        let at = 1;
+        let id = run.state.tabs[at].id;
+        let old = PaneId(before[at][0]);
+        let source = run.state.panes[&old].source.clone();
+        right_click(&mut run, &crate::view::tab_key(id));
+        assert!(says(&run, "Duplicate tab"));
+        click(&mut run, "duplicate-tab");
+        let (tabs, shown) = order(&run.state);
+        assert_eq!(tabs.len(), before.len() + 1);
+        assert_eq!(
+            shown,
+            at + 1,
+            "the copy comes right after the one it copies"
+        );
+        assert_eq!(tabs[shown].len(), 1);
+        let new = PaneId(tabs[shown][0]);
+        assert_ne!(new, old);
+        assert_eq!(run.state.panes[&new].source, source);
+        assert_eq!(run.state.tabs[shown].focus, new);
+        assert!(run.state.menu.is_none());
+        assert!(!says(&run, "Duplicate tab"));
+
+        // A file being edited is no session to open again, even in a tab of its own.
+        let file = run.state.add_pane(Source::File("notes.txt".into()));
+        let tab = run.state.new_tab(Layout::Pane(file), file);
+        let file_tab = tab.id;
+        run.state.tabs.push(tab);
+        assert!(!run.state.can_duplicate(file_tab));
+
+        // Closing another tab from its menu leaves the shown tab in front.
+        let shown_id = run.state.tabs[shown].id;
+        right_click(&mut run, &crate::view::tab_key(id));
+        click(&mut run, "close-tab");
+        assert!(run.state.tab_at(id).is_none());
+        assert_eq!(run.state.tab().map(|t| t.id), Some(shown_id));
+
+        // A menu for a tab that has gone does not stay on screen.
+        let gone = run.state.tabs[run.state.active].id;
+        let gone_pane = run.state.tabs[run.state.active].focus;
+        right_click(&mut run, &crate::view::tab_key(gone));
+        assert!(says(&run, "Close tab"));
+        run.update(|s, tx| s.drop_pane(gone_pane, tx));
+        (0..30).for_each(|_| _ = run.frame(0.016));
+        assert!(!says(&run, "Close tab"));
     }
 
     #[test]
@@ -3854,6 +3932,15 @@ mod tests {
         assert!(run.presented("peek").is_none(), "they are in the line");
         run.update(|s, tx| s.next_tab(false, tx));
         run.frame(0.016);
+        run.update(|s, tx| s.open_peek(web, tx));
+        run.frame(0.016);
+        run.frame(0.016);
+        assert!(run.presented("peek").is_some());
+        right_click(&mut run, &crate::view::tab_key(web));
+        assert!(run.presented("peek").is_none());
+        assert!(says(&run, "Close tab"));
+        run.update(|s, _| s.menu = None);
+        (0..30).for_each(|_| _ = run.frame(0.016));
         run.update(|s, tx| s.open_peek(web, tx));
         run.frame(0.016);
         run.frame(0.016);
