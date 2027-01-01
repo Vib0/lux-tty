@@ -116,22 +116,6 @@ impl Layout {
         }
     }
 
-    /// The same shape with other panes. One that `other` has nothing for leaves its space to its neighbour.
-    pub fn with_others(&self, other: &mut impl FnMut(PaneId) -> Option<PaneId>) -> Option<Layout> {
-        let split = match self {
-            Layout::Pane(id) => return other(*id).map(Layout::Pane),
-            Layout::Split(split) => split,
-        };
-        match split.parts.each_ref().map(|part| part.with_others(other)) {
-            [Some(first), Some(second)] => Some(Layout::Split(Box::new(Split {
-                across: split.across,
-                ratio: split.ratio,
-                parts: [first, second],
-            }))),
-            [first, second] => first.or(second),
-        }
-    }
-
     /// How many columns it has, or rows.
     fn lines(&self, across: bool) -> usize {
         match self {
@@ -235,19 +219,6 @@ mod tests {
         let rest = rest.without(PaneId(1)).unwrap();
         assert_eq!(rest, Layout::Pane(PaneId(3)));
         assert_eq!(rest.without(PaneId(3)), None);
-    }
-
-    #[test]
-    fn a_copy_has_the_same_shape() {
-        let mut from = three();
-        from.split_at(&[]).unwrap().ratio = 0.25;
-        let copy = from.with_others(&mut |id| Some(PaneId(id.0 + 10))).unwrap();
-        assert_eq!(copy.panes(), [PaneId(11), PaneId(12), PaneId(13)]);
-        let shape = |l: &Layout| l.places([0.0, 0.0, 1.0, 1.0], 0.0).into_iter().map(|p| p.1);
-        assert!(shape(&copy).eq(shape(&from)));
-        let less = from.with_others(&mut |id| (id != PaneId(2)).then_some(id));
-        assert_eq!(less, from.without(PaneId(2)));
-        assert_eq!(three().with_others(&mut |_| None), None);
     }
 
     #[test]

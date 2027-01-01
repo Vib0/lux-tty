@@ -507,49 +507,6 @@ $1 main
         assert!(matches!(kinds(2), Source::Desktop(_)));
     }
 
-    #[test]
-    fn a_duplicate_has_the_same_terminals_and_comes_after_its_tab() {
-        let threads = tokio::runtime::Runtime::new().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let mut run = window(&threads, dir.path());
-        open_all(&mut run.state);
-        let ids: Vec<u64> = run.state.tabs.iter().map(|t| t.id).collect();
-        let before = names(&run.state);
-
-        // The split, while another tab is in front. Its file and its desktop are left out.
-        run.state.active = 0;
-        run.update(|s, tx| s.duplicate_tab(ids[2], tx));
-        let s = &run.state;
-        let twin: Vec<String> = ["db", "main"].map(String::from).into();
-        let mut after = before.clone();
-        after.insert(3, twin);
-        assert_eq!(names(s), after);
-        assert_eq!(s.active, 3);
-        assert_eq!(s.focused_pane().unwrap().name(), "main");
-        let Layout::Split(split) = &s.tabs[3].layout else {
-            panic!("the split is lost");
-        };
-        assert_eq!(split.ratio, 0.25);
-        let (old, new) = (s.tabs[2].layout.panes(), s.tabs[3].layout.panes());
-        assert!(new.iter().all(|id| !old.contains(id)));
-        assert_eq!(s.panes[&new[0]].source, s.panes[&old[0]].source);
-
-        // By its action, for the tab in front.
-        run.state.active = 0;
-        run.update(|s, tx| s.act(crate::actions::Action::DuplicateTab, tx));
-        assert_eq!(
-            names(&run.state)[..2],
-            [before[0].clone(), before[0].clone()]
-        );
-        assert_eq!(run.state.active, 1);
-
-        // A tab with nothing but a file has nothing to open again.
-        let count = run.state.tabs.len();
-        assert!(!run.state.can_duplicate(ids[1]));
-        run.update(|s, tx| s.duplicate_tab(ids[1], tx));
-        assert_eq!(run.state.tabs.len(), count);
-    }
-
     /// Presses "Restart now", and waits until the start went well or not.
     fn restart(run: &mut Runtime<Window>, program: &str) {
         run.update(|s, tx| s.restart_with(program.into(), tx));

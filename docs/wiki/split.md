@@ -6,7 +6,6 @@
 - Drop a pane on the tab bar to give it its own tab. Drag tabs to reorder them.
 - Escape cancels a drag.
 - A tab with several sessions shows their number.
-- Right click a tab and choose "Duplicate tab" to open its terminals again in a new tab, side by side in the same way. Open files and desktops are left out.
 
 ## Several side by side
 

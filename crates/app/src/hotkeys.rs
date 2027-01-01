@@ -256,7 +256,6 @@ pub const GROUPS: &[(&str, &[Line])] = &[
         later("Tabs and panes"),
         &[
             (Action::NewTerminal, "new-terminal", "ctrl+shift+t", "cmd+t"),
-            (Action::DuplicateTab, "duplicate-tab", "", ""),
             (Action::CloseTab, "close-tab", "", ""),
             (Action::NextTab, "next-tab", "ctrl+tab", "ctrl+tab"),
             (

@@ -13,7 +13,6 @@ const MENUS: &[(&str, &[Action])] = &[
         later("File"),
         &[
             Action::NewTerminal,
-            Action::DuplicateTab,
             Action::NewHost,
             Action::NewFolder,
             Action::Import,

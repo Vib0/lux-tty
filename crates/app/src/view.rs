@@ -454,7 +454,7 @@ fn tab_mark(s: &Window, l: &Look, tab: &Tab, pane: &Pane, on: bool) -> El {
     el().size(6.0, 6.0).radius(3.0).fill(ink)
 }
 
-pub fn close_tab(s: &mut Window, id: u64, tx: &mut Tx) {
+fn close_tab(s: &mut Window, id: u64, tx: &mut Tx) {
     if let Some(at) = s.tab_at(id) {
         s.close_tab(at, tx);
     }
@@ -485,10 +485,6 @@ fn tab_base(id: u64, on: bool, height: f32) -> El {
         .hover_group()
         .on_press(move |s: &mut Window, tx: &mut Tx| s.press_root(id, tx))
         .on_middle_press(move |s: &mut Window, tx: &mut Tx| close_tab(s, id, tx))
-        .on_secondary_press(move |s: &mut Window, at, _| {
-            s.close_peek();
-            s.open_menu(About::Tab(id), at);
-        })
 }
 
 /// A line of tabs in one rounded frame. `shown` is where the tab in use is in it.
