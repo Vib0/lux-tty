@@ -804,6 +804,172 @@ pub mod tests {
         });
     }
 
+    /// `TTY_TEST_CONTAINERS` has those that run here, such as `lxc:102 docker:0123456789ab`.
+    /// tmux and screen are tried where they are.
+    #[test]
+    fn a_copy_of_a_containers_tab_begins_in_its_folder() {
+        let Ok(all) = std::env::var("TTY_TEST_CONTAINERS") else {
+            eprintln!("skipped: no containers");
+            return;
+        };
+        for one in all.split(' ') {
+            let found = match one.split_once(':').unwrap() {
+                ("lxc", id) => format!(
+                    "node\npve\n==end 0\n==guests\n\
+                     [{{\"type\":\"lxc\",\"vmid\":{id},\"name\":\"box\",\"node\":\"pve\",\"status\":\"running\"}}]"
+                ),
+                (kind, id) => format!("{kind}\n{id}|box|debian|Up 1 day"),
+            };
+            let found = format!("==look 1\n=={found}\n==end 0\n==done\n");
+            let guest = tty_core::read_look(&found).unwrap().guests.remove(0);
+            copies_in_its_folder(guest);
+        }
+    }
+
+    fn copies_in_its_folder(guest: Guest) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, mut host) = serve(dir.path());
+        fs::remove_file(dir.path().join("bin/docker")).unwrap();
+        host.set_start_in(&guest, "touch /tmp/started");
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let size = (1180.0, 760.0);
+        let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+        let link = Link {
+            app: app.handle(),
+            runtime: threads.handle().clone(),
+        };
+        let mut s = Window::new(link, None);
+        s.settings.sidebar_files = true;
+        s.library.put(host);
+        let host = s.library.by_title("one").unwrap().clone();
+        let known = dir.path().join("known_hosts");
+        s.known_hosts_file = Some(known.clone());
+        let ask = |ask| match ask {
+            Ask::NewHost { answer, .. } => _ = answer.send(true),
+            Ask::Account { answer, .. } => _ = answer.send(None),
+            _ => {}
+        };
+        let opening = Connection::open(vec![host.clone()], known, None, ask);
+        drop(threads.block_on(opening).unwrap());
+        let source = Source::Guest(Box::new(host), Box::new(guest));
+        let first = s.add_pane(source);
+        let tab = s.new_tab(crate::layout::Layout::Pane(first), first);
+        let tab_id = tab.id;
+        s.tabs.push(tab);
+        let mut run = app.with_state(s).headless_runtime(size, Env::default());
+
+        let sees = |run: &mut Runtime<Window>, id: PaneId, text: &str| {
+            until(run, text, 20, |s| {
+                let rows = s.panes[&id].screen.iter().flat_map(|s| &s.rows);
+                rows.map(|r| r.text.trim_end()).any(|r| r == text)
+            });
+        };
+        let wait = |run: &mut Runtime<Window>, millis: u64| {
+            for _ in 0..millis / 20 {
+                run.frame(0.02);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let found = |s: &Window| s.menu.as_ref().and_then(|m| m.found.clone());
+        let look = |run: &mut Runtime<Window>| {
+            run.update(move |s, _| {
+                let at = rune::PointerPress { x: 9.0, y: 9.0 };
+                s.open_menu(crate::menus::About::Tab(tab_id), at);
+            });
+        };
+        until(&mut run, "a shell", 20, |s| s.panes[&first].is_live());
+        wait(&mut run, 2000);
+        line(
+            &mut run,
+            first,
+            "rm -rf /tmp/x /tmp/started; mkdir /tmp/x; cd /tmp/x; echo o''k",
+        );
+        sees(&mut run, first, "ok");
+        // Nothing but a name that is safe to type is offered.
+        for bad in [r"q\047; touch ran; \047", r"q\ntouch ran\n", r"q\041\041"] {
+            let make = format!("N=$(printf '{bad}.'); mkdir \"${{N%.}}\"; cd \"${{N%.}}\"");
+            line(&mut run, first, &make);
+            wait(&mut run, 500);
+            look(&mut run);
+            wait(&mut run, 2500);
+            assert_eq!(found(&run.state), None, "{bad}");
+            line(&mut run, first, "cd /tmp/x");
+        }
+        line(
+            &mut run,
+            first,
+            "D='a b;$(touch ran)'; mkdir \"$D\"; cd \"$D\"; clear",
+        );
+        wait(&mut run, 500);
+        look(&mut run);
+        until(&mut run, "the folder", 20, |s| found(s).is_some());
+        let at = found(&run.state).unwrap();
+        assert_eq!(at.folder, "/tmp/x/a b;$(touch ran)");
+        run.update(move |s, tx| {
+            s.menu = None;
+            s.duplicate_tab_in(tab_id, &at, tx);
+        });
+        let copy = run.state.focused().unwrap();
+        assert_ne!(copy, first);
+        until(&mut run, "the copy", 20, |s| s.panes[&copy].is_live());
+        wait(&mut run, 2500);
+        line(&mut run, copy, "clear; pwd");
+        sees(&mut run, copy, "/tmp/x/a b;$(touch ran)");
+        let shown = |s: &Window| {
+            let panel = s.panes[&copy].files.as_ref();
+            panel.and_then(|p| p.folder()).map(|f| f.to_string())
+        };
+        // Its files are there too, and go on following.
+        until(&mut run, "its files", 20, |s| {
+            shown(s).as_deref() == Some("/tmp/x/a b;$(touch ran)")
+        });
+        wait(&mut run, 1500);
+        assert!(shown(&run.state).unwrap().ends_with("ran)"));
+        line(&mut run, copy, "cd /var");
+        until(&mut run, "its files to follow", 20, |s| {
+            shown(s).as_deref() == Some("/var")
+        });
+        line(&mut run, copy, "cd -; clear");
+        // Nor did the startup command run.
+        line(
+            &mut run,
+            copy,
+            "clear; ls /tmp/started ran ../ran 2>/dev/null | wc -l",
+        );
+        sees(&mut run, copy, "0");
+        assert!(!Path::new("/tmp/x").exists(), "made on the host");
+
+        run.update(move |s, tx| s.focus_pane(first, tx));
+        wait(&mut run, 200);
+        for holder in ["tmux", "screen"] {
+            line(&mut run, first, holder);
+            wait(&mut run, 2000);
+            line(&mut run, first, "cd /usr; echo in''side");
+            wait(&mut run, 500);
+            look(&mut run);
+            wait(&mut run, 2500);
+            let rows = run.state.panes[&first].screen.iter().flat_map(|s| &s.rows);
+            let is_in = rows.clone().any(|r| r.text.contains("inside"));
+            let none = rows.clone().any(|r| r.text.contains("not found"));
+            assert!(none || is_in && found(&run.state).is_none());
+            if none {
+                break;
+            }
+            line(&mut run, first, "exit");
+            wait(&mut run, 1500);
+        }
+
+        // Started again, it is the new shell that counts. In Docker the old one lives on.
+        run.update(move |s, tx| s.start(first, tx));
+        until(&mut run, "a new shell", 20, |s| s.panes[&first].is_live());
+        wait(&mut run, 2500);
+        line(&mut run, first, "cd /var");
+        wait(&mut run, 500);
+        look(&mut run);
+        until(&mut run, "the new folder", 20, |s| found(s).is_some());
+        assert_eq!(found(&run.state).unwrap().folder, "/var");
+    }
+
     #[test]
     fn lists_stay_fresh_while_a_host_is_connected() {
         if !has("/usr/sbin/sshd", "-V") || !has("tmux", "-V") || !has("screen", "-v") {

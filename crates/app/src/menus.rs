@@ -42,16 +42,33 @@ pub struct Open {
     pub at: PointerPress,
     /// Whether the tags show beside it.
     pub tags: bool,
+    /// Tells it from others, also from one at the same place.
+    number: u64,
+    /// Where the one session of the tab it is about is, once that is found.
+    pub found: Option<At>,
+}
+
+/// The folder a session is in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct At {
+    pub pane: PaneId,
+    /// Which start of it that is from.
+    pub start: u64,
+    pub folder: String,
 }
 
 impl Window {
     pub fn open_menu(&mut self, about: About, at: PointerPress) {
         self.close_peek();
+        self.menus += 1;
         self.menu = Some(Open {
             about,
             at,
             tags: false,
+            number: self.menus,
+            found: None,
         });
+        self.find_menu_folder();
     }
 
     /// Closes the menu of a tab that has gone.
@@ -448,6 +465,21 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                         .key("duplicate-tab")
                         .icon(&icons::COPY),
                 );
+                if s.can_duplicate_in_folder(id) {
+                    let found = open.found.clone().filter(|at| s.is_still_at(id, at));
+                    let unknown = found.is_none();
+                    let copy = move |s: &mut Window, tx: &mut Tx| {
+                        if let Some(at) = &found {
+                            s.duplicate_tab_in(id, at, tx);
+                        }
+                    };
+                    menu = menu.item(
+                        then(t("Duplicate tab in same folder"), copy)
+                            .key("duplicate-tab-in-folder")
+                            .icon(&icons::FOLDER)
+                            .disabled(unknown),
+                    );
+                }
             }
             if untile {
                 menu = menu.item(
