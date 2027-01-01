@@ -2,6 +2,17 @@
 
 **"Windows protected your PC" at the first start.** The files are not code signed. [Check the download](install.md), then choose "More info" and "Run anyway".
 
+**Lux closes without a message on Windows.** Try the [current release](https://github.com/Vib0/lux-tty/releases) first. Version 0.1.5 added a fallback to a solid window for some graphics-driver startup failures. If it still fails, close any running Lux windows normally, open PowerShell in the folder with the portable `Lux.exe`, and capture standard error without changing your configuration:
+
+```powershell
+$log = [System.IO.Path]::GetTempFileName()
+$p = Start-Process -FilePath .\Lux.exe -Wait -PassThru -RedirectStandardError $log
+$p.ExitCode
+Get-Content -LiteralPath $log
+```
+
+If Lux opens, close it normally to finish the capture. Include the Lux and Windows versions, graphics card, exit code and relevant error text (or say that the log is empty) in your issue. Review the log before posting and remove private paths, host names and credentials. Do not attach your password safe or settings file.
+
 **"Host key mismatch."** The server was reinstalled, the address belongs to another machine, or someone is in between. Find out which before you replace the key.
 
 **The server refuses my keys.** At most five are offered. Set the key file in the host's settings.
