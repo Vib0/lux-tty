@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use tty_core::{Forward, Host};
 use tty_session::{End, FromProgram, Size, ToProgram, Wire};
 use tty_ssh::{
-    Ask, Connection, Cookie, Display, Error, Files, Pipe, Progress, RemotePath, Replace, Saved,
-    Tunnel, Zeroizing,
+    Ask, Connection, Cookie, Display, Error, Files, Finder, Pipe, Progress, RemotePath, Replace,
+    Saved, Tunnel, Zeroizing,
 };
 
 const SIZE: Size = Size {
@@ -2410,4 +2410,128 @@ async fn outdated_encryption_needs_to_be_allowed() {
         let connection = connection.unwrap_or_else(|e| panic!("{old}: {e}"));
         assert_eq!(connection.script("echo hi").await.unwrap(), "hi\n");
     }
+}
+
+/// What one tab of a server has open: its terminal, its files, and a look at its folder.
+struct Tab {
+    wire: Wire,
+    number: u64,
+    files: Files,
+    finder: Finder,
+}
+
+impl Tab {
+    /// `inside` stands in for what runs a command in a container.
+    async fn open(connection: &Arc<Connection>, inside: Option<&str>) -> Result<Tab, Error> {
+        let (wire, number) = connection.terminal(Some("/bin/sh"), SIZE).await?;
+        let files = match inside {
+            Some(inside) => connection.files_in(inside).await?,
+            None => connection.files().await?,
+        };
+        let finder = connection.finder(number);
+        finder.find().await?;
+        Ok(Tab {
+            wire,
+            number,
+            files,
+            finder,
+        })
+    }
+
+    /// Goes to a folder, and returns where its terminal is found.
+    async fn goes_to(&self, folder: &str) -> Result<Option<RemotePath>, Error> {
+        say(&self.wire, &format!("cd {folder}\r"));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Ok(self.finder.find().await?.and_then(|front| front.folder))
+    }
+}
+
+#[tokio::test]
+async fn many_tabs_share_one_connection() {
+    use tty_core::usage::{ANSWERED, ASK_USAGE, WATCH};
+    // As many as OpenSSH allows by itself.
+    let Some(server) = Server::start("MaxSessions 10") else {
+        return;
+    };
+    let person = Person::who_types(&[]);
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let mut tabs = Vec::new();
+    for (at, inside) in [None, Some("env"), None, Some("env"), None, Some("env A=b")]
+        .into_iter()
+        .enumerate()
+    {
+        let tab = Tab::open(&connection, inside).await;
+        tabs.push(tab.unwrap_or_else(|e| panic!("tab {}: {e}", at + 1)));
+        // The tab in front is the one that is watched.
+        let mut watch = connection.watch(None, WATCH).await.unwrap();
+        watch.ask(ASK_USAGE, ANSWERED).await.unwrap();
+    }
+    let root = RemotePath::absolute("/").unwrap();
+    for folder in ["/usr", "/etc"] {
+        for tab in &tabs {
+            let found = tab.goes_to(folder).await.unwrap();
+            assert_eq!(found, RemotePath::absolute(folder), "tab {}", tab.number);
+            assert!(!tab.files.list(&root).await.unwrap().is_empty());
+        }
+    }
+    assert_eq!(connection.script("echo hi").await.unwrap(), "hi\n");
+}
+
+#[tokio::test]
+async fn what_only_helps_gives_way_and_comes_back() {
+    use tty_core::usage::{ANSWERED, ASK_USAGE, WATCH};
+    let Some(server) = Server::start("MaxSessions 4") else {
+        return;
+    };
+    let person = Person::who_types(&[]);
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    let first = Tab::open(&connection, None).await.unwrap();
+    let mut watch = connection.watch(None, WATCH).await.unwrap();
+    watch.ask(ASK_USAGE, ANSWERED).await.unwrap();
+
+    // Terminal, files, shell and watch are all there may be. A second terminal ends the shell,
+    // and looking for a folder then ends the watch.
+    let (second, number) = connection.terminal(Some("/bin/sh"), SIZE).await.unwrap();
+    watch.ask(ASK_USAGE, ANSWERED).await.unwrap();
+    let found = first.goes_to("/usr").await.unwrap();
+    assert_eq!(found, RemotePath::absolute("/usr"));
+    let asked = watch.ask(ASK_USAGE, ANSWERED).await;
+    assert!(asked.is_err_and(|e| e.is_no_room()));
+
+    // With a third one, files still open, but there is no room for the rest.
+    let third = connection.terminal(Some("/bin/sh"), SIZE).await.unwrap().0;
+    connection.files().await.unwrap();
+    assert!(first.finder.find().await.is_err_and(|e| e.is_no_room()));
+    let watch = connection.watch(None, WATCH).await;
+    assert!(watch.is_err_and(|e| e.is_no_room()));
+
+    // Once terminals have closed, all of it works again.
+    drop((second, third));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(connection.finder(number).find().await.unwrap().is_none());
+    let found = first.goes_to("/etc").await.unwrap();
+    assert_eq!(found, RemotePath::absolute("/etc"));
+    let mut watch = connection.watch(None, WATCH).await.unwrap();
+    watch.ask(ASK_USAGE, ANSWERED).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_nobody_waits_for_is_not_left_open() {
+    let Some(server) = Server::start("MaxSessions 2") else {
+        return;
+    };
+    let person = Person::who_types(&[]);
+    let connection = server.open(vec![server.host("key")], &person).await;
+    let connection = connection.unwrap();
+    for _ in 0..4 {
+        // Given up while it is on its way.
+        let mut opening = Box::pin(connection.watch(None, "read -r x"));
+        let waker = &mut std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(opening.as_mut().poll(waker).is_pending());
+        drop(opening);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(connection.script("echo hi").await.unwrap(), "hi\n");
 }
