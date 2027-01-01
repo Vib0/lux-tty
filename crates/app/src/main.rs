@@ -148,7 +148,13 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     // The name of the desktop entry, where Linux finds the icon.
     #[cfg(target_os = "linux")]
     let app = app.app_id("lux-tty");
-    app.titlebar(Titlebar::new(look::BAR).own_frame(true))
+    // Rootless X servers over SSH X11 forwarding (XQuartz, VcXsrv, XWin) often ignore
+    // `_NET_WM_MOVERESIZE`; with no Wayland display, keep the native frame there instead.
+    #[cfg(target_os = "linux")]
+    let own_frame = !forwarded_x11();
+    #[cfg(not(target_os = "linux"))]
+    let own_frame = true;
+    app.titlebar(Titlebar::new(look::BAR).own_frame(own_frame))
         .color_scheme(themes::scheme(appearance))
         .transparent(transparent)
         .window_backdrop(backdrop)
@@ -233,4 +239,62 @@ fn main() {
     start::run(|| app(runtime.handle().clone(), Paths::user()).try_run());
     // A disk in the network that is gone may never answer.
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+}
+
+/// Whether `DISPLAY` points to a remote X11 display while no Wayland display is set.
+#[cfg(target_os = "linux")]
+fn forwarded_x11() -> bool {
+    let display = std::env::var("DISPLAY").unwrap_or_default();
+    let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+    wayland.is_empty() && !display.is_empty() && !is_local_display(&display)
+}
+
+/// Whether `DISPLAY` names a local Unix-domain X11 socket, matching `libxcb`.
+#[cfg(any(target_os = "linux", test))]
+fn is_local_display(display: &str) -> bool {
+    if display.starts_with('/') {
+        return true;
+    }
+    let Some((before, _)) = display.rsplit_once(':') else {
+        return false;
+    };
+    match before.split_once('/') {
+        Some((protocol, _)) => protocol == "unix",
+        None => before.is_empty() || before == "unix",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_and_local_x11_displays_are_told_apart() {
+        for local in [
+            ":0",
+            ":0.0",
+            ":10",
+            "unix:0",
+            "unix:0.0",
+            "unix/:0",
+            "unix/host:0",
+            "/tmp/.X11-unix/X0",
+        ] {
+            assert!(is_local_display(local), "{local}");
+        }
+        for remote in [
+            "localhost:10.0",
+            "127.0.0.1:10.0",
+            "[::1]:10.0",
+            "::1:10.0",
+            "tcp/localhost:10.0",
+            "inet/127.0.0.1:10.0",
+            "inet6/::1:10.0",
+            "server.example:10.0",
+            "192.168.1.5:0",
+            "host.docker.internal:0.0",
+        ] {
+            assert!(!is_local_display(remote), "{remote}");
+        }
+    }
 }
