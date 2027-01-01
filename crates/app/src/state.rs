@@ -1064,6 +1064,40 @@ impl Window {
         self.refocus(tx);
     }
 
+    /// Whether the tab has a terminal to open again. A file is open only once, and a second
+    /// Remote Desktop would end the first.
+    pub fn can_duplicate(&self, id: u64) -> bool {
+        let tab = self.tab_at(id).map(|at| &self.tabs[at]);
+        tab.is_some_and(|t| t.layout.panes().iter().any(|id| self.is_terminal(*id)))
+    }
+
+    fn is_terminal(&self, id: PaneId) -> bool {
+        let pane = self.panes.get(&id);
+        pane.is_some_and(|p| !matches!(p.source, Source::File(_) | Source::Desktop(_)))
+    }
+
+    /// Opens the terminals of a tab again in a tab after it, side by side in the same way.
+    pub fn duplicate_tab(&mut self, id: u64, tx: &mut Tx) {
+        let Some(at) = self.tab_at(id).filter(|_| self.can_duplicate(id)) else {
+            return self.say(t("No open terminal"));
+        };
+        let (layout, focus) = (self.tabs[at].layout.clone(), self.tabs[at].focus);
+        let mut twin = None;
+        let layout = layout.with_others(&mut |id| {
+            let source = self.panes.get(&id).filter(|_| self.is_terminal(id))?;
+            let new = self.add_pane(source.source.clone());
+            if id == focus {
+                twin = Some(new);
+            }
+            Some(new)
+        });
+        let Some(layout) = layout else { return };
+        let focus = twin.unwrap_or(layout.panes()[0]);
+        // New tabs come after the one in use.
+        self.active = at;
+        self.add_tab(layout, focus, tx);
+    }
+
     /// Closes a pane, unless there is something to save first.
     pub fn close_pane(&mut self, id: PaneId, tx: &mut Tx) {
         let mut tabs = self.tabs.iter();

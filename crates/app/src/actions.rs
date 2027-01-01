@@ -30,6 +30,7 @@ pub enum Action {
     SplitDown,
     ClosePane,
     CloseTab,
+    DuplicateTab,
     Reconnect,
     Together,
     Gather,
@@ -67,6 +68,7 @@ impl Action {
     /// What the palette lists, besides hosts and shells.
     pub const LISTED: &[Action] = &[
         Action::NewTerminal,
+        Action::DuplicateTab,
         Action::NewHost,
         Action::NewFolder,
         Action::Import,
@@ -134,6 +136,7 @@ impl Action {
             Action::SplitDown => later("Split down"),
             Action::ClosePane => later("Close pane"),
             Action::CloseTab => later("Close tab"),
+            Action::DuplicateTab => later("Duplicate tab"),
             Action::Reconnect => later("Reconnect"),
             Action::Together => later("Broadcast input"),
             Action::Gather => later("Tile all sessions"),
@@ -255,6 +258,11 @@ impl Window {
                 }
             }
             Action::CloseTab => self.close_tab(self.active, tx),
+            Action::DuplicateTab => {
+                // For a file in front, that is the tab of its server.
+                let id = self.tab().map_or(0, |t| self.root_of(t.id));
+                self.duplicate_tab(id, tx);
+            }
             Action::Reconnect => {
                 let over = |run: &Run| matches!(run, Run::Ended(_) | Run::Failed { .. });
                 if let Some(id) = focused

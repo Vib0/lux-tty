@@ -408,6 +408,11 @@ pub const SCENES: &[Scene] = &[
         s.settings.sidebar_files = false;
         s.open_menu(About::New, PointerPress { x: 900.0, y: 44.0 });
     }),
+    ("tab-menu", |s| {
+        split(s);
+        let id = s.tabs[0].id;
+        s.open_menu(About::Tab(id), PointerPress { x: 400.0, y: 34.0 });
+    }),
     ("shell-menu", |s| {
         work(s);
         s.settings.sidebar_files = false;

@@ -29,6 +29,8 @@ pub enum About {
     Hosts,
     /// What a new tab can be.
     New,
+    /// A tab along the top.
+    Tab(u64),
     Terminal(PaneId),
     Desktop(PaneId),
     Files(PaneId),
@@ -399,6 +401,17 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                 .separator()
                 .item(item(s, Action::Gather).icon(&icons::GRID))
                 .item(item(s, Action::Palette).icon(&icons::SEARCH));
+        }
+        About::Tab(id) => {
+            let id = *id;
+            if s.can_duplicate(id) {
+                let twin = move |s: &mut Window, tx: &mut Tx| s.duplicate_tab(id, tx);
+                menu = menu
+                    .item(then(t("Duplicate tab"), twin).icon(&icons::FILES))
+                    .separator();
+            }
+            let close = move |s: &mut Window, tx: &mut Tx| crate::view::close_tab(s, id, tx);
+            menu = menu.item(then(t("Close tab"), close).icon(&icons::CLOSE));
         }
         About::Terminal(id) => {
             let host = s.panes.get(id).and_then(|p| p.host());
