@@ -127,7 +127,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         menus::view(s, &mut layer);
         palette::view(s, &mut layer);
     }
-    layer.extend(crate::visits::card(s, l));
+    layer.extend(crate::visits::card(s, l).or_else(|| crate::outside::card(s, l)));
     if !waits {
         dialogs::view(s, &mut layer);
     }

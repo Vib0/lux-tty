@@ -3448,6 +3448,42 @@ mod tests {
     }
 
     #[test]
+    fn auto_upload_needs_expert_mode_and_a_yes() {
+        use crate::settings::Page;
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |_| {});
+        run.update(|s, tx| s.open_settings(tx));
+        let settle = |run: &mut Runtime<Window>| (0..30).for_each(|_| _ = run.frame(0.016));
+        settle(&mut run);
+        assert!(run.presented("settings-expert").is_none());
+        run.state.settings.expert = true;
+        settle(&mut run);
+        run.click("settings-expert");
+        settle(&mut run);
+        assert_eq!(run.state.settings_page, Page::Expert);
+
+        for yes in [false, true] {
+            run.click("auto-upload");
+            settle(&mut run);
+            assert!(!run.state.settings.auto_upload);
+            assert!(matches!(run.state.dialog, Some(Dialog::Confirm(_))));
+            run.update(move |s, tx| match yes {
+                true => s.answer_sure(tx),
+                false => s.close_dialog(tx),
+            });
+            settle(&mut run);
+            assert!(matches!(run.state.dialog, Some(Dialog::Settings)));
+            assert_eq!(run.state.settings.uploads_at_once(), yes);
+        }
+        run.click("settings-app");
+        settle(&mut run);
+        run.update(|s, _| s.settings.set_expert(false));
+        settle(&mut run);
+        assert!(!run.state.settings.auto_upload);
+        assert!(run.presented("settings-expert").is_none());
+    }
+
+    #[test]
     fn the_settings_fit_in_the_smallest_window() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         for (size, zoom) in [((560.0, 360.0), 100), ((1180.0, 760.0), 150)] {
@@ -3458,6 +3494,7 @@ mod tests {
             };
             let mut s = Window::new(link, None);
             s.settings.interface_size = zoom;
+            s.settings.expert = true;
             s.dialog = Some(Dialog::Settings);
             let mut run = app.with_state(s).headless_runtime(size, Env::default());
             for page in crate::settings::Page::ALL {
@@ -3467,7 +3504,7 @@ mod tests {
                 let scale = zoom as f32 / 100.0;
                 assert!(x >= 0.0 && x + w <= size.0 / scale, "{page:?}: {x} {w}");
                 assert!(y >= 0.0 && y + h <= size.1 / scale, "{page:?}: {y} {h}");
-                let last = run.presented("settings-app").unwrap().0;
+                let last = run.presented("settings-expert").unwrap().0;
                 assert!(
                     last[1] + last[3] <= y + h + 1.0,
                     "{page:?}: {last:?} in {y} {h}"

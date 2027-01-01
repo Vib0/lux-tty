@@ -398,8 +398,13 @@ pub fn card(s: &Window, l: &'static Look) -> Option<El> {
         .on_press(|s: &mut Window| s.drop_held())
         .build(&l.kit);
     let yes = primary(l, t("Continue"), false, Window::open_held).key("visit-continue");
-    let card = col()
-        .key("visit-card")
+    Some(corner(l, "visit-card", &words, [no, yes]))
+}
+
+/// A card in the corner that says something and has two buttons.
+pub fn corner(l: &'static Look, key: impl Into<String>, words: &str, buttons: [El; 2]) -> El {
+    col()
+        .key(key.into())
         .pin(None, None, Some(16.0), Some(16.0))
         .w(320.0)
         .px(14.0)
@@ -417,8 +422,7 @@ pub fn card(s: &Window, l: &'static Look) -> Option<El> {
                 .wrap_anywhere()
                 .w_full(),
         )
-        .child(row().w_full().gap(8.0).justify_end().child(no).child(yes));
-    Some(card)
+        .child(row().w_full().gap(8.0).justify_end().children(buttons))
 }
 
 /// Against a real server, with a `docker` that prints what it is told.

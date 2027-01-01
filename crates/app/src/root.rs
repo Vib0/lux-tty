@@ -1113,9 +1113,31 @@ mod tests {
         assert_eq!(desk.run.state.focused(), Some(id), "the terminal stays");
         let editor = editors(&desk.run.state)[0];
 
-        fs::write(&copy, "new\r\n").unwrap();
+        // Autosaves stay here until someone asks for the upload, and are told about once.
+        let card = |desk: &Desk| {
+            let link = desk.run.state.look();
+            crate::outside::card(&desk.run.state, link).is_some()
+        };
+        assert!(!card(&desk));
+        fs::write(&copy, "ne").unwrap();
         // Closing it right away would lose that.
         assert!(desk.run.state.panes[&editor].is_unsaved());
+        desk.wait(1500);
+        assert!(card(&desk) && desk.run.state.dialog.is_none());
+        desk.run.update(|s, _| s.dismiss_outside(editor));
+        fs::write(&copy, "new").unwrap();
+        desk.wait(1500);
+        assert!(!card(&desk));
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        assert_eq!(fs::read(&there).unwrap(), b"old\r\n");
+        desk.run.update(|s, tx| s.close_pane(editor, tx));
+        assert!(desk.run.state.dialog.is_some(), "it asks first");
+        desk.run.update(|s, tx| s.close_dialog(tx));
+        assert_eq!(editors(&desk.run.state), [editor]);
+
+        // What was saved right before the upload goes with it.
+        fs::write(&copy, "new\r\n").unwrap();
+        desk.run.update(|s, _| s.save_file(editor, None));
         desk.until("the upload", |_, _| {
             fs::read(&there).is_ok_and(|now| now == b"new\r\n")
         });
@@ -1135,6 +1157,19 @@ mod tests {
         );
         assert_eq!(editors(&desk.run.state), [editor]);
 
+        // After an upload the next change is told about again, but not over the file's own tab.
+        desk.run.update(|s, tx| s.focus_pane(id, tx));
+        fs::write(&copy, "newer").unwrap();
+        desk.until("the card", |s, _| {
+            crate::outside::card(s, s.look()).is_some()
+        });
+        desk.run.update(|s, _| s.save_file(editor, None));
+        desk.until("a saved file", |s, _| !s.panes[&editor].is_unsaved());
+        assert!(!card(&desk));
+
+        // The rest is with an upload on every save.
+        desk.run.state.settings.expert = true;
+        desk.run.state.settings.auto_upload = true;
         // Someone else changes it. Saves ask once, and nothing is lost until the answer.
         desk.wait(500);
         fs::write(&there, "somebody else's\n").unwrap();
@@ -1188,6 +1223,16 @@ mod tests {
             })
         });
         assert_eq!(fs::read_dir(at.join("lux/edits")).unwrap().count(), 0);
+
+        // Asked for there after all, a saved file moves over.
+        fs::remove_file(at.join("asked")).unwrap();
+        desk.run.state.settings.external_editor = program.display().to_string();
+        open(&desk, &path, &files);
+        desk.until("the program once more", asked);
+        let all = editors(&desk.run.state);
+        assert_eq!(all.len(), 1);
+        let editor = desk.run.state.panes[&all[0]].editor.as_ref().unwrap();
+        assert!(editor.outside.is_some());
     }
 
     #[test]

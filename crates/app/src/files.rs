@@ -858,7 +858,7 @@ impl Window {
         };
         match entry.kind {
             Kind::Folder => self.go(id, entry.path),
-            _ => self.open_outside(id, &entry, tx),
+            _ => self.open_with(id, &entry, self.settings.external_editor_in_menu, tx),
         }
     }
 
@@ -872,8 +872,11 @@ impl Window {
         }
     }
 
-    /// Opens a file in the program that is set for that.
-    fn open_outside(&mut self, id: PaneId, entry: &Entry, tx: &mut Tx) {
+    /// Opens a file in the program that is set for that, or here.
+    fn open_with(&mut self, id: PaneId, entry: &Entry, here: bool, tx: &mut Tx) {
+        if here {
+            return self.edit_entry(id, entry, tx);
+        }
         if let Some(panel) = self.panel(id)
             && let Some(files) = panel.files.clone()
         {
@@ -1410,8 +1413,8 @@ pub fn menu(
                 true => t("Edit").to_owned(),
                 false => {
                     let file = entry.clone();
-                    let open = move |s: &mut Window, tx: &mut Tx| s.open_outside(id, &file, tx);
-                    let label = tf!("Edit in {name}", name = crate::outside::name(program));
+                    let open = move |s: &mut Window, tx: &mut Tx| s.open_with(id, &file, false, tx);
+                    let label = tf!("Open in {name}", name = crate::outside::name(program));
                     menu = menu.item(then(&label, Box::new(open)).icon(&icons::WINDOW));
                     tf!("Edit in {name}", name = tty_core::NAME)
                 }
