@@ -55,6 +55,12 @@
 <main>
 <h1 id="troubleshooting">Troubleshooting</h1>
 <p><strong>"Windows protected your PC" at the first start.</strong> The files are not code signed. <a href="install.html">Check the download</a>, then choose "More info" and "Run anyway".</p>
+<p><strong>Lux closes without a message on Windows.</strong> Try the <a href="https://github.com/Vib0/lux-tty/releases">current release</a> first. Version 0.1.5 added a fallback to a solid window for some graphics-driver startup failures. If it still fails, close any running Lux windows normally, open PowerShell in the folder with the portable <code>Lux.exe</code>, and capture standard error without changing your configuration:</p>
+<pre class="powershell"><code>$log = [System.IO.Path]::GetTempFileName()
+$p = Start-Process -FilePath .\Lux.exe -Wait -PassThru -RedirectStandardError $log
+$p.ExitCode
+Get-Content -LiteralPath $log</code></pre>
+<p>If Lux opens, close it normally to finish the capture. Include the Lux and Windows versions, graphics card, exit code and relevant error text (or say that the log is empty) in your issue. Review the log before posting and remove private paths, host names and credentials. Do not attach your password safe or settings file.</p>
 <p><strong>"Host key mismatch."</strong> The server was reinstalled, the address belongs to another machine, or someone is in between. Find out which before you replace the key.</p>
 <p><strong>The server refuses my keys.</strong> At most five are offered. Set the key file in the host's settings.</p>
 <p><strong>An old switch or appliance does not connect.</strong> Turn on "Allow outdated encryption" under "More…" for that host.</p>
