@@ -67,7 +67,7 @@ pub fn read(args: impl Iterator<Item = OsString>) -> Result<Option<Wanted>, Stri
 /// reads as more than a letter between single quotes is refused: `'` everywhere, `\` in fish, `!` in
 /// csh, and the rest in Command Prompt. Only ASCII, because bash without a UTF-8 locale takes the
 /// bytes of other letters for keys, such as the one that expands the line, and ksh can lose a quote.
-fn enter(folder: &str) -> Result<String, String> {
+pub fn enter(folder: &str) -> Result<String, String> {
     let fits = |c: char| matches!(c, ' '..='~') && !r#"'"\!&|<>^%"#.contains(c);
     if folder.is_empty() || folder.len() > LONGEST || !folder.chars().all(fits) {
         return Err(tf!("Folder can't be used: {folder}", folder));

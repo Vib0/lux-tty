@@ -2,7 +2,9 @@
 
 ## The safe
 
-The password safe, below the host list, holds identities: name, user, password and the servers they are used for. Set one as a host's "Identity". For several hosts, select them, right click, "Identity…".
+The password safe, below the host list, stores a name, user name, optional domain, password and list of servers for each identity. Set one as a host's "Identity". For several hosts, select them, right click, "Identity…".
+
+For a domain account, enter "alice" in "User name" and either a NetBIOS name like "CORP" or a fully qualified domain name like "corp.example.com" in "Domain (optional)". Lux passes the domain and user name to Remote Desktop. SSH receives the full login, such as `CORP\alice`. Leave the domain blank for a local account or a login like `alice@corp.example.com`.
 
 - After you sign in with a typed password, Lux offers to save it. Until you answer, it is only in memory.
 - One user can have several identities. If a saved password is refused, you can update it or save a new identity.

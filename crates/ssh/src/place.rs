@@ -157,7 +157,7 @@ impl Finder {
             return Ok(None);
         };
         // Windows of these are on terminals of their own, below a server that is not below us.
-        if ["tmux", "screen", "zellij"]
+        if ["tmux", "screen", "zellij", "herdr"]
             .iter()
             .any(|m| front.name.starts_with(m))
         {

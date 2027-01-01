@@ -507,6 +507,10 @@ pub const SCENES: &[Scene] = &[
         s.dialog = Some(Dialog::Settings);
         s.settings_page = crate::settings::Page::App;
     }),
+    ("news", |s| {
+        work(s);
+        s.news = true;
+    }),
     ("updates-ready", |s| {
         work(s);
         s.picture_updates(0);
@@ -2451,6 +2455,7 @@ mod tests {
         let source = run.state.panes[&old].source.clone();
         right_click(&mut run, &crate::view::tab_key(id));
         assert!(says(&run, "Duplicate tab"));
+        assert!(says(&run, "Duplicate tab in same folder"));
         assert!(!says(&run, "Untile"));
         click(&mut run, "duplicate-tab");
         let (tabs, shown) = order(&run.state);

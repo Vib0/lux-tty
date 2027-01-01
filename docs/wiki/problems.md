@@ -21,7 +21,7 @@ If Lux opens, close it normally to finish the capture. Include the Lux and Windo
 
 **I forgot the master password.** It can't be recovered. "Forgotten?" starts an empty safe.
 
-**"No monitoring: too many sessions on this connection."** The server limits what runs over one connection (`MaxSessions` in `sshd_config`, 10 by default). Lux tries again every minute.
+**"No monitoring: too many sessions on this connection."** The server limits what runs over one connection (`MaxSessions` in `sshd_config`, 10 by default). Lux tries again every 15 seconds.
 
 **The file list does not follow `cd`.** Check "Files follow terminal folder" in Settings. It does not work inside `tmux` or `screen`. After `sudo -i`, open the files with sudo.
 
