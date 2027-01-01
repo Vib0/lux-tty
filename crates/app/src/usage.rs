@@ -80,9 +80,10 @@ fn elsewhere(pane: &Pane) -> Option<&str> {
     }
 }
 
-/// Whether its machine can be asked. A desktop's connection may only be to a host on the way.
+/// Whether its machine can be asked. A desktop's connection may only be to a host on the way, and
+/// a serial port is not a machine anyone can ask.
 fn has_figures(pane: &Pane) -> bool {
-    pane.host().is_some() && !pane.is_desktop()
+    pane.host().is_some() && !pane.is_desktop() && !matches!(pane.source, Source::Serial(_))
 }
 
 impl Window {

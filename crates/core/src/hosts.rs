@@ -22,6 +22,7 @@ pub enum Protocol {
     Ssh,
     Rdp,
     Vnc,
+    Serial,
 }
 
 impl Protocol {
@@ -30,7 +31,361 @@ impl Protocol {
             Protocol::Ssh => 22,
             Protocol::Rdp => 3389,
             Protocol::Vnc => 5900,
+            Protocol::Serial => 0,
         }
+    }
+}
+
+/// How many bits make one character on a serial line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataBits {
+    #[serde(rename = "5")]
+    Five,
+    #[serde(rename = "6")]
+    Six,
+    #[serde(rename = "7")]
+    Seven,
+    #[default]
+    #[serde(rename = "8")]
+    Eight,
+}
+
+impl DataBits {
+    pub const ALL: [DataBits; 4] = [
+        DataBits::Five,
+        DataBits::Six,
+        DataBits::Seven,
+        DataBits::Eight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DataBits::Five => "5",
+            DataBits::Six => "6",
+            DataBits::Seven => "7",
+            DataBits::Eight => "8",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<DataBits> {
+        DataBits::ALL.into_iter().find(|d| d.label() == label)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StopBits {
+    #[default]
+    #[serde(rename = "1")]
+    One,
+    #[serde(rename = "1.5")]
+    OnePointFive,
+    #[serde(rename = "2")]
+    Two,
+}
+
+impl StopBits {
+    pub const ALL: [StopBits; 3] = [StopBits::One, StopBits::OnePointFive, StopBits::Two];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StopBits::One => "1",
+            StopBits::OnePointFive => "1.5",
+            StopBits::Two => "2",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<StopBits> {
+        StopBits::ALL.into_iter().find(|s| s.label() == label)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Parity {
+    #[default]
+    None,
+    Odd,
+    Even,
+    Mark,
+    Space,
+}
+
+impl Parity {
+    pub const ALL: [Parity; 5] = [
+        Parity::None,
+        Parity::Odd,
+        Parity::Even,
+        Parity::Mark,
+        Parity::Space,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Parity::None => "None",
+            Parity::Odd => "Odd",
+            Parity::Even => "Even",
+            Parity::Mark => "Mark",
+            Parity::Space => "Space",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Parity> {
+        Parity::ALL.into_iter().find(|p| p.label() == label)
+    }
+
+    /// The one letter of `8N1` and the like.
+    pub fn letter(self) -> char {
+        match self {
+            Parity::None => 'N',
+            Parity::Odd => 'O',
+            Parity::Even => 'E',
+            Parity::Mark => 'M',
+            Parity::Space => 'S',
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlowControl {
+    #[default]
+    None,
+    XonXoff,
+    RtsCts,
+    DsrDtr,
+}
+
+impl FlowControl {
+    pub const ALL: [FlowControl; 4] = [
+        FlowControl::None,
+        FlowControl::XonXoff,
+        FlowControl::RtsCts,
+        FlowControl::DsrDtr,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FlowControl::None => "None",
+            FlowControl::XonXoff => "Xon/Xoff",
+            FlowControl::RtsCts => "RTS/CTS",
+            FlowControl::DsrDtr => "DSR/DTR",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<FlowControl> {
+        FlowControl::ALL.into_iter().find(|f| f.label() == label)
+    }
+
+    /// Its compact form in a pane's subtitle, or nothing for no flow control.
+    pub fn summary(self) -> &'static str {
+        match self {
+            FlowControl::None => "",
+            FlowControl::XonXoff => "XON/XOFF",
+            FlowControl::RtsCts => "RTS/CTS",
+            FlowControl::DsrDtr => "DSR/DTR",
+        }
+    }
+}
+
+/// How a serial device ends lines in what it sends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReceiveNewline {
+    /// Let the terminal show CR, LF and CRLF as full line ends.
+    #[default]
+    Auto,
+    /// CR only, `\r`.
+    Cr,
+    /// CR and LF, `\r\n`.
+    CrLf,
+    /// LF only, `\n`.
+    Lf,
+}
+
+impl ReceiveNewline {
+    pub const ALL: [ReceiveNewline; 4] = [
+        ReceiveNewline::Auto,
+        ReceiveNewline::Cr,
+        ReceiveNewline::CrLf,
+        ReceiveNewline::Lf,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReceiveNewline::Auto => "AUTO",
+            ReceiveNewline::Cr => "CR",
+            ReceiveNewline::CrLf => "CR+LF",
+            ReceiveNewline::Lf => "LF",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<ReceiveNewline> {
+        ReceiveNewline::ALL.into_iter().find(|e| e.label() == label)
+    }
+
+    /// The short form kept in tables.
+    pub fn id(self) -> &'static str {
+        match self {
+            ReceiveNewline::Auto => "auto",
+            ReceiveNewline::Cr => "cr",
+            ReceiveNewline::CrLf => "crlf",
+            ReceiveNewline::Lf => "lf",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ReceiveNewline> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(ReceiveNewline::Auto),
+            "cr" | "\\r" => Some(ReceiveNewline::Cr),
+            "crlf" | "cr+lf" | "\\r\\n" => Some(ReceiveNewline::CrLf),
+            "lf" | "\\n" | "nl" => Some(ReceiveNewline::Lf),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the default, which is left out of `hosts.toml`.
+    pub fn is_auto(&self) -> bool {
+        matches!(self, ReceiveNewline::Auto)
+    }
+}
+
+/// What Enter sends to a serial device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SendNewline {
+    /// CR only, `\r`.
+    Cr,
+    /// CR and LF, `\r\n`.
+    #[default]
+    CrLf,
+    /// LF only, `\n`.
+    Lf,
+}
+
+impl SendNewline {
+    pub const ALL: [SendNewline; 3] = [SendNewline::Cr, SendNewline::CrLf, SendNewline::Lf];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SendNewline::Cr => "CR",
+            SendNewline::CrLf => "CR+LF",
+            SendNewline::Lf => "LF",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<SendNewline> {
+        SendNewline::ALL.into_iter().find(|e| e.label() == label)
+    }
+
+    /// The short form kept in tables.
+    pub fn id(self) -> &'static str {
+        match self {
+            SendNewline::Cr => "cr",
+            SendNewline::CrLf => "crlf",
+            SendNewline::Lf => "lf",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<SendNewline> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "cr" | "\\r" => Some(SendNewline::Cr),
+            "crlf" | "cr+lf" | "\\r\\n" => Some(SendNewline::CrLf),
+            "lf" | "\\n" | "nl" => Some(SendNewline::Lf),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the default, which is left out of `hosts.toml`.
+    pub fn is_crlf(&self) -> bool {
+        matches!(self, SendNewline::CrLf)
+    }
+}
+
+/// The line settings of a serial port, as `hosts.toml` keeps them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SerialSettings {
+    /// Serial port name or device path (e.g. `COM3`, `/dev/ttyUSB0`).
+    /// The form requires one; an empty port is only kept for old files, which ask on session
+    /// start.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub port: String,
+    /// Baud rate in bits per second. Default: 115200.
+    pub speed: u32,
+    pub data_bits: DataBits,
+    pub stop_bits: StopBits,
+    pub parity: Parity,
+    pub flow_control: FlowControl,
+    /// How the device ends lines in its output.
+    #[serde(default, skip_serializing_if = "ReceiveNewline::is_auto")]
+    pub receive_newline: ReceiveNewline,
+    /// What Enter sends to the device.
+    #[serde(default, skip_serializing_if = "SendNewline::is_crlf")]
+    pub send_newline: SendNewline,
+    /// Show typed characters in the terminal, for a device that does not echo them itself.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub local_echo: bool,
+    /// On Linux, only look at `/sys/class/tty` and skip the `/dev` fallback scan.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sysfs_only: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl Default for SerialSettings {
+    fn default() -> Self {
+        SerialSettings {
+            port: String::new(),
+            speed: 115200,
+            data_bits: DataBits::Eight,
+            stop_bits: StopBits::One,
+            parity: Parity::None,
+            flow_control: FlowControl::None,
+            receive_newline: ReceiveNewline::Auto,
+            send_newline: SendNewline::CrLf,
+            local_echo: true,
+            sysfs_only: false,
+        }
+    }
+}
+
+impl SerialSettings {
+    /// Normalized port identity for matching saved serial hosts across imports and backups:
+    /// Windows `COM` names ignore case and `\\.\`, while Unix device paths preserve exact case.
+    pub fn port_key(&self) -> String {
+        let port = self.port.trim();
+        let bare = port.strip_prefix(r"\\.\").unwrap_or(port);
+        if bare.len() > 3
+            && bare.as_bytes()[..3].eq_ignore_ascii_case(b"COM")
+            && bare[3..].bytes().all(|b| b.is_ascii_digit())
+        {
+            format!("COM{}", &bare[3..])
+        } else {
+            port.to_owned()
+        }
+    }
+
+    /// The settings as a compact signature: `115200 8N1`, and the flow control when it is on.
+    pub fn summary(&self) -> String {
+        let mut out = format!(
+            "{} {}{}{}",
+            self.speed,
+            self.data_bits.label(),
+            self.parity.letter(),
+            self.stop_bits.label()
+        );
+        let flow = self.flow_control.summary();
+        if !flow.is_empty() {
+            out.push_str(" · ");
+            out.push_str(flow);
+        }
+        out
     }
 }
 
@@ -217,6 +572,9 @@ pub struct Host {
     /// What an import could not take over. The list marks the host until it is saved in its dialog.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub import_notes: Vec<String>,
+    /// Serial port settings, when this host is a serial one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serial: Option<SerialSettings>,
 }
 
 /// What is typed for the user in every new terminal of one container of a host.
@@ -308,10 +666,15 @@ impl Host {
 
     /// Whether both are the same account of the same computer.
     pub fn same_place(&self, other: &Host) -> bool {
+        let default = SerialSettings::default();
+        let serial_eq = self.protocol != Protocol::Serial
+            || self.serial.as_ref().unwrap_or(&default)
+                == other.serial.as_ref().unwrap_or(&default);
         self.protocol == other.protocol
             && self.address == other.address
             && self.port() == other.port()
             && self.user == other.user
+            && serial_eq
     }
 
     pub fn port(&self) -> u16 {
@@ -342,21 +705,40 @@ impl Host {
 
     /// What to call it: its name, or its address when it has none.
     pub fn title(&self) -> &str {
-        if self.name.is_empty() {
-            &self.address
-        } else {
-            &self.name
+        if !self.name.is_empty() {
+            return &self.name;
         }
+        if self.protocol == Protocol::Serial {
+            if let Some(port) = self.serial.as_ref().map(|s| s.port.as_str())
+                && !port.is_empty()
+            {
+                return port;
+            }
+            return t("Serial");
+        }
+        &self.address
     }
 
     /// Whether both lead to the same place in the same way, no matter who signs in there.
     pub fn leads_like(&self, other: &Host) -> bool {
-        (self.protocol, self.port(), &self.address, &self.jump)
-            == (other.protocol, other.port(), &other.address, &other.jump)
+        let default = SerialSettings::default();
+        let serial = self.protocol != Protocol::Serial
+            || self.serial.as_ref().unwrap_or(&default)
+                == other.serial.as_ref().unwrap_or(&default);
+        serial
+            && (self.protocol, self.port(), &self.address, &self.jump)
+                == (other.protocol, other.port(), &other.address, &other.jump)
     }
 
-    /// `[user@]host[:port]`, with an IPv6 address in brackets.
+    /// `[user@]host[:port]`, with an IPv6 address in brackets. For serial hosts, the device port.
     pub fn target(&self) -> String {
+        if self.protocol == Protocol::Serial {
+            return self
+                .serial
+                .as_ref()
+                .map(|s| s.port.trim().to_owned())
+                .unwrap_or_default();
+        }
         let mut out = String::new();
         if !self.user.is_empty() {
             out.push_str(&self.user);
@@ -408,6 +790,23 @@ impl Host {
     /// Why this host can't be saved or connected to, if it can't.
     pub fn check(&self) -> Result<(), &'static str> {
         let bad = |s: &str| s.chars().any(|c| c.is_control() || c.is_whitespace());
+        if self.protocol == Protocol::Serial {
+            if let Some(serial) = &self.serial {
+                let speed = serial.speed;
+                if !(50..=12_000_000).contains(&speed) {
+                    return Err(t("Serial speed must be from 50 to 12000000"));
+                }
+                if serial.port.chars().any(char::is_control) {
+                    return Err(t("Invalid serial port"));
+                }
+            }
+            let mut typed =
+                std::iter::once(&self.start).chain(self.containers.iter().map(|c| &c.start));
+            if typed.any(|t| t.chars().any(char::is_control)) {
+                return Err(t("Startup command must be one line"));
+            }
+            return Ok(());
+        }
         if self.address.is_empty() {
             return Err(t("Enter an address"));
         }
@@ -986,6 +1385,7 @@ impl Library {
                 Tunnel::Ssh { .. } => return None,
             },
             Protocol::Ssh | Protocol::Rdp => self.route(host).ok()?,
+            Protocol::Serial => return None,
         };
         let last = route.pop()?;
         route
@@ -1010,6 +1410,9 @@ impl Library {
     /// The addresses on the way to a host, and what it is asked for at the end of it.
     pub(crate) fn stops(&self, host: &Host) -> Option<Vec<(String, u16)>> {
         let stop = |h: &Host| (h.address.to_lowercase(), h.port());
+        if host.protocol == Protocol::Serial {
+            return Some(Vec::new());
+        }
         if host.protocol != Protocol::Vnc {
             let mut route = self.route(host).ok()?;
             route.pop();
@@ -1066,8 +1469,9 @@ fn matches(host: &Host, words: &[String]) -> bool {
     if words.is_empty() {
         return true;
     }
+    let serial = host.serial.as_ref().map_or("", |s| s.port.as_str());
     let text = format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {} {serial}",
         host.name, host.folder, host.address, host.user, host.tag
     )
     .to_lowercase();

@@ -277,6 +277,7 @@ fn is_fine(host: &Host) -> bool {
     host.check().is_ok()
         && is_folder(&host.folder)
         && words.iter().all(|w| is_word(w))
+        && host.serial.as_ref().is_none_or(|s| is_word(&s.port))
         && host.containers.len() <= MOST
         && host
             .containers
@@ -345,12 +346,30 @@ impl Setup {
     /// or moved, by its name and folder, or by its name and address.
     fn fates(&self, here: &Library) -> Vec<Fate> {
         type Key = (u8, Vec<String>);
-        let keys = |h: &Host| -> [Key; 3] {
+        let keys = |h: &Host| -> Vec<Key> {
             let kind = format!("{:?}", h.protocol);
             let title = h.title().to_owned();
-            let at = h.address.to_lowercase();
-            [
-                (0, vec![kind.clone(), h.id.0.to_string(), at]),
+            if h.protocol == Protocol::Serial {
+                let port = h
+                    .serial
+                    .as_ref()
+                    .map(crate::SerialSettings::port_key)
+                    .unwrap_or_default();
+                let mut out = Vec::with_capacity(3);
+                if !port.is_empty() {
+                    out.push((0, vec![kind.clone(), h.id.0.to_string(), port.clone()]));
+                }
+                out.push((1, vec![kind.clone(), title.clone(), h.folder.clone()]));
+                if !port.is_empty() {
+                    out.push((2, vec![kind, title, port]));
+                }
+                return out;
+            }
+            vec![
+                (
+                    0,
+                    vec![kind.clone(), h.id.0.to_string(), h.address.to_lowercase()],
+                ),
                 (1, vec![kind.clone(), title.clone(), h.folder.clone()]),
                 (2, vec![kind, title, h.target()]),
             ]
@@ -1180,5 +1199,163 @@ mod tests {
             with(format!(r"~\{name}\gone")),
         ];
         assert_eq!(missing_keys(&hosts.iter().collect::<Vec<_>>()), 1);
+    }
+
+    #[test]
+    fn serial_hosts_are_checked_and_matched_by_port_in_setup() {
+        let mut bad = Library::default();
+        bad.put(Host {
+            name: "spoof".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "COM3\u{202e}txt".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let text = write(&bad, &Settings::default(), &[]).unwrap();
+        let parsed = read(text.as_bytes()).unwrap();
+        assert!(parsed.library.hosts().is_empty());
+        assert_eq!(parsed.skipped, ["spoof"]);
+
+        // Two distinct serial hosts that happen to share numeric ID 1 on different ports are new.
+        let mut here = Library::default();
+        here.put(Host {
+            name: "board-a".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "COM3".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let mut incoming = Library::default();
+        incoming.put(Host {
+            name: "board-b".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "COM4".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let setup = through(&incoming, &Settings::default(), &[]);
+        assert_eq!(setup.compare_hosts(&here).new, 1);
+        assert_eq!(setup.compare_hosts(&here).other, 0);
+
+        // Same name, different folder, different port must NOT be treated as the same device.
+        let mut here = Library::default();
+        here.put(Host {
+            name: "Board".into(),
+            folder: "Lab-A".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "COM3".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let mut incoming = Library::default();
+        incoming.put(Host {
+            name: "Board".into(),
+            folder: "Lab-B".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "COM4".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let setup = through(&incoming, &Settings::default(), &[]);
+        assert_eq!(
+            setup.compare_hosts(&here),
+            Count {
+                new: 1,
+                other: 0,
+                same: 0
+            }
+        );
+
+        // Same name and Windows COM port (case / `\\.\` normalized) moved to another folder matches.
+        let mut moved = Library::default();
+        moved.put(Host {
+            name: "Board".into(),
+            folder: "Lab-B".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: r"\\.\com3".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let setup = through(&moved, &Settings::default(), &[]);
+        assert_eq!(
+            setup.compare_hosts(&here),
+            Count {
+                new: 0,
+                other: 1,
+                same: 0
+            }
+        );
+
+        // Linux device paths are case-sensitive: `/dev/ttyUSB0` vs `/dev/ttyusb0` are distinct.
+        let mut linux_here = Library::default();
+        linux_here.put(Host {
+            name: "Board".into(),
+            folder: "Lab-A".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "/dev/ttyUSB0".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let mut linux_other = Library::default();
+        linux_other.put(Host {
+            name: "Board".into(),
+            folder: "Lab-B".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings {
+                port: "/dev/ttyusb0".into(),
+                ..Default::default()
+            }),
+            ..Host::default()
+        });
+        let setup = through(&linux_other, &Settings::default(), &[]);
+        assert_eq!(
+            setup.compare_hosts(&linux_here),
+            Count {
+                new: 1,
+                other: 0,
+                same: 0
+            }
+        );
+
+        // Legacy empty-port serial hosts in different folders do not falsely collide.
+        let mut empty_here = Library::default();
+        empty_here.put(Host {
+            name: "Legacy".into(),
+            folder: "Lab-A".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings::default()),
+            ..Host::default()
+        });
+        let mut empty_other = Library::default();
+        empty_other.put(Host {
+            name: "Legacy".into(),
+            folder: "Lab-B".into(),
+            protocol: Protocol::Serial,
+            serial: Some(crate::SerialSettings::default()),
+            ..Host::default()
+        });
+        let setup = through(&empty_other, &Settings::default(), &[]);
+        assert_eq!(
+            setup.compare_hosts(&empty_here),
+            Count {
+                new: 1,
+                other: 0,
+                same: 0
+            }
+        );
     }
 }

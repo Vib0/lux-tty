@@ -402,6 +402,7 @@ fn line(s: &Window, l: &'static Look, i: usize, item: &Item, on: bool) -> El {
             };
             let symbol = crate::sidebar::symbol(s, host);
             let about = match host.folder.as_str() {
+                "" if host.protocol == tty_core::Protocol::Serial => crate::serial::about(host),
                 "" => host.target(),
                 folder => folder.replace('/', " / "),
             };

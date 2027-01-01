@@ -10,7 +10,7 @@ use tty_lang::{t, tf};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::sync::mpsc;
 
-use crate::{End, FromProgram, OUTPUT_QUEUE, Size, ToProgram, Wire};
+use crate::{End, FromProgram, OUTPUT_QUEUE, Size, ToProgram, Wire, WireInput};
 
 /// A shell that can be started.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,8 +325,9 @@ pub fn spawn_local(shell: &Shell, size: Size) -> io::Result<Wire> {
         })?;
     Ok(Wire {
         output: output_rx,
-        input,
+        input: WireInput::unbounded(input),
         process,
+        close_guard: None,
     })
 }
 

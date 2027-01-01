@@ -14,6 +14,7 @@ tty-core = { path = "../core" }
 tty-ghostty = { path = "../ghostty" }
 tty-rdp = { path = "../rdp" }
 tty-safe = { path = "../safe" }
+tty-serial = { path = "../serial" }
 tty-session = { path = "../session" }
 tty-ssh = { path = "../ssh" }
 tty-update = { path = "../update" }

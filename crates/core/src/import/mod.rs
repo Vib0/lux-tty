@@ -168,7 +168,7 @@ fn percent_decode(text: &str) -> String {
 ///
 /// The file is INI text. Each `[Bookmarks…]` section is a folder, named by `SubRep` with `\`
 /// between levels. Every other key is a session, `name=#icon#type%host%port%user%…#…`, where type
-/// 0 is SSH, 4 is RDP and 5 is VNC.
+/// 0 is SSH, 4 is RDP, 5 is VNC and 8 is Serial.
 pub fn mobaxterm(bytes: &[u8]) -> Imported {
     let text = decode(bytes);
     let mut out = Imported::default();
@@ -206,8 +206,40 @@ fn moba_session(
         "0" => Protocol::Ssh,
         "4" => Protocol::Rdp,
         "5" => Protocol::Vnc,
+        "8" => Protocol::Serial,
         _ => return None,
     };
+    let mut ignore = |host: &mut Host, what: &'static str| {
+        ignored.insert(what);
+        host.import_notes.push(not_imported(what));
+    };
+    if protocol == Protocol::Serial {
+        let raw_port = field(8);
+        let port = raw_port.split(" (").next().unwrap_or("").trim().to_owned();
+        let raw_speed = field(2);
+        let speed = moba_serial_speed(&raw_speed);
+        let mut host = Host {
+            name: name.to_owned(),
+            folder: folder.to_owned(),
+            protocol,
+            serial: Some(crate::hosts::SerialSettings {
+                port,
+                speed: speed.unwrap_or_else(|| crate::hosts::SerialSettings::default().speed),
+                ..crate::hosts::SerialSettings::default()
+            }),
+            ..Host::default()
+        };
+        if speed.is_none() {
+            ignore(&mut host, t("serial speed"));
+        }
+        // MobaXterm encodes data bits, stop bits, parity, flow control and newline/echo options
+        // as internal indices in fields 3..=7; mark them as not imported so the user verifies them.
+        if (3..=7).any(|i| !field(i).trim().is_empty()) {
+            ignore(&mut host, t("serial line settings"));
+        }
+        host.check().ok()?;
+        return Some(host);
+    }
     let port = field(2).parse().unwrap_or(0);
     let user = Some(field(3))
         // VNC has no user names, and another setting in this place.
@@ -225,10 +257,6 @@ fn moba_session(
         },
         user,
         ..Host::default()
-    };
-    let mut ignore = |host: &mut Host, what: &'static str| {
-        ignored.insert(what);
-        host.import_notes.push(not_imported(what));
     };
     if protocol == Protocol::Ssh {
         // Fields 8 to 10 are the gateways' hosts, ports and users, each separated by `|`.
@@ -280,6 +308,24 @@ fn moba_path(path: &str) -> String {
         true => String::new(),
         false => path,
     }
+}
+
+/// A MobaXterm serial speed is written as `100` and the speed, such as `1009600`.
+/// Returns `Some(default)` when empty, `Some(speed)` when parsed, or `None` when unrecognized.
+fn moba_serial_speed(raw: &str) -> Option<u32> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(crate::hosts::SerialSettings::default().speed);
+    }
+    let valid = |value: u32| (50..=12_000_000).contains(&value);
+    if let Some(rest) = raw.strip_prefix("100")
+        && !rest.starts_with('0')
+        && let Ok(speed) = rest.parse::<u32>()
+        && valid(speed)
+    {
+        return Some(speed);
+    }
+    raw.parse::<u32>().ok().filter(|s| valid(*s))
 }
 
 fn moba_unescape(field: &str) -> String {

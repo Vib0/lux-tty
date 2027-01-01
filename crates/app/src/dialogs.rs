@@ -45,6 +45,8 @@ pub enum Dialog {
     Setup(Box<SetupForm>),
     Tags(Box<TagsForm>),
     Session(Box<SessionForm>),
+    /// Which serial port a session should open.
+    SerialPick(Box<crate::serial::SerialPick>),
     /// To save what was typed to sign in.
     Offer(Box<Offer>),
 }
@@ -92,6 +94,15 @@ impl Window {
     pub fn show(&mut self, dialog: Dialog, tx: &mut Tx) {
         self.dialog = Some(dialog);
         self.focus_dialog(tx);
+        match &self.dialog {
+            Some(Dialog::Host(form)) if form.host.protocol == tty_core::Protocol::Serial => {
+                self.refresh_host_serial_ports();
+            }
+            Some(Dialog::SerialPick(_)) => {
+                self.refresh_pick_serial_ports();
+            }
+            _ => {}
+        }
     }
 
     /// Shows something that came up by itself, without taking the place of what the user is at.
@@ -172,6 +183,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         Some(Dialog::Offer(offer)) => crate::offer::view(s, l, offer, layer),
         Some(Dialog::Tags(form)) => crate::tags::view(s, l, form, layer),
         Some(Dialog::Session(form)) => crate::saved::session_view(s, l, form, layer),
+        Some(Dialog::SerialPick(pick)) => crate::serial::pick_view(s, l, pick, layer),
         Some(Dialog::Sudo(form)) => crate::prompts::sudo_view(s, l, form, layer),
         None => {
             if let Some(question) = s.questions.front() {

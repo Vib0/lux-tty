@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use tty_session::terminal::{Key, KeyPress, Mods, Rgb, Screen, Select, Theme};
-use tty_session::{End, Session, Shell, Size, Update, spawn_local};
+use tty_session::{End, ReceiveNewline, SendNewline, Session, Shell, Size, Update, spawn_local};
 
 const SIZE: Size = Size {
     cols: 80,
@@ -32,13 +32,46 @@ struct Run {
 
 /// Runs a script in `sh`.
 fn run(script: &str) -> Run {
+    run_with(script, false)
+}
+
+/// The same, with bare line ends of a serial device made whole when `auto_crlf` is on.
+fn run_with(script: &str, auto_crlf: bool) -> Run {
+    run_options(script, auto_crlf, false)
+}
+
+/// Runs a script with the terminal options given.
+fn run_options(script: &str, auto_crlf: bool, local_echo: bool) -> Run {
+    let receive_newline = auto_crlf.then_some(ReceiveNewline::Auto);
+    run_with_options(script, receive_newline, local_echo, None)
+}
+
+/// The same, with what Enter sends on a serial line.
+fn run_newline(script: &str, send_newline: SendNewline) -> Run {
+    run_with_options(script, None, false, Some(send_newline))
+}
+
+fn run_with_options(
+    script: &str,
+    receive_newline: Option<ReceiveNewline>,
+    local_echo: bool,
+    send_newline: Option<SendNewline>,
+) -> Run {
     let shell = Shell {
         args: vec!["-c".into(), script.into()],
         ..Shell::at("/bin/sh")
     };
     let wire = spawn_local(&shell, SIZE).unwrap();
     let (tx, updates) = channel();
-    let session = Session::start(wire, SIZE, &theme(), 1 << 20, move |u| drop(tx.send(u))).unwrap();
+    let options = tty_session::Options {
+        local_echo,
+        receive_newline,
+        send_newline,
+    };
+    let session = Session::start_with_options(wire, SIZE, &theme(), 1 << 20, options, move |u| {
+        drop(tx.send(u))
+    })
+    .unwrap();
     Run {
         session,
         updates,
@@ -476,4 +509,585 @@ fn again_turns_off_mode_2048_until_the_new_program_asks() {
     while !run.text.contains(want) {
         run.next();
     }
+}
+
+/// A serial device that prints bare `\n` would leave the next line at the old column.
+fn rows_of(run: &Run) -> Vec<String> {
+    let screen = run.screen.as_ref().expect("a screen");
+    screen
+        .rows
+        .iter()
+        .map(|r| r.text.trim_end().to_owned())
+        .collect()
+}
+
+#[test]
+fn bare_line_ends_can_be_made_whole_in_the_terminal() {
+    let script = "stty -onlcr; printf 'one\\ntwo\\n'";
+    let mut plain = run_with(script, false);
+    assert_eq!(plain.until_end(), End::Exited(0));
+    plain.until_text("two");
+    let rows = rows_of(&plain);
+    assert!(rows.iter().any(|r| r == "one"), "{rows:?}");
+    assert!(
+        rows.iter().any(|r| r.contains("  two") && r != "two"),
+        "{rows:?}"
+    );
+
+    let mut fixed = run_with(script, true);
+    assert_eq!(fixed.until_end(), End::Exited(0));
+    fixed.until_text("two");
+    let rows = rows_of(&fixed);
+    assert!(rows.iter().any(|r| r == "one"), "{rows:?}");
+    assert!(rows.iter().any(|r| r == "two"), "{rows:?}");
+}
+
+#[test]
+fn local_echo_shows_what_is_typed_when_the_program_does_not() {
+    let script = "stty -echo; printf 'ready>'; read x; printf '\\nDONE'";
+    let mut shown = run_options(script, false, true);
+    shown.until_text("ready>");
+    // Backspace erases the character before it on the screen too.
+    shown.session.text("ax\x7fbc\r".into());
+    shown.until_text("DONE");
+    assert!(shown.text.contains("ready>abc"), "{}", shown.text);
+    assert!(!shown.text.contains("ax"), "{}", shown.text);
+    assert_eq!(shown.until_end(), End::Exited(0));
+
+    let mut silent = run_options(script, false, false);
+    silent.until_text("ready>");
+    silent.session.text("abc\r".into());
+    silent.until_text("DONE");
+    assert!(!silent.text.contains("abc"), "{}", silent.text);
+    assert_eq!(silent.until_end(), End::Exited(0));
+}
+
+#[test]
+fn enter_sends_the_chosen_line_ending() {
+    let crlf_script = "stty raw -echo; printf 'ready>'; dd bs=3 count=1 2>/dev/null | od -An -tx1";
+    let mut crlf = run_newline(crlf_script, SendNewline::CrLf);
+    crlf.until_text("ready>");
+    crlf.session.text("a\r".into());
+    crlf.until_text("61 0d 0a");
+    assert_eq!(crlf.until_end(), End::Exited(0));
+
+    let cr_script = "stty raw -echo; printf 'ready>'; dd bs=2 count=1 2>/dev/null | od -An -tx1";
+    let mut cr = run_newline(cr_script, SendNewline::Cr);
+    cr.until_text("ready>");
+    cr.session.text("a\r".into());
+    cr.until_text("61 0d");
+    assert_eq!(cr.until_end(), End::Exited(0));
+
+    let lf_script = "stty raw -echo; printf 'ready>'; dd bs=2 count=1 2>/dev/null | od -An -tx1";
+    let mut lf = run_newline(lf_script, SendNewline::Lf);
+    lf.until_text("ready>");
+    lf.session.text("a\r".into());
+    lf.until_text("61 0a");
+    assert_eq!(lf.until_end(), End::Exited(0));
+}
+
+#[test]
+fn carriage_return_line_ends_from_the_device_start_new_lines() {
+    // AUTO is the default and handles a device that ends lines with CR alone.
+    let script = "stty raw -echo; printf 'one\rtwo\r'; sleep 0.05";
+    let mut auto = run_with_options(script, Some(ReceiveNewline::Auto), false, None);
+    auto.until_text("two");
+    let _ = auto.until_end();
+    let rows = rows_of(&auto);
+    assert!(rows.iter().any(|r| r == "one"), "{rows:?}");
+    assert!(rows.iter().any(|r| r == "two"), "{rows:?}");
+}
+
+#[test]
+fn again_with_options_applies_new_echo_and_line_ending_settings() {
+    let mut run = run_with_options(
+        "stty -echo; printf 'first>'; read x; printf '\\nEND1'",
+        Some(ReceiveNewline::Auto),
+        true,
+        Some(SendNewline::CrLf),
+    );
+    run.until_text("first>");
+    run.session.text("hi\r".into());
+    run.until_text("END1");
+    assert!(run.text.contains("first>hi"), "{}", run.text);
+    assert_eq!(run.until_end(), End::Exited(0));
+
+    // Reconnect with local echo off and send_newline = LF.
+    let shell = Shell {
+        args: vec![
+            "-c".into(),
+            "stty raw -echo; printf 'second>'; dd bs=2 count=1 2>/dev/null | od -An -tx1".into(),
+        ],
+        ..Shell::at("/bin/sh")
+    };
+    let wire = spawn_local(&shell, SIZE).unwrap();
+    let (tx, updates) = channel();
+    run.updates = updates;
+    run.session.again_with_options(
+        wire,
+        tty_session::Options {
+            local_echo: false,
+            receive_newline: Some(ReceiveNewline::Auto),
+            send_newline: Some(SendNewline::Lf),
+        },
+        move |u| drop(tx.send(u)),
+    );
+    run.until_text("second>");
+    run.session.text("z\r".into());
+    run.until_text("7a 0a");
+    assert!(!run.text.contains("second>z"), "{}", run.text);
+    assert_eq!(run.until_end(), End::Exited(0));
+}
+
+#[test]
+fn local_echo_handles_tabs_combining_marks_wide_chars_wrap_and_device_output() {
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(32);
+    let (in_tx, _in_rx) = tokio::sync::mpsc::unbounded_channel();
+    let wire = tty_session::Wire {
+        output: out_rx,
+        input: tty_session::WireInput::unbounded(in_tx),
+        process: None,
+        close_guard: None,
+    };
+    let (tx, updates) = channel();
+    let narrow = Size {
+        cols: 12,
+        rows: 8,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let session = Session::start_with_options(
+        wire,
+        narrow,
+        &theme(),
+        1024 * 64,
+        tty_session::Options {
+            local_echo: true,
+            receive_newline: Some(ReceiveNewline::Auto),
+            send_newline: Some(SendNewline::CrLf),
+        },
+        move |u| drop(tx.send(u)),
+    )
+    .unwrap();
+    let mut run = Run {
+        session,
+        updates,
+        text: String::new(),
+        screen: None,
+        ended: None,
+    };
+
+    // Device prints a prompt; excessive backspaces must never erase it.
+    out_tx
+        .blocking_send(tty_session::FromProgram::Output(b"dev> ".to_vec()))
+        .unwrap();
+    run.until_text("dev>");
+
+    // Tab + char, then two backspaces must return cleanly to right after `a`.
+    run.session.text("a\tb\x7f\x7fZ".into());
+    run.until_text("dev> aZ");
+
+    // Erase back to prompt, plus extra backspaces that must stop at `dev> `.
+    run.session.text("\x7f\x7f\x7f\x7f".into());
+    // Combining mark (`e` + combining acute) + `x`, erase `x` then erase accented `e`.
+    run.session.text("e\u{0301}x\x7f\x7f!".into());
+    run.until_text("dev> !");
+
+    // Erase `!`, type two wide CJK chars, erase the second, append `K`.
+    // In `tty_ghostty::Row`, wide glyphs live in `pinned` with spaces under them in `text`.
+    run.session.text("\x7f中文\x7fK".into());
+    run.until_text("dev>   K");
+    let pinned: Vec<(u16, u16, &str)> = run.screen.as_ref().unwrap().rows[0]
+        .pinned
+        .iter()
+        .map(|p| (p.col, p.width, p.text.as_str()))
+        .collect();
+    assert_eq!(pinned, [(5, 2, "中")]);
+
+    // Async RX from the device clears the local-echo line so backspace won't erase the new prompt.
+    out_tx
+        .blocking_send(tty_session::FromProgram::Output(b"\r\nlog\n> ".to_vec()))
+        .unwrap();
+    run.until_text("log");
+    run.session.text("\x7f\x7fok".into());
+    run.until_text("> ok");
+
+    // Soft wrap across 12 columns: `> ok` (4) + `1234567890` (10) wraps onto the next row;
+    // backspacing across the wrap boundary erases cleanly.
+    run.session.text("1234567890\x7f\x7f\x7fQ".into());
+    run.until_text("1234567Q");
+    assert!(!run.text.contains("890"), "{}", run.text);
+}
+
+#[test]
+fn local_echo_backspace_preserves_device_characters_to_the_right() {
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(32);
+    let (in_tx, _in_rx) = tokio::sync::mpsc::unbounded_channel();
+    let wire = tty_session::Wire {
+        output: out_rx,
+        input: tty_session::WireInput::unbounded(in_tx),
+        process: None,
+        close_guard: None,
+    };
+    let (tx, updates) = channel();
+    let session = Session::start_with_options(
+        wire,
+        SIZE,
+        &theme(),
+        1024 * 64,
+        tty_session::Options {
+            local_echo: true,
+            // LF preserves lone CR cursor positioning from device redraws.
+            receive_newline: Some(ReceiveNewline::Lf),
+            send_newline: Some(SendNewline::CrLf),
+        },
+        move |u| drop(tx.send(u)),
+    )
+    .unwrap();
+    let mut run = Run {
+        session,
+        updates,
+        text: String::new(),
+        screen: None,
+        ended: None,
+    };
+
+    out_tx
+        .blocking_send(tty_session::FromProgram::Output(b"abcDEF\r".to_vec()))
+        .unwrap();
+    run.until_text("abcDEF");
+
+    run.session.text("X".into());
+    run.until_text("XbcDEF");
+
+    run.session.text("\x7f".into());
+    run.until_text(" bcDEF");
+    assert_eq!(rows_of(&run)[0], " bcDEF");
+}
+
+#[test]
+fn serial_tx_backpressure_notifies_and_allows_urgent_ctrl_c() {
+    let (_out_tx, out_rx) = tokio::sync::mpsc::channel(32);
+    let (input, mut in_rx) = tty_session::WireInput::bounded(64, 64);
+    let budget = input.tx_budget().unwrap().clone();
+    let wire = tty_session::Wire {
+        output: out_rx,
+        input,
+        process: None,
+        close_guard: None,
+    };
+    let (tx, updates) = channel();
+    let session = Session::start_with_options(
+        wire,
+        SIZE,
+        &theme(),
+        1024 * 64,
+        tty_session::Options {
+            local_echo: true,
+            receive_newline: Some(ReceiveNewline::Auto),
+            send_newline: Some(SendNewline::CrLf),
+        },
+        move |u| drop(tx.send(u)),
+    )
+    .unwrap();
+    let mut run = Run {
+        session,
+        updates,
+        text: String::new(),
+        screen: None,
+        ended: None,
+    };
+
+    // First 60 bytes fit in the 64-byte budget and are echoed locally.
+    run.session.text("A".repeat(60));
+    run.until_text(&"A".repeat(60));
+    assert_eq!(budget.queued(), 60);
+
+    // Next 10 bytes exceed the budget: a Notice is emitted and "REJECTED" is NOT echoed.
+    run.session.text("REJECTED!!".into());
+    let notice = loop {
+        if let Update::Notice(text) = run.next() {
+            break text;
+        }
+    };
+    assert!(notice.contains("buffer is full"), "{notice}");
+    assert!(!run.text.contains("REJECTED"), "{}", run.text);
+
+    // Urgent 1-byte Ctrl+C still fits in the urgent FIFO reserve above the normal limit.
+    run.session.text("\x03".into());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut saw_ctrl_c = false;
+    while Instant::now() < deadline {
+        match in_rx.try_recv() {
+            Ok(chunk) => {
+                if chunk.bytes() == b"\x03" {
+                    saw_ctrl_c = true;
+                    break;
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    assert!(saw_ctrl_c, "urgent Ctrl+C should fit in urgent TX reserve");
+
+    // Draining queued chunks drops their RAII permits and lets normal input resume.
+    while in_rx.try_recv().is_ok() {}
+    assert_eq!(budget.queued(), 0);
+    run.session.text("RESUMED".into());
+    run.until_text("RESUMED");
+}
+
+#[test]
+fn copy_or_paste_still_copies_selection_when_clipboard_exceeds_serial_budget() {
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(32);
+    let (input, _in_rx) =
+        tty_session::WireInput::bounded(tty_session::SERIAL_TX_LIMIT, tty_session::SERIAL_TX_QUEUE);
+    let wire = tty_session::Wire {
+        output: out_rx,
+        input,
+        process: None,
+        close_guard: None,
+    };
+    let (tx, updates) = channel();
+    let session = Session::start_with_options(
+        wire,
+        SIZE,
+        &theme(),
+        1024 * 64,
+        tty_session::Options {
+            local_echo: true,
+            receive_newline: Some(ReceiveNewline::Auto),
+            send_newline: Some(SendNewline::CrLf),
+        },
+        move |u| drop(tx.send(u)),
+    )
+    .unwrap();
+    let mut run = Run {
+        session,
+        updates,
+        text: String::new(),
+        screen: None,
+        ended: None,
+    };
+
+    out_tx
+        .blocking_send(tty_session::FromProgram::Output(b"abcDEF".to_vec()))
+        .unwrap();
+    run.until_text("abcDEF");
+
+    // Select `abcDEF`, then trigger right-click copy-or-paste with an oversized 1 MiB clipboard:
+    // copying the active selection must succeed without being blocked by TX backpressure.
+    run.session
+        .select(Select::Word(tty_session::terminal::Point {
+            col: 1,
+            row: 0,
+        }));
+    run.session.copy_or_paste("A".repeat(1_048_576), true);
+    let copied = loop {
+        match run.next() {
+            Update::Copied(text) => break text,
+            Update::Notice(msg) => panic!("copy should not be blocked by TX notice: {msg}"),
+            _ => {}
+        }
+    };
+    assert_eq!(copied, "abcDEF");
+
+    // Now that the selection is cleared, calling copy-or-paste again tries to paste the oversized
+    // clipboard and reports the TX buffer notice instead of queuing 1 MiB.
+    run.session.copy_or_paste("A".repeat(1_048_576), true);
+    let notice = loop {
+        if let Update::Notice(msg) = run.next() {
+            break msg;
+        }
+    };
+    assert!(notice.contains("buffer is full"), "{notice}");
+
+    // Flooding many oversized copy-or-paste requests must coalesce overflow fallbacks and must
+    // never starve subsequent RX output or session End notifications.
+    for _ in 0..200 {
+        run.session.copy_or_paste("A".repeat(1_048_576), true);
+    }
+    out_tx
+        .blocking_send(tty_session::FromProgram::Output(b"STILL_ALIVE".to_vec()))
+        .unwrap();
+    out_tx
+        .blocking_send(tty_session::FromProgram::Ended(End::Lost("done".into())))
+        .unwrap();
+    run.until_text("STILL_ALIVE");
+    assert_eq!(run.until_end(), End::Lost("done".into()));
+}
+
+#[test]
+fn fairness_delivers_explicit_end_and_sender_drop_under_command_backlog() {
+    for explicit_end in [true, false] {
+        let (out_tx, out_rx) = tokio::sync::mpsc::channel(32);
+        let (input, _in_rx) = tty_session::WireInput::bounded(4096, 512);
+        let budget = input.tx_budget().unwrap().clone();
+        let wire = tty_session::Wire {
+            output: out_rx,
+            input,
+            process: None,
+            close_guard: None,
+        };
+
+        // Hold the worker deterministically on its initial Screen offer so the 256-command
+        // backlog and channel end are both already ready before the worker resumes.
+        let paused = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let release = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let paused_cb = paused.clone();
+        let release_cb = release.clone();
+        let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let armed_cb = armed.clone();
+
+        let (tx, updates) = channel();
+        let session = Session::start_with_options(
+            wire,
+            SIZE,
+            &theme(),
+            1024 * 64,
+            tty_session::Options {
+                local_echo: false,
+                receive_newline: Some(ReceiveNewline::Auto),
+                send_newline: Some(SendNewline::CrLf),
+            },
+            move |u| {
+                let hold = matches!(u, Update::Screen)
+                    && armed_cb.swap(false, std::sync::atomic::Ordering::AcqRel);
+                let _ = tx.send(u);
+                if hold {
+                    paused_cb.wait();
+                    release_cb.wait();
+                }
+            },
+        )
+        .unwrap();
+
+        paused.wait();
+        for _ in 0..256 {
+            session.text("x".into());
+        }
+        if explicit_end {
+            out_tx
+                .blocking_send(tty_session::FromProgram::Ended(End::Lost(
+                    "explicit".into(),
+                )))
+                .unwrap();
+        }
+        drop(out_tx);
+        release.wait();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (ended, queued_at_end) = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match updates.recv_timeout(left) {
+                Ok(Update::Ended(end)) => break (end, budget.queued()),
+                Ok(_) => {}
+                Err(e) => panic!("explicit_end={explicit_end}: timed out waiting for End: {e}"),
+            }
+        };
+        let expected = if explicit_end {
+            End::Lost("explicit".into())
+        } else {
+            End::Lost("Disconnected".into())
+        };
+        assert_eq!(ended, expected);
+        assert!(
+            queued_at_end <= 32,
+            "explicit_end={explicit_end}: expected End before draining all 256 commands, got {queued_at_end} queued"
+        );
+    }
+}
+
+#[test]
+fn copy_or_paste_overflow_preserves_distinct_ordered_selections() {
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(32);
+    let (input, _in_rx) =
+        tty_session::WireInput::bounded(tty_session::SERIAL_TX_LIMIT, tty_session::SERIAL_TX_QUEUE);
+    let wire = tty_session::Wire {
+        output: out_rx,
+        input,
+        process: None,
+        close_guard: None,
+    };
+
+    // Pause the worker on the second Screen offer (right after "alpha beta" renders) so we can
+    // deterministically queue two distinct selections each followed by an oversized copy-or-paste.
+    let paused = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let release = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let paused_cb = paused.clone();
+    let release_cb = release.clone();
+    let screens = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let screens_cb = screens.clone();
+
+    let (tx, updates) = channel();
+    let session = Session::start_with_options(
+        wire,
+        SIZE,
+        &theme(),
+        1024 * 64,
+        tty_session::Options {
+            local_echo: true,
+            receive_newline: Some(ReceiveNewline::Auto),
+            send_newline: Some(SendNewline::CrLf),
+        },
+        move |u| {
+            let hold = matches!(u, Update::Screen)
+                && screens_cb.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 1;
+            let _ = tx.send(u);
+            if hold {
+                paused_cb.wait();
+                release_cb.wait();
+            }
+        },
+    )
+    .unwrap();
+
+    // Consume initial empty screen so the next output triggers the 2nd Screen offer.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if matches!(updates.recv_timeout(left).unwrap(), Update::Screen) {
+            let _ = session.take_screen();
+            break;
+        }
+    }
+
+    out_tx
+        .blocking_send(tty_session::FromProgram::Output(b"alpha beta".to_vec()))
+        .unwrap();
+    paused.wait();
+
+    // Queue two distinct selections, each followed by repeated oversized copy-or-paste requests:
+    // repeated calls on the same selection coalesce, while the distinct second selection still
+    // produces its own Copied update.
+    session.select(Select::Word(tty_session::terminal::Point {
+        col: 1,
+        row: 0,
+    }));
+    session.copy_or_paste("A".repeat(1_048_576), true);
+    session.copy_or_paste("A".repeat(1_048_576), true);
+    session.select(Select::Word(tty_session::terminal::Point {
+        col: 7,
+        row: 0,
+    }));
+    session.copy_or_paste("B".repeat(1_048_576), true);
+    release.wait();
+
+    let mut copied = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while copied.len() < 2 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match updates.recv_timeout(left) {
+            Ok(Update::Copied(text)) => copied.push(text),
+            Ok(Update::Notice(msg)) => {
+                panic!("copy of distinct selections should not emit TX notice: {msg}")
+            }
+            Ok(Update::Screen) => {
+                let _ = session.take_screen();
+            }
+            Ok(_) => {}
+            Err(e) => panic!("timed out waiting for both copies, got {copied:?}: {e}"),
+        }
+    }
+    assert_eq!(copied, vec!["alpha".to_owned(), "beta".to_owned()]);
 }

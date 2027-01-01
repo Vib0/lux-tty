@@ -112,9 +112,15 @@ impl Window {
 
     /// The question before hosts are added, with what does not come along and what they do.
     pub fn import_dialog(&self, found: import::Imported) -> Dialog {
+        let default_serial = tty_core::SerialSettings::default();
         let known = |h: &Host| {
-            let same =
-                |o: &Host| (o.title(), o.target(), &o.folder) == (h.title(), h.target(), &h.folder);
+            let same = |o: &Host| {
+                (o.protocol, o.title(), o.target(), &o.folder)
+                    == (h.protocol, h.title(), h.target(), &h.folder)
+                    && (o.protocol != tty_core::Protocol::Serial
+                        || o.serial.as_ref().unwrap_or(&default_serial)
+                            == h.serial.as_ref().unwrap_or(&default_serial))
+            };
             self.library.hosts().iter().any(same)
         };
         let all = found.hosts.len();

@@ -91,7 +91,7 @@ impl Window {
     /// The tab a host is open in.
     pub fn open_at(&self, host: HostId) -> Option<PaneId> {
         let mut panes = self.panes.iter();
-        let here = |s: &Source| matches!(s, Source::Remote(h) | Source::Desktop(h) if h.id == host);
+        let here = |s: &Source| matches!(s, Source::Remote(h) | Source::Desktop(h) | Source::Serial(h) if h.id == host);
         panes.find(|(_, p)| here(&p.source)).map(|(id, _)| *id)
     }
 
@@ -167,7 +167,9 @@ impl Window {
         }
         Some(match &pane.source {
             Source::Local(shell) => OpenPart::Shell(shell.name.clone()),
-            Source::Remote(host) | Source::Desktop(host) => OpenPart::Host(host.id),
+            Source::Remote(host) | Source::Desktop(host) | Source::Serial(host) => {
+                OpenPart::Host(host.id)
+            }
             Source::Guest(host, guest) => OpenPart::Guest {
                 host: host.id,
                 kind: guest.kind,
@@ -194,6 +196,7 @@ impl Window {
                     Protocol::Ssh => Some(Source::Remote(host)),
                     Protocol::Rdp if host.own_window || !tty_rdp::is_here() => None,
                     Protocol::Vnc | Protocol::Rdp => Some(Source::Desktop(host)),
+                    Protocol::Serial => Some(Source::Serial(host)),
                 };
             }
             OpenPart::Shell(name) => {
@@ -442,6 +445,7 @@ $1 main
         let host = Box::new(s.library.by_title(name).unwrap().clone());
         match host.protocol {
             Protocol::Ssh => Source::Remote(host),
+            Protocol::Serial => Source::Serial(host),
             _ => Source::Desktop(host),
         }
     }

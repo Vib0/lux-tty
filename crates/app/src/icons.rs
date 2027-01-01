@@ -54,6 +54,10 @@ pub static TERMINAL: Icon = icon(
     "terminal",
     r#"<path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M12 19h8" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="m4 17 6-6-6-6" />"#,
 );
+pub static SERIAL: Icon = icon(
+    "usb",
+    r#"<circle stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" cx="10" cy="7" r="1" /><circle stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" cx="4" cy="20" r="1" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M4.7 19.3 19 5" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="m21 3-3 1 2 2Z" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M9.26 7.68 5 12l2 5" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="m10 14 5 2 3.5-3.5" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="m18 12 1-1 1 1-1 1Z" />"#,
+);
 pub static MONITOR: Icon = icon(
     "monitor",
     r#"<rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="14" x="2" y="3" rx="2" /><line stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" x1="8" x2="16" y1="21" y2="21" /><line stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" x1="12" x2="12" y1="17" y2="21" />"#,

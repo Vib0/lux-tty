@@ -1910,6 +1910,416 @@ mod tests {
     use tty_core::NAME;
 
     #[test]
+    fn serial_port_and_speed_each_have_one_field_with_a_list() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.dialog = Some(Dialog::new_host("".into()));
+            if let Some(Dialog::Host(form)) = &mut s.dialog {
+                form.pick_protocol(Protocol::Serial);
+                form.serial_ports = vec![tty_serial::PortInfo {
+                    name: "/dev/ttyUSB0".into(),
+                    description: "FTDI FT232R USB UART".into(),
+                    stable_path: None,
+                }];
+            }
+        });
+        assert!(run.presented("serial-port-trigger").is_some());
+        assert!(run.presented("serial-speed-trigger").is_some());
+
+        run.click("serial-port-trigger");
+        run.frame(0.016);
+        let Some(Dialog::Host(form)) = &run.state.dialog else {
+            panic!("the host form is open");
+        };
+        assert_eq!(form.serial_menu, Some(crate::serial::SerialMenu::Port));
+        run.click("serial-port-option-/dev/ttyUSB0");
+        run.frame(0.016);
+        let Some(Dialog::Host(form)) = &run.state.dialog else {
+            panic!("the host form is open");
+        };
+        assert_eq!(form.serial_port.text, "/dev/ttyUSB0");
+        assert_eq!(form.serial_menu, None);
+
+        run.click("serial-speed-trigger");
+        run.frame(0.016);
+        run.click("serial-speed-option-57600");
+        run.frame(0.016);
+        let Some(Dialog::Host(form)) = &run.state.dialog else {
+            panic!("the host form is open");
+        };
+        assert_eq!(form.serial_speed.text, "57600");
+        assert_eq!(form.serial_menu, None);
+    }
+
+    #[test]
+    fn serial_port_is_required() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.dialog = Some(Dialog::new_host("".into()));
+            if let Some(Dialog::Host(form)) = &mut s.dialog {
+                form.pick_protocol(Protocol::Serial);
+                form.serial_ports = vec![tty_serial::PortInfo {
+                    name: "/dev/ttyUSB0".into(),
+                    description: "FTDI FT232R USB UART".into(),
+                    stable_path: None,
+                }];
+            }
+        });
+        assert!(says(&run, "Serial port *"));
+
+        // Saving without a port keeps the form open and says what is missing.
+        run.update(|s, tx| s.save_host(tx));
+        run.frame(0.016);
+        assert!(matches!(run.state.dialog, Some(Dialog::Host(_))));
+        assert!(says(&run, "Choose a serial port"));
+
+        // The list offers real ports only, with no empty "choose at session start" entry.
+        run.click("serial-port-trigger");
+        run.frame(0.016);
+        assert!(run.presented("serial-port-option-/dev/ttyUSB0").is_some());
+        assert!(run.presented("serial-port-option-").is_none());
+        run.click("serial-port-option-/dev/ttyUSB0");
+        run.frame(0.016);
+
+        // A port makes the host save.
+        run.update(|s, tx| s.save_host(tx));
+        assert!(run.state.dialog.is_none());
+        let saved = run
+            .state
+            .library
+            .by_title("/dev/ttyUSB0")
+            .unwrap_or_else(|| panic!("the serial host was saved"));
+        assert_eq!(saved.protocol, Protocol::Serial);
+        assert_eq!(saved.serial.as_ref().unwrap().port, "/dev/ttyUSB0");
+    }
+
+    #[test]
+    fn a_serial_form_takes_the_keyboard_in_its_port_field() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.library.put(Host {
+                name: "board".into(),
+                protocol: Protocol::Serial,
+                serial: Some(tty_core::SerialSettings {
+                    port: "/dev/ttyUSB0".into(),
+                    ..Default::default()
+                }),
+                ..Host::default()
+            });
+        });
+        let id = run.state.library.by_title("board").unwrap().id;
+        run.update(|s, tx| s.edit_host(id, tx));
+        (0..5).for_each(|_| _ = run.frame(0.016));
+        let typed = run.state.dialog.as_ref().and_then(|dialog| match dialog {
+            Dialog::Host(form) => Some(form.serial_port.text.clone()),
+            _ => None,
+        });
+        assert_eq!(typed.as_deref(), Some("/dev/ttyUSB0"));
+
+        // What is typed goes into the port field without a click.
+        run.key(rune::KeyEvent {
+            key: Key::Text("X".into()),
+            mods: Default::default(),
+        });
+        run.frame(0.016);
+        let Some(Dialog::Host(form)) = &run.state.dialog else {
+            panic!("the host form is open");
+        };
+        assert!(
+            form.serial_port.text.contains('X'),
+            "{}",
+            form.serial_port.text
+        );
+    }
+
+    #[test]
+    fn a_serial_port_pick_takes_the_keyboard_in_its_port_field() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            let host = Host {
+                name: "board".into(),
+                protocol: Protocol::Serial,
+                ..Host::default()
+            };
+            let pick = crate::serial::SerialPick::new(crate::layout::PaneId(1), host);
+            s.dialog = Some(Dialog::SerialPick(Box::new(pick)));
+        });
+        run.update(|s, tx| s.focus_dialog(tx));
+        (0..5).for_each(|_| _ = run.frame(0.016));
+        run.key(rune::KeyEvent {
+            key: Key::Text("COM7".into()),
+            mods: Default::default(),
+        });
+        run.frame(0.016);
+        let Some(Dialog::SerialPick(pick)) = &run.state.dialog else {
+            panic!("the port pick is open");
+        };
+        assert_eq!(pick.port.text, "COM7");
+    }
+
+    #[test]
+    fn a_serial_tab_does_not_show_the_usage_bar() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let run = window(&threads, |s| {
+            hosts(s);
+            let host = Host {
+                name: "board".into(),
+                protocol: Protocol::Serial,
+                serial: Some(tty_core::SerialSettings {
+                    port: "/dev/ttyUSB0".into(),
+                    ..Default::default()
+                }),
+                ..Host::default()
+            };
+            let pane = s.add_pane(Source::Serial(Box::new(host)));
+            let tab = s.new_tab(Layout::Pane(pane), pane);
+            s.tabs.push(tab);
+            s.active = 0;
+            s.settings.show_usage = true;
+        });
+        assert!(run.presented("usage").is_none());
+    }
+
+    #[test]
+    fn serial_newline_settings_default_to_auto_and_crlf() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.dialog = Some(Dialog::new_host("".into()));
+            if let Some(Dialog::Host(form)) = &mut s.dialog {
+                form.pick_protocol(Protocol::Serial);
+            }
+        });
+        let serial = |run: &Runtime<Window>| {
+            let Some(Dialog::Host(form)) = &run.state.dialog else {
+                panic!("the host form is open");
+            };
+            form.host.serial.clone().unwrap_or_default()
+        };
+        assert_eq!(serial(&run).receive_newline, tty_core::ReceiveNewline::Auto);
+        assert_eq!(serial(&run).send_newline, tty_core::SendNewline::CrLf);
+        assert!(run.presented("serial-receive-newline-trigger").is_some());
+        assert!(run.presented("serial-send-newline-trigger").is_some());
+
+        run.click("serial-receive-newline-trigger");
+        run.frame(0.016);
+        run.click("serial-receive-newline-option-LF");
+        run.frame(0.016);
+        assert_eq!(serial(&run).receive_newline, tty_core::ReceiveNewline::Lf);
+
+        run.click("serial-send-newline-trigger");
+        run.frame(0.016);
+        run.click("serial-send-newline-option-CR");
+        run.frame(0.016);
+        assert_eq!(serial(&run).send_newline, tty_core::SendNewline::Cr);
+    }
+
+    #[test]
+    fn resizing_a_serial_pane_while_picking_a_port_does_not_queue_another_picker() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            let host = Host {
+                name: "legacy".into(),
+                protocol: Protocol::Serial,
+                serial: Some(tty_core::SerialSettings::default()),
+                ..Host::default()
+            };
+            let pane = s.add_pane(Source::Serial(Box::new(host)));
+            let tab = s.new_tab(Layout::Pane(pane), pane);
+            s.tabs.push(tab);
+            s.active = 0;
+        });
+        assert!(matches!(run.state.dialog, Some(Dialog::SerialPick(_))));
+        assert!(run.state.later.is_empty());
+
+        // Resizing the pane while the picker is up must not trigger start() again.
+        let id = run.state.focused().unwrap();
+        run.update(move |s, tx| s.fit(id, 900.0, 500.0, tx));
+        run.frame(0.016);
+        assert!(matches!(run.state.dialog, Some(Dialog::SerialPick(_))));
+        assert!(run.state.later.is_empty());
+
+        // Dropping the pane while its picker is open dismisses the orphaned picker too.
+        run.update(move |s, tx| s.drop_pane(id, tx));
+        run.frame(0.016);
+        assert!(run.state.dialog.is_none());
+    }
+
+    #[test]
+    fn empty_serial_port_list_keeps_dropdown_disabled() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.dialog = Some(Dialog::new_host("".into()));
+            if let Some(Dialog::Host(form)) = &mut s.dialog {
+                form.pick_protocol(Protocol::Serial);
+                form.serial_ports.clear();
+            }
+        });
+        run.click("serial-port-trigger");
+        run.frame(0.016);
+        let Some(Dialog::Host(form)) = &run.state.dialog else {
+            panic!("the host form is open");
+        };
+        assert_eq!(form.serial_menu, None);
+    }
+
+    #[test]
+    fn serial_hosts_keep_serial_source_and_skip_batch_identity() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            s.library.put(Host {
+                name: "uart-a".into(),
+                folder: "Boards".into(),
+                protocol: Protocol::Serial,
+                serial: Some(tty_core::SerialSettings {
+                    port: "/dev/ttyUSB0".into(),
+                    ..Default::default()
+                }),
+                ..Host::default()
+            });
+            s.library.put(Host {
+                name: "uart-b".into(),
+                folder: "Boards".into(),
+                protocol: Protocol::Serial,
+                serial: Some(tty_core::SerialSettings {
+                    port: "/dev/ttyUSB1".into(),
+                    ..Default::default()
+                }),
+                ..Host::default()
+            });
+        });
+        let a = run.state.library.by_title("uart-a").unwrap().id;
+        assert!(matches!(
+            run.state.source_of(&Selected::Host(a)),
+            Ok(Source::Serial(_))
+        ));
+
+        // A folder holding only serial hosts does not offer "Identity…" in its context menu.
+        run.update(|s, _| {
+            s.sidebar.picks.only(Selected::Folder("Boards".into()));
+            s.open_menu(
+                crate::menus::About::Folder("Boards".into()),
+                rune::PointerPress { x: 40.0, y: 40.0 },
+            );
+        });
+        run.frame(0.016);
+        assert!(!says(&run, "Identity…"));
+    }
+
+    #[test]
+    fn retrying_a_serial_pane_picks_up_saved_host_edits() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+            let id = s.library.put(Host {
+                name: "board".into(),
+                protocol: Protocol::Serial,
+                serial: Some(tty_core::SerialSettings {
+                    port: "/no/such/old-port".into(),
+                    speed: 9600,
+                    ..Default::default()
+                }),
+                ..Host::default()
+            });
+            let host = s.library.host(id).unwrap().clone();
+            let pane = s.add_pane(Source::Serial(Box::new(host)));
+            let tab = s.new_tab(Layout::Pane(pane), pane);
+            s.tabs.push(tab);
+            s.active = 0;
+        });
+        let pane_id = run.state.focused().unwrap();
+        let host_id = run.state.library.by_title("board").unwrap().id;
+        run.update(move |s, tx| {
+            let mut updated = s.library.host(host_id).unwrap().clone();
+            updated.serial = Some(tty_core::SerialSettings {
+                port: "/no/such/new-port".into(),
+                speed: 115200,
+                ..Default::default()
+            });
+            s.library.put(updated);
+            s.start(pane_id, tx);
+        });
+        let Source::Serial(host) = &run.state.panes[&pane_id].source else {
+            panic!("serial pane");
+        };
+        let serial = host.serial.as_ref().unwrap();
+        assert_eq!(serial.port, "/no/such/new-port");
+        assert_eq!(serial.speed, 115200);
+    }
+
+    #[test]
+    fn serial_port_refresh_runs_in_background_without_blocking_ui() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |s| {
+            hosts(s);
+        });
+        let make_host = |name: &str, sysfs_only: bool| Host {
+            name: name.into(),
+            protocol: Protocol::Serial,
+            serial: Some(tty_core::SerialSettings {
+                port: "/dev/ttyUSB0".into(),
+                sysfs_only,
+                ..Default::default()
+            }),
+            ..Host::default()
+        };
+        run.update(move |s, tx| s.show(Dialog::for_host(make_host("board-a", false)), tx));
+        let first_req = {
+            let Some(Dialog::Host(form)) = &run.state.dialog else {
+                panic!("host form should be open");
+            };
+            assert!(form.serial_ports_loading);
+            assert!(form.serial_ports_req > 0);
+            form.serial_ports_req
+        };
+
+        // Close dialog A and immediately open a fresh dialog B (with different sysfs_only):
+        // window-wide monotonic request tokens ensure dialog A's late result cannot match B.
+        run.update(move |s, tx| {
+            s.close_dialog(tx);
+            s.show(Dialog::for_host(make_host("board-b", true)), tx);
+        });
+        let second_req = {
+            let Some(Dialog::Host(form)) = &run.state.dialog else {
+                panic!("second host form should be open");
+            };
+            assert!(form.serial_ports_req > first_req);
+            form.serial_ports_req
+        };
+        // Trigger another refresh on B so `second_req` becomes stale too.
+        run.update(|s, _| s.refresh_host_serial_ports());
+        {
+            let Some(Dialog::Host(form)) = &run.state.dialog else {
+                panic!("second host form should stay open");
+            };
+            assert!(form.serial_ports_req > second_req);
+        }
+        let started = std::time::Instant::now();
+        loop {
+            run.frame(0.016);
+            let Some(Dialog::Host(form)) = &run.state.dialog else {
+                panic!("second host form should stay open");
+            };
+            if !form.serial_ports_loading {
+                assert!(form.serial_ports_error.is_none());
+                break;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(2),
+                "background serial port scan did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
     fn the_pointer_stays_right_when_the_window_changes_its_size() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         let size = (1180.0, 760.0);
