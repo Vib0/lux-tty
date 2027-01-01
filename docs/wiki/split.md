@@ -6,7 +6,7 @@
 - Drop a pane on the tab bar to give it its own tab. Drag tabs to reorder them.
 - Escape cancels a drag.
 - A tab with several sessions shows their number.
-- Right click a tab for "Split right with current tab", "Split down with current tab", "Duplicate tab", "Untile" and "Close tab". The split items put it beside or below the shown tab, each taking half the width or height. A tab with several sessions is not copied, but "Untile" gives each session its own tab.
+- Right click a tab for "Split right with current tab", "Split down with current tab", "Duplicate tab", "Duplicate tab in same folder", "Untile" and "Close tab". The split items put it beside or below the shown tab, each taking half the width or height. A tab with several sessions is not copied, but "Untile" gives each session its own tab. "Duplicate tab in same folder" is for SSH hosts, containers and local terminals, and is grayed out while the folder is not known. It does not run the startup command.
 
 ## Several side by side
 

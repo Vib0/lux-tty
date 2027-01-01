@@ -65,7 +65,7 @@ Get-Content -LiteralPath $log</code></pre>
 <p><strong>The server refuses my keys.</strong> At most five are offered. Set the key file in the host's settings.</p>
 <p><strong>An old switch or appliance does not connect.</strong> Turn on "Allow outdated encryption" under "More…" for that host.</p>
 <p><strong>I forgot the master password.</strong> It can't be recovered. "Forgotten?" starts an empty safe.</p>
-<p><strong>"No monitoring: too many sessions on this connection."</strong> The server limits what runs over one connection (<code>MaxSessions</code> in <code>sshd_config</code>, 10 by default). Lux tries again every minute.</p>
+<p><strong>"No monitoring: too many sessions on this connection."</strong> The server limits what runs over one connection (<code>MaxSessions</code> in <code>sshd_config</code>, 10 by default). Lux tries again every 15 seconds.</p>
 <p><strong>The file list does not follow <code>cd</code>.</strong> Check "Files follow terminal folder" in Settings. It does not work inside <code>tmux</code> or <code>screen</code>. After <code>sudo -i</code>, open the files with sudo.</p>
 <p><strong>No containers under my host.</strong> Your user needs the right to run <code>pvesh</code>, <code>podman ps</code> or <code>docker ps</code>. For <a href="containers.html#containers-of-root">containers of root</a>, open the files as root.</p>
 <p><strong>An X11 program does not open.</strong> The server needs <code>xauth</code> and <code>X11Forwarding yes</code>, and "X11 forwarding" must be on for the host. Reconnect after changing it. On a Linux desktop with Wayland, the package <code>xwayland</code> must be installed. <a href="x11.html">More about Linux</a>.</p>

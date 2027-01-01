@@ -13,6 +13,7 @@ use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
 use tokio::runtime::Handle;
 use tokio::time::timeout;
 
+use crate::room::Yields;
 use crate::{Connection, Error, RemotePath};
 
 /// Only the end of a longer complaint is kept.
@@ -57,7 +58,7 @@ impl Talk {
         SystemRandom::new()
             .fill(&mut random)
             .map_err(|_| Error::Files(t("There is no randomness").into()))?;
-        let channel = connection.channel().await?;
+        let channel = connection.channel(Yields::All).await?;
         channel.exec(true, format!("{before} /bin/sh")).await?;
         let (from, to) = channel.split();
         let talk = Talk {

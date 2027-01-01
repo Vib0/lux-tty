@@ -4,18 +4,29 @@ use std::path::PathBuf;
 
 /// The folder of the program in front in the terminal of `shell`, which is the shell itself while
 /// it waits for a command. `None` where the system does not say, as for programs of other users
-/// and on Windows.
+/// and on Windows, and in tmux and the like: the shells in there are not below it.
 #[cfg(target_os = "linux")]
 pub fn folder_of(shell: u32) -> Option<PathBuf> {
     let folder = |program: u32| std::fs::read_link(format!("/proc/{program}/cwd"));
     let stat = std::fs::read(format!("/proc/{shell}/stat")).ok()?;
     let front = in_front(&String::from_utf8_lossy(&stat));
+    let name = front.and_then(|front| std::fs::read(format!("/proc/{front}/comm")).ok());
+    if name.is_some_and(|name| holds_shells(&name)) {
+        return None;
+    }
     match front.map(folder) {
         // The one in front can have ended just now.
         Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => None,
         Some(Ok(found)) => Some(found),
         _ => folder(shell).ok(),
     }
+}
+
+/// Whether a program of that name shows shells that it did not start itself.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn holds_shells(name: &[u8]) -> bool {
+    let names: [&[u8]; 4] = [b"tmux", b"screen", b"zellij", b"herdr"];
+    names.iter().any(|n| name.starts_with(n))
 }
 
 /// The program in front, from what `/proc/…/stat` says of one in the same terminal.
@@ -60,7 +71,14 @@ pub fn folder_of(shell: u32) -> Option<PathBuf> {
     // SAFETY: this struct belongs to this flavor.
     let known: Option<libc::proc_bsdinfo> = unsafe { ask(shell, libc::PROC_PIDTBSDINFO) };
     let front = known.map(|k| k.e_tpgid).filter(|front| *front != 0);
-    folder(front.unwrap_or(shell))
+    let front = front.unwrap_or(shell);
+    // SAFETY: as above.
+    let known: Option<libc::proc_bsdinfo> = unsafe { ask(front, libc::PROC_PIDTBSDINFO) };
+    let name = known.map(|k| k.pbi_comm.map(|c| c as u8));
+    if name.is_some_and(|name| holds_shells(&name)) {
+        return None;
+    }
+    folder(front)
 }
 
 #[cfg(windows)]

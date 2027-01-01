@@ -25,6 +25,7 @@ use crate::files::Files;
 use crate::forward::{Remote, Remotes};
 use crate::known_hosts::{Records, Verdict, learn};
 use crate::place::{Finder, Terminal};
+use crate::room::{Room, Yields};
 use crate::sftp::Sftp;
 use crate::way::{ShellWay, Way};
 use crate::x11::{Display, Gate, PROTOCOL};
@@ -230,12 +231,13 @@ impl client::Handler for Client {
 /// A server someone is signed in to. The connection closes when the last user of it is dropped.
 pub struct Connection {
     /// The server's own, after those of the hosts it is reached through.
-    handles: Vec<Handle<Client>>,
+    handles: Vec<Arc<Handle<Client>>>,
     notes: Shared,
     user: String,
     terminals: Mutex<Terminals>,
     turn: tokio::sync::Mutex<()>,
     gate: Option<Gate>,
+    pub(crate) room: Room,
 }
 
 /// A stream to a port, through a connection that lasts as long as it does.
@@ -296,6 +298,7 @@ impl Connection {
             terminals: Mutex::default(),
             turn: Default::default(),
             gate: display.and_then(Gate::new),
+            room: Room::default(),
         };
         for (at, host) in route.iter().enumerate() {
             let last = at + 1 == route.len();
@@ -375,7 +378,7 @@ impl Connection {
             }
             (handle, shared) = greet().await?;
         }
-        self.handles.push(handle);
+        self.handles.push(Arc::new(handle));
         self.notes = shared;
         self.user = user;
         Ok(())
@@ -456,7 +459,7 @@ impl Connection {
         Ok((handle, shared))
     }
 
-    fn server(&self) -> &Handle<Client> {
+    pub(crate) fn server(&self) -> &Arc<Handle<Client>> {
         self.handles
             .last()
             .expect("open() never returns an empty route")
@@ -482,7 +485,7 @@ impl Connection {
         command: Option<&str>,
         size: Size,
     ) -> Result<(Wire, u64), Error> {
-        let mut channel = self.server().channel_open_session().await?;
+        let mut channel = self.channel(Yields::All).await?;
         let (cols, rows, width, height) = pixels(size);
         let modes = [(Pty::IUTF8, 1)];
         channel
@@ -636,7 +639,7 @@ impl Connection {
     /// The same in a container, with a command that runs another one inside it.
     pub async fn script_in(&self, inside: &str, script: &str) -> Result<String, Error> {
         let work = async {
-            let mut channel = self.channel().await?;
+            let mut channel = self.channel(Yields::Shells).await?;
             let out = said(&mut channel, inside, script).await;
             let _ = channel.close().await;
             out
@@ -656,7 +659,7 @@ impl Connection {
     ) -> Result<String, Error> {
         let connection = self.clone();
         let work = tokio::spawn(async move {
-            let mut channel = connection.channel().await?;
+            let mut channel = connection.spare_channel().await?;
             let out = timeout(time, said(&mut channel, &inside, script)).await;
             let _ = channel.close().await;
             out.map_err(|_| slow_answer())?
@@ -665,10 +668,6 @@ impl Connection {
             Ok(done) => done.map_err(|_| Error::Cancelled)?,
             Err(_) => Err(slow_answer()),
         }
-    }
-
-    pub(crate) async fn channel(&self) -> Result<Channel<Msg>, Error> {
-        Ok(self.server().channel_open_session().await?)
     }
 
     /// A way through this server to a port of it, or of another computer that it reaches.
@@ -734,18 +733,11 @@ impl Connection {
         Ok(server.cancel_tcpip_forward(LISTEN, port.into()).await?)
     }
 
-    /// Opens the server's files.
-    pub async fn files(self: &Arc<Self>) -> Result<Files, Error> {
-        let channel = self.channel().await?;
-        channel.request_subsystem(true, "sftp").await?;
-        self.sftp(channel).await
-    }
-
     /// Opens the files of a container, with a command that runs another one inside it.
     pub async fn files_in(self: &Arc<Self>, inside: &str) -> Result<Files, Error> {
         let shell = ShellWay::new(self.clone(), inside);
         let home = shell.home().await?;
-        Ok(Files::new(self.clone(), Way::Shell(shell), home))
+        Ok(Files::new(self.clone(), Arc::new(Way::Shell(shell)), home))
     }
 
     /// Opens the server's files as root, through sudo.
@@ -756,7 +748,7 @@ impl Connection {
         self: &Arc<Self>,
         password: Option<Zeroizing<String>>,
     ) -> Result<Files, Error> {
-        let mut channel = self.channel().await?;
+        let mut channel = self.channel(Yields::All).await?;
         let how = if password.is_some() { "-S -p ''" } else { "-n" };
         let command = format!("LC_ALL=C sudo {how} -- {}", sh(&root::script()));
         channel.exec(true, sh(&command)).await?;
@@ -787,7 +779,7 @@ impl Connection {
         if out.ends_with(READY) {
             let (stream, looks) = root::split(channel);
             let (sftp, home) = Sftp::new(stream).await?;
-            let way = Way::Sftp(sftp.with(looks));
+            let way = Arc::new(Way::Sftp(sftp.with(looks)));
             return Ok(Files::new(self.clone(), way, home));
         }
         let _ = channel.close().await;
@@ -805,9 +797,9 @@ impl Connection {
         }))
     }
 
-    async fn sftp(self: &Arc<Self>, channel: Channel<Msg>) -> Result<Files, Error> {
+    pub(crate) async fn sftp(self: &Arc<Self>, channel: Channel<Msg>) -> Result<Files, Error> {
         let (sftp, home) = Sftp::new(channel.into_stream()).await?;
-        Ok(Files::new(self.clone(), Way::Sftp(sftp), home))
+        Ok(Files::new(self.clone(), Arc::new(Way::Sftp(sftp)), home))
     }
 }
 

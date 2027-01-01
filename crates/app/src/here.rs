@@ -6,6 +6,7 @@
 //! Linux distributions set, or the prompt of PowerShell and Command Prompt. What names another
 //! computer is left out, and so is a folder that is not here.
 
+use std::future::Future;
 use std::time::Duration;
 use tty_lang::t;
 
@@ -55,21 +56,19 @@ impl Pane {
             )
         }
     }
-}
 
-impl Window {
-    /// Opens the files for a shell on this computer.
-    pub fn open_here(&mut self, id: PaneId, there: Option<RemotePath>) {
-        let Some(pane) = self.panes.get(&id) else {
-            return;
-        };
-        let Source::Local(shell) = &pane.source else {
-            return;
+    /// The files of a shell on this computer, and the folder to begin in: `there`, or else the one
+    /// its shell is in, if there is such a folder.
+    pub fn files_here(
+        &self,
+        there: Option<RemotePath>,
+    ) -> Option<impl Future<Output = (Files, Option<RemotePath>)> + Send + 'static> {
+        let Source::Local(shell) = &self.source else {
+            return None;
         };
         let linux = shell.linux().map(str::to_owned);
-        let start = pane.start_count();
-        let (find, process, directory) = (pane.finds(), pane.place.process, pane.directory.clone());
-        let work = async move {
+        let (find, process, directory) = (self.finds(), self.place.process, self.directory.clone());
+        Some(async move {
             let files = match &linux {
                 None => Files::local(),
                 Some(name) => {
@@ -93,6 +92,19 @@ impl Window {
                 None => None,
             };
             (files, there)
+        })
+    }
+}
+
+impl Window {
+    /// Opens the files for a shell on this computer.
+    pub fn open_here(&mut self, id: PaneId, there: Option<RemotePath>) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let start = pane.start_count();
+        let Some(work) = pane.files_here(there) else {
+            return;
         };
         self.link.run(work, move |s, (files, there), _| {
             if s.panes.get(&id).is_some_and(|p| p.start_count() == start) {
@@ -485,6 +497,70 @@ mod shell {
         // The next one begins with the hosts again.
         desk.click("show-Hosts", false);
         assert!(desk.run.state.shown_files().is_none());
+    }
+
+    #[test]
+    fn a_copy_of_a_tab_begins_in_its_folder() {
+        let mut desk = desk();
+        let dir = desk
+            .dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("with space; ä");
+        fs::create_dir(&dir).unwrap();
+        let tab = desk.run.state.tabs[0].id;
+        let found = |s: &Window| s.menu.as_ref().and_then(|m| m.found.clone());
+        desk.line(&format!("cd '{}'", dir.display()));
+        desk.wait(300);
+        desk.click(&crate::view::tab_key(tab), true);
+        desk.until("the folder", |s, _| found(s).is_some());
+        desk.wait(50);
+        desk.click("duplicate-tab-in-folder", false);
+        let copy = desk.run.state.focused().unwrap();
+        assert_ne!(copy, desk.id);
+        let process = |s: &Window| s.panes[&copy].place.process;
+        desk.until("the copy", |s, _| process(s).is_some());
+        let shell = process(&desk.run.state).unwrap();
+        assert_eq!(tty_session::folder_of(shell), Some(dir.clone()));
+        // It is the same shell in the list, so nothing else about it changes.
+        let source = |id| desk.run.state.panes[&id].source.clone();
+        assert!(source(copy) == source(desk.id));
+
+        // One that is gone can't be picked.
+        fs::remove_dir(&dir).unwrap();
+        desk.click(&crate::view::tab_key(tab), true);
+        desk.wait(500);
+        assert_eq!(found(&desk.run.state), None);
+        assert!(desk.says("Duplicate tab in same folder"));
+        desk.click("duplicate-tab-in-folder", false);
+        assert_eq!(desk.run.state.tabs.len(), 2);
+    }
+
+    /// Its shells are not below the one it was started in.
+    #[test]
+    fn the_folder_in_tmux_is_not_known() {
+        if std::process::Command::new("tmux")
+            .arg("-V")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipped: no tmux");
+            return;
+        }
+        let mut desk = desk();
+        let process = desk.run.state.panes[&desk.id].place.process.unwrap();
+        assert!(tty_session::folder_of(process).is_some());
+        let socket = desk.dir.path().join("tmux");
+        let tmux = format!("tmux -f /dev/null -S {}", socket.display());
+        desk.line(&format!("{tmux} new-session 'cd /usr; exec sh'"));
+        desk.until("tmux", |_, _| tty_session::folder_of(process).is_none());
+        let run = format!("{tmux} kill-server");
+        let ended = std::process::Command::new("sh").args(["-c", &run]).status();
+        assert!(ended.unwrap().success());
+        desk.until("the shell", |_, _| {
+            tty_session::folder_of(process).is_some()
+        });
     }
 
     /// Made-up drives. Nothing in the test could delete them, as no files are open.
