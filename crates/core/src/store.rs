@@ -53,6 +53,8 @@ pub struct Paths {
     pub reopen: PathBuf,
     /// How large the window was.
     pub window: PathBuf,
+    /// The version whose "What's new" was put away.
+    pub news: PathBuf,
     /// Encrypted, and only `tty-safe` reads it.
     pub safe: PathBuf,
     /// What opens the safe by itself, encrypted by Windows. Only `tty-safe` reads it.
@@ -105,6 +107,7 @@ impl Paths {
             open: dir.join("open.toml"),
             reopen: dir.join("reopen.toml"),
             window: dir.join("window.toml"),
+            news: dir.join("news"),
             safe: dir.join("passwords.safe"),
             safe_key: dir.join("safe.key"),
             login: dir.join("github.login"),
