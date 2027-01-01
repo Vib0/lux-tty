@@ -40,7 +40,7 @@ Paths are under `crates/`.
 | A right-click menu | `app/src/menus.rs` |
 | The host list | `app/src/sidebar.rs` |
 | The file browser | `app/src/files.rs`, `app/src/here.rs` (local terminals), `ssh/src/files.rs` (what the server is asked) |
-| The editor | `app/src/editor.rs`, `app/src/vim.rs`, `app/src/nano.rs` |
+| The editor | `app/src/editor.rs`, `app/src/vim.rs`, `app/src/nano.rs`, `app/src/outside.rs` (files open in another program) |
 | A terminal pane: header, keys, mouse | `app/src/pane.rs`, `app/src/term.rs` |
 | Colours, type and sizes | `app/src/look.rs`; built-in themes in `core/src/theme.rs` |
 | Importing hosts | `core/src/import/`, `app/src/imports.rs` |

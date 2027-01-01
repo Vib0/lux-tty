@@ -518,6 +518,8 @@ pub struct Window {
     pub lowered: f32,
     /// What files were like before the editor saved them.
     pub versions: Versions,
+    /// The copies of files that are open in another program, while there are any.
+    pub copies: std::sync::Weak<crate::outside::Folder>,
     pub dark: bool,
     pub themes: Themes,
     pub background: Background,
@@ -589,6 +591,7 @@ impl Window {
             settings: Settings::default(),
             lowered: 0.0,
             versions: Versions::default(),
+            copies: Default::default(),
             dark: true,
             themes: Themes::default(),
             background: Background::default(),
@@ -1000,6 +1003,13 @@ impl Window {
 
     /// Shows new panes in a tab after the current one.
     pub fn add_tab(&mut self, layout: Layout, focus: PaneId, tx: &mut Tx) {
+        let at = self.insert_tab(layout, focus);
+        self.show_tab(at, tx);
+        self.remember_tabs();
+    }
+
+    /// Adds a tab and leaves the one in use in front. Returns where it is.
+    pub fn insert_tab(&mut self, layout: Layout, focus: PaneId) -> usize {
         let tab = self.new_tab(layout, focus);
         // After the server in use, not between it and its files.
         let is_file = self.panes.get(&focus).is_some_and(|p| p.editor.is_some());
@@ -1009,8 +1019,7 @@ impl Window {
         });
         let at = after.and_then(|id| self.tab_at(id)).map_or(0, |at| at + 1);
         self.tabs.insert(at, tab);
-        self.show_tab(at, tx);
-        self.remember_tabs();
+        at
     }
 
     /// A pane that shows a made-up screen.

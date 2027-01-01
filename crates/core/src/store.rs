@@ -63,6 +63,8 @@ pub struct Paths {
     pub themes: PathBuf,
     /// Where the X server that comes with the app is unpacked. Nothing in it is worth keeping.
     pub x11: PathBuf,
+    /// Copies of files that are open in another program, for as long as they are.
+    pub edits: PathBuf,
 }
 
 impl Paths {
@@ -88,6 +90,7 @@ impl Paths {
         // Programs don't belong in a folder that companies copy from PC to PC.
         if let Some(dirs) = directories::ProjectDirs::from("", "", NAME) {
             paths.x11 = dirs.cache_dir().join("x11");
+            paths.edits = dirs.cache_dir().join("edits");
             // Apart from the safe, so a copy of the one folder does not have both.
             paths.safe_key = dirs.data_local_dir().join("safe.key");
         }
@@ -107,6 +110,7 @@ impl Paths {
             login: dir.join("github.login"),
             themes: dir.join("themes"),
             x11: dir.join("x11"),
+            edits: dir.join("edits"),
         }
     }
 }

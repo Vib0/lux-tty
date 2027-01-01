@@ -1072,6 +1072,125 @@ mod tests {
     }
 
     #[test]
+    fn a_save_in_another_program_goes_to_the_server() {
+        let Some(mut desk) = desk("1") else { return };
+        let (id, at) = (desk.id, desk.dir.path().to_owned());
+        desk.run.state.paths = Some(tty_core::Paths::in_dir(&at.join("lux")));
+        // Writes down what it is to open.
+        let program = at.join("my editor");
+        let script = format!("#!/bin/sh\nprintf %s \"$1\" > {}/asked\n", at.display());
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        desk.run.state.settings.external_editor = program.display().to_string();
+        let password = desk.password.clone();
+        desk.has(&password);
+        desk.sudo();
+        desk.until("root's files", |s, id| root(s, id) == Some(true));
+
+        // A name that a shell would take apart.
+        let there = at.join("-a $(id) b.conf");
+        fs::write(&there, "old\r\n").unwrap();
+        fs::set_permissions(&there, fs::Permissions::from_mode(0o600)).unwrap();
+        let path = RemotePath::absolute(there.to_str().unwrap()).unwrap();
+        let files = desk.run.state.panes[&id].files.as_ref().unwrap();
+        let files = files.root_files().unwrap();
+        let open = |desk: &Desk, path: &RemotePath, files: &Arc<tty_ssh::Files>| {
+            let (path, files) = (path.clone(), files.clone());
+            let app = desk.run.state.link.app.clone();
+            app.update(move |s, tx| s.open_file(id, files, path, true, tx));
+        };
+        let editors = |s: &Window| {
+            let all = s.panes.iter().filter(|(_, p)| p.editor.is_some());
+            all.map(|(id, _)| *id).collect::<Vec<_>>()
+        };
+        let asked =
+            |_: &Window, _| fs::read_to_string(at.join("asked")).is_ok_and(|a| !a.is_empty());
+        open(&desk, &path, &files);
+        desk.until("the program", asked);
+        let copy = PathBuf::from(fs::read_to_string(at.join("asked")).unwrap());
+        assert_eq!(copy.file_name(), there.file_name());
+        assert_eq!(fs::read(&copy).unwrap(), b"old\r\n");
+        assert_eq!(desk.run.state.focused(), Some(id), "the terminal stays");
+        let editor = editors(&desk.run.state)[0];
+
+        fs::write(&copy, "new\r\n").unwrap();
+        // Closing it right away would lose that.
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        desk.until("the upload", |_, _| {
+            fs::read(&there).is_ok_and(|now| now == b"new\r\n")
+        });
+        desk.until("a saved file", |s, _| !s.panes[&editor].is_unsaved());
+        assert_eq!(
+            fs::metadata(&there).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // A second time it is the same copy.
+        fs::remove_file(at.join("asked")).unwrap();
+        open(&desk, &path, &files);
+        desk.until("the program again", asked);
+        assert_eq!(
+            fs::read_to_string(at.join("asked")).unwrap(),
+            copy.to_str().unwrap()
+        );
+        assert_eq!(editors(&desk.run.state), [editor]);
+
+        // Someone else changes it. Saves ask once, and nothing is lost until the answer.
+        desk.wait(500);
+        fs::write(&there, "somebody else's\n").unwrap();
+        for text in ["mine\n", "mine again\n"] {
+            fs::write(&copy, text).unwrap();
+            desk.wait(2000);
+            assert_eq!(fs::read(&there).unwrap(), b"somebody else's\n");
+        }
+        assert!(desk.run.state.dialog.is_some() && desk.run.state.later.is_empty());
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        desk.run.update(|s, tx| s.answer_sure(tx));
+        desk.until("the upload over it", |_, _| {
+            fs::read(&there).is_ok_and(|now| now == b"mine again\n")
+        });
+        desk.until("a saved file", |s, _| !s.panes[&editor].is_unsaved());
+
+        // What is no text is not uploaded, and counts as not saved.
+        fs::write(&copy, [0xff, 0xfe, 0]).unwrap();
+        desk.until("the refusal", |s, _| s.dialog.is_some());
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        assert_eq!(fs::read(&there).unwrap(), b"mine again\n");
+        desk.run.update(|s, tx| s.close_dialog(tx));
+        fs::write(&copy, "text\n").unwrap();
+        desk.until("the last upload", |s, _| {
+            let same = fs::read(&there).is_ok_and(|now| now == b"text\n");
+            same && !s.panes[&editor].is_unsaved()
+        });
+
+        desk.run.update(|s, tx| s.close_pane(editor, tx));
+        desk.wait(100);
+        assert!(editors(&desk.run.state).is_empty());
+        assert_eq!(fs::read_dir(at.join("lux/edits")).unwrap().count(), 0);
+
+        // A file of this computer needs no copy.
+        fs::remove_file(at.join("asked")).unwrap();
+        open(&desk, &path, &Arc::new(tty_ssh::Files::local()));
+        desk.until("the local file", asked);
+        assert_eq!(
+            fs::read_to_string(at.join("asked")).unwrap(),
+            there.to_str().unwrap()
+        );
+        assert!(editors(&desk.run.state).is_empty());
+
+        // Without the program it opens here.
+        desk.run.state.settings.external_editor = at.join("gone").display().to_string();
+        open(&desk, &path, &files);
+        desk.until("the editor", |s, _| {
+            s.focused_pane().is_some_and(|p| {
+                let editor = p.editor.as_ref();
+                editor.is_some_and(|e| e.outside.is_none())
+            })
+        });
+        assert_eq!(fs::read_dir(at.join("lux/edits")).unwrap().count(), 0);
+    }
+
+    #[test]
     fn root_ends_behind_a_tab_with_an_open_file() {
         let Some(mut desk) = desk("1") else { return };
         let password = desk.password.clone();

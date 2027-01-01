@@ -15,6 +15,7 @@ use crate::keys::{MAC, main, shown};
 use crate::layout::{Layout, PaneId};
 use crate::look::{Look, PANE_HEADER, SMALL, STRONG, TINY};
 use crate::nano::{HELP, Nano};
+use crate::outside::Outside;
 use crate::replace::{self, Find};
 use crate::state::{Pane, Source, Window};
 use crate::versions::Place;
@@ -56,6 +57,8 @@ pub struct Editor {
     height: f32,
     layout: CodeLayoutHandle,
     pub find: Option<Find>,
+    /// It is open in another program.
+    pub outside: Option<Outside>,
 }
 
 /// How the text is written in the file, to write it the same way again.
@@ -170,17 +173,40 @@ impl Editor {
             height: 0.0,
             layout: CodeLayoutHandle::new(),
             find: None,
+            outside: None,
         }
     }
 
+    /// The text as it is written to the file.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.form.write(&self.text.text)
+    }
+
+    /// Takes over what another program saved. `None` is a file too large.
+    pub fn take(&mut self, bytes: Option<Vec<u8>>) {
+        let read = bytes.and_then(Form::read);
+        if let Some(outside) = &mut self.outside {
+            outside.refused = read.is_none();
+        }
+        let Some((form, text)) = read else {
+            return self.check();
+        };
+        self.form = form;
+        self.text = TextEdit::new(text);
+        self.text.set_caret(0);
+        self.text_replaced();
+    }
+
     pub fn is_unsaved(&self) -> bool {
-        self.unsaved
+        // What was just saved in another program is not here yet.
+        self.unsaved || self.outside.as_ref().is_some_and(Outside::is_ahead)
     }
 
     fn check(&mut self) {
         // The server may have half a file, also when this is the old text again.
         self.unsaved =
             self.text.text != self.saved || self.form != self.saved_form || self.left.broke;
+        self.unsaved |= self.outside.as_ref().is_some_and(|o| o.refused);
     }
 
     pub fn place(&self) -> Place {
@@ -191,6 +217,12 @@ impl Editor {
     /// does not know the form.
     pub fn put_back(&mut self, form: Form, text: &str) -> bool {
         let same = self.form == form;
+        if let Some(outside) = &mut self.outside {
+            // What could not be uploaded may be nowhere else.
+            if !std::mem::take(&mut outside.refused) {
+                outside.refill(&form.write(text));
+            }
+        }
         self.form = form;
         self.text.undo_group(|e| {
             e.set_selection(0, e.text.len());
@@ -217,7 +249,7 @@ impl Editor {
 }
 
 impl Editor {
-    fn host_name(&self) -> String {
+    pub fn host_name(&self) -> String {
         let host = self.host.as_ref();
         host.map_or_else(|| t("This computer").into(), |h| h.title().to_owned())
     }
@@ -280,9 +312,10 @@ impl Window {
             height: 0.0,
             layout: CodeLayoutHandle::new(),
             find: None,
+            outside: None,
         };
         editor.text.set_caret(0);
-        self.open_editor(editor, tx);
+        self.open_editor(editor, true, tx);
     }
 
     /// Types something into a made-up file.
@@ -303,8 +336,37 @@ impl Window {
         root: bool,
         tx: &mut Tx,
     ) {
+        self.edit_with(from, files, path, root, None, tx);
+    }
+
+    /// Opens a file in another program, with a tab here that uploads what is saved there.
+    pub fn edit_outside(
+        &mut self,
+        from: PaneId,
+        files: Arc<Files>,
+        path: RemotePath,
+        root: bool,
+        program: String,
+        tx: &mut Tx,
+    ) {
+        self.edit_with(from, files, path, root, Some(program), tx);
+    }
+
+    fn edit_with(
+        &mut self,
+        from: PaneId,
+        files: Arc<Files>,
+        path: RemotePath,
+        root: bool,
+        program: Option<String>,
+        tx: &mut Tx,
+    ) {
         if let Some(id) = self.open_in(from, &path, root) {
-            self.focus_pane(id, tx);
+            if program.is_some() && self.editor(id).is_some_and(|e| e.outside.is_some()) {
+                self.open_again(id);
+            } else {
+                self.focus_pane(id, tx);
+            }
             return self.read_again(id, files);
         }
         let (reader, wanted) = (files.clone(), path.clone());
@@ -336,7 +398,10 @@ impl Window {
                 return s.focus_pane(id, tx);
             }
             let editor = Editor::new(from, files, path, root, form, content, stamp);
-            s.open_editor(editor, tx);
+            match program {
+                Some(program) => s.hand_out(editor, program, tx),
+                None => _ = s.open_editor(editor, true, tx),
+            }
         });
     }
 
@@ -360,6 +425,11 @@ impl Window {
             let Some((form, content)) = Form::read(bytes) else {
                 return;
             };
+            // If the other program keeps the old one, its next save is to be asked about.
+            let outside = editor.outside.as_ref();
+            if outside.is_some_and(|o| !o.refill(&form.write(&content))) {
+                return;
+            }
             let caret = editor.text.focus;
             let caret = (0..=caret.min(content.len()))
                 .rev()
@@ -397,10 +467,11 @@ impl Window {
         let (form, text) = (Form::default(), String::new());
         let mut editor = Editor::new(from, files, path, root, form, text, None);
         editor.check();
-        self.open_editor(editor, tx);
+        self.open_editor(editor, true, tx);
     }
 
-    fn open_editor(&mut self, mut editor: Editor, tx: &mut Tx) {
+    /// Without `shown` it stays behind the tab in use.
+    pub fn open_editor(&mut self, mut editor: Editor, shown: bool, tx: &mut Tx) -> PaneId {
         let pane = self.panes.get(&editor.from);
         editor.inside = pane.and_then(Pane::inside);
         editor.user = pane.and_then(user_of);
@@ -411,8 +482,14 @@ impl Window {
             pane.editor = Some(Box::new(editor));
             pane.run = crate::state::Run::Live;
         }
-        self.add_tab(Layout::Pane(id), id, tx);
-        self.refocus(tx);
+        match shown {
+            true => {
+                self.add_tab(Layout::Pane(id), id, tx);
+                self.refocus(tx);
+            }
+            false => _ = self.insert_tab(Layout::Pane(id), id),
+        }
+        id
     }
 
     /// Saves through another connection to the same place, as the one the file came with is gone.
@@ -441,10 +518,13 @@ impl Window {
         let own = self.panes.get(&from).filter(|p| fits(p)).map(|_| from);
         let another = || self.panes.iter().find(|(_, p)| fits(p)).map(|(id, _)| *id);
         let Some(at) = own.or_else(another) else {
-            return self.say(tf!(
-                "Not saved: connection lost. Reconnect to {name} as the same user",
-                name
-            ));
+            return self.not_saved(
+                id,
+                tf!(
+                    "Not saved: connection lost. Reconnect to {name} as the same user",
+                    name
+                ),
+            );
         };
         let pane = &self.panes[&at];
         let open = pane.files.as_ref().filter(|p| p.is_root() == root);
@@ -458,10 +538,13 @@ impl Window {
             return self.save_file(id, over);
         }
         if root {
-            return self.say(tf!(
-                "Not saved. Reopen {name} files as root (shield), then save",
-                name
-            ));
+            return self.not_saved(
+                id,
+                tf!(
+                    "Not saved. Reopen {name} files as root (shield), then save",
+                    name
+                ),
+            );
         }
         let Some(connection) = connection else { return };
         editor.saving = true;
@@ -479,7 +562,7 @@ impl Window {
                     (editor.files, editor.from) = (Some(Arc::new(files)), at);
                     s.save_file(id, over);
                 }
-                Err(e) => s.say(tf!("Not saved. {e}", e)),
+                Err(e) => s.not_saved(id, tf!("Not saved. {e}", e)),
             }
         });
     }
@@ -492,6 +575,9 @@ impl Window {
         let Some(editor) = self.editor(id) else {
             return;
         };
+        if editor.outside.as_ref().is_some_and(|o| o.refused) {
+            return self.not_saved(id, t("Not saved: not UTF-8 text or over 2 MB").into());
+        }
         let new = editor.stamp.is_none();
         if editor.saving || !(editor.unsaved || over.is_some() || new) {
             return;
@@ -547,7 +633,15 @@ impl Window {
                     editor.check();
                     let files = used;
                     let (from, closing) = (editor.from, editor.closing);
+                    let outside = editor.outside.is_some();
+                    let (more, name) = (outside && editor.unsaved, editor.path.name());
                     s.refresh(from);
+                    if more {
+                        // Saved again in the other program meanwhile.
+                        s.save_file(id, None);
+                    } else if outside {
+                        s.say(tf!("{name} uploaded", name));
+                    }
                     if closing {
                         s.close_pane(id, tx);
                     }
@@ -572,7 +666,10 @@ impl Window {
                         (true, whole) => Dialog::broke(id, &name, whole.as_ref()),
                         _ => Dialog::changed(id, &name, keeps),
                     };
-                    s.show(dialog, tx);
+                    match editor.outside.is_some() {
+                        true => s.ask_outside(id, dialog, tx),
+                        false => s.show(dialog, tx),
+                    }
                 }
                 Err(e) => {
                     let words = tf!("Not saved. {e}", e);
@@ -581,7 +678,7 @@ impl Window {
                         editor.left.failed(now.is_some(), left);
                         editor.check();
                     }
-                    s.say(words);
+                    s.not_saved(id, words);
                 }
             }
         });
@@ -770,14 +867,14 @@ pub fn header(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
                 .min_w(0.0),
         )
         .child(text(state).font(SMALL).color(l.accent).role("status"))
-        .child(
+        .children(editor.outside.is_none().then(|| {
             button(
                 "find",
                 &icons::SEARCH,
                 shown(t("Find (Ctrl+F)"), t("Find (⌘F)")),
             )
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.open_find(id, tx)),
-        )
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.open_find(id, tx))
+        }))
         .children(earlier)
         .child(save)
         .child(
@@ -862,6 +959,9 @@ fn bottom(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> Option<E
 }
 
 pub fn view(s: &Window, l: &'static Look, id: PaneId, editor: &Editor) -> El {
+    if let Some(outside) = &editor.outside {
+        return crate::outside::view(l, id, outside);
+    }
     let vim = s.settings.editor_keys == EditorKeys::Vim;
     let mut code = CodeEditor::new(&editor.text)
         .key(key(id))
