@@ -1,5 +1,7 @@
 //! The password safe: unlocking it, the accounts in it, and handing one to a connection.
 
+mod login;
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tty_lang::{t, tf};
@@ -385,6 +387,7 @@ pub struct SafeForm {
     hosts: Vec<Host>,
     name: TextEdit,
     user: TextEdit,
+    domain: TextEdit,
     /// The password of the page.
     password: TextEdit,
     /// A new master password.
@@ -418,12 +421,19 @@ impl SafeForm {
         matches!(self.then, Then::Keep(_))
     }
 
+    fn set_login(&mut self, login: &str) {
+        let (domain, user) = login::split(login);
+        self.domain = field(domain);
+        self.user = field(user);
+    }
+
     fn new(page: Page, hosts: Vec<Host>) -> SafeForm {
         SafeForm {
             page,
             hosts,
             name: field(""),
             user: field(""),
+            domain: field(""),
             password: field("").secure(),
             new: Twice::new("master"),
             old: field("").secure(),
@@ -490,7 +500,7 @@ impl Window {
         };
         self.enter_safe(page, Vec::new(), tx);
         if let Some(form) = self.form() {
-            form.user = field(user);
+            form.set_login(user);
         }
     }
 
@@ -522,14 +532,17 @@ impl Window {
         };
         let mut form = SafeForm::new(page, hosts);
         form.proven = proven;
-        if let Page::Edit(None) = page {
-            form.user = field(form.hosts.first().map_or("", |h| &h.user));
+        if let Page::Edit(None) = page
+            && let Some(host) = form.hosts.first()
+        {
+            let user = host.user.clone();
+            form.set_login(&user);
         }
         if let (Page::Edit(Some(id)), Some(safe)) = (page, &self.safe.open)
             && let Some(account) = safe.account(id)
         {
             form.name = field(&account.name);
-            form.user = field(&account.user);
+            form.set_login(&account.user);
         }
         self.safe.touch();
         self.show(Dialog::Safe(Box::new(form)), tx);
@@ -882,7 +895,11 @@ impl Window {
     fn save_account(&mut self, tx: &mut Tx) {
         let Some(form) = self.form() else { return };
         let Page::Edit(id) = form.page else { return };
-        let user = form.user.text.trim().to_owned();
+        let Some(user) = login::join(&form.domain.text, &form.user.text) else {
+            form.error =
+                Some(t("Enter a domain and a plain user name, or leave Domain blank").into());
+            return;
+        };
         let name = match form.name.text.trim() {
             "" => user.clone(),
             name => name.to_owned(),
@@ -1252,6 +1269,13 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
                 save,
             );
             let user = input(&form.user, t("User name"), "", |f| &mut f.user, save);
+            let domain = input(
+                &form.domain,
+                t("Domain (optional)"),
+                t("CORP or corp.example.com"),
+                |f| &mut f.domain,
+                save,
+            );
             let hint = if id.is_some() { t("Unchanged") } else { "" };
             let password = input(
                 &form.password,
@@ -1263,6 +1287,7 @@ pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) 
             body = body
                 .child(labelled(l, t("Name"), name.key(s.first())))
                 .child(labelled(l, t("User name"), user))
+                .child(labelled(l, t("Domain (optional)"), domain))
                 .child(labelled(l, t("Password"), password));
             let account = id.and_then(|id| s.safe.open.as_ref()?.account(id));
             if let Some(account) = account.filter(|a| !a.places.is_empty()) {
@@ -1521,6 +1546,53 @@ mod tests {
 
     fn view(s: &mut Window, tx: &mut Tx) {
         s.show_safe(Vec::new(), tx);
+    }
+
+    #[test]
+    fn a_session_gets_the_current_domain_of_its_identity() {
+        let mut desk = Desk::new(true);
+        desk.act(|s, tx| {
+            let mut host = Host {
+                name: "desktop".into(),
+                address: "desktop.example.com".into(),
+                protocol: tty_core::Protocol::Rdp,
+                user: r"CORP\alice".into(),
+                ..Host::default()
+            };
+            host.id = s.library.put(host.clone());
+            s.turn_to(Page::Edit(None), vec![host], tx);
+            let form = s.form().unwrap();
+            assert_eq!(form.domain.text, "CORP");
+            assert_eq!(form.user.text, "alice");
+            form.name = field("Work");
+            form.password = field("secret").secure();
+            s.save_account(tx);
+        });
+        let check = |s: &mut Window, expected: &str| {
+            let host = s.library.by_title("desktop").unwrap().clone();
+            let (answer, mut saved) = tokio::sync::oneshot::channel();
+            let id = s
+                .give_account(Ask::Account {
+                    host: Box::new(host),
+                    answer,
+                })
+                .unwrap();
+            let login = saved.try_recv().unwrap().unwrap();
+            assert_eq!(login.user, expected);
+            assert_eq!(login.password.as_str(), "secret");
+            id
+        };
+        desk.act(view);
+        type_master(&mut desk);
+        desk.act(move |s, tx| {
+            let id = check(s, r"CORP\alice");
+            s.turn_to(Page::Edit(Some(id)), Vec::new(), tx);
+            let form = s.form().unwrap();
+            assert_eq!(form.domain.text, "CORP");
+            form.domain = field("corp.example.com");
+            s.save_account(tx);
+            check(s, r"corp.example.com\alice");
+        });
     }
 
     #[test]
