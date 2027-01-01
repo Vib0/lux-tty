@@ -2419,9 +2419,10 @@ mod tests {
         let mut run = with_tabs(&threads);
         let (before, _) = order(&run.state);
 
-        // Several sessions in one tab: there is nothing to copy.
+        // Several sessions in one tab: there is nothing to copy, but it can be untied.
         let many = run.state.tabs[0].id;
         right_click(&mut run, &crate::view::tab_key(many));
+        assert!(says(&run, "Untile"));
         assert!(says(&run, "Close tab"));
         assert!(!says(&run, "Duplicate tab"));
         run.update(|s, _| s.menu = None);
@@ -2434,6 +2435,7 @@ mod tests {
         let source = run.state.panes[&old].source.clone();
         right_click(&mut run, &crate::view::tab_key(id));
         assert!(says(&run, "Duplicate tab"));
+        assert!(!says(&run, "Untile"));
         click(&mut run, "duplicate-tab");
         let (tabs, shown) = order(&run.state);
         assert_eq!(tabs.len(), before.len() + 1);
@@ -2472,6 +2474,31 @@ mod tests {
         run.update(|s, tx| s.drop_pane(gone_pane, tx));
         (0..30).for_each(|_| _ = run.frame(0.016));
         assert!(!says(&run, "Close tab"));
+        assert!(run.state.menu.is_none());
+    }
+
+    #[test]
+    fn a_tab_menu_untiles_a_tab_with_several_sessions() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = with_tabs(&threads);
+        let (before, _) = order(&run.state);
+        let many = run.state.tabs[0].id;
+        run.update(|s, tx| s.show_tab(1, tx));
+        (0..30).for_each(|_| _ = run.frame(0.016));
+        right_click(&mut run, &crate::view::tab_key(many));
+        assert!(says(&run, "Untile"));
+        assert!(!says(&run, "Duplicate tab"));
+        click(&mut run, "untile");
+        let (tabs, _) = order(&run.state);
+        let split = before[0].clone();
+        assert!(run.state.tab_at(many).is_none());
+        assert_eq!(tabs.len(), before.len() - 1 + split.len());
+        for (at, pane) in split.iter().enumerate() {
+            assert_eq!(tabs[at], [*pane]);
+        }
+        assert_eq!(run.state.tab().map(|t| t.focus), Some(PaneId(split[0])));
+        assert!(run.state.menu.is_none());
+        assert!(!says(&run, "Untile"));
     }
 
     #[test]

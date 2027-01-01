@@ -238,18 +238,26 @@ impl Window {
 
     /// Gives each pane of the shown tab a tab of its own.
     pub fn scatter(&mut self, tx: &mut Tx) {
-        let Some(tab) = self.tab() else { return };
-        let (panes, focus) = (tab.layout.panes(), tab.focus);
+        let Some(id) = self.tab().map(|tab| tab.id) else {
+            return;
+        };
+        self.scatter_tab(id, tx);
+    }
+
+    /// Gives each pane of the tab with `id` a tab of its own.
+    pub fn scatter_tab(&mut self, id: u64, tx: &mut Tx) {
+        let Some(at) = self.tab_at(id) else { return };
+        let (panes, focus) = (self.tabs[at].layout.panes(), self.tabs[at].focus);
         if panes.len() < 2 {
             return;
         }
-        let at = self.active;
         self.tabs.remove(at);
-        for (n, id) in panes.iter().enumerate() {
-            let tab = self.new_tab(Layout::Pane(*id), *id);
+        for (n, pane) in panes.iter().enumerate() {
+            let tab = self.new_tab(Layout::Pane(*pane), *pane);
             self.tabs.insert(at + n, tab);
         }
         self.focus_pane(focus, tx);
+        self.remember_tabs();
     }
 }
 

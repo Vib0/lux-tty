@@ -580,6 +580,7 @@
 "Startup command…" = "启动命令…"
 "Stop logging" = "停止记录日志"
 "Unpin" = "取消置顶"
+"Untile" = "取消平铺"
 
 # app/src/nano.rs
 "Cut line" = "剪切行"

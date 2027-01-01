@@ -6,7 +6,7 @@
 - Drop a pane on the tab bar to give it its own tab. Drag tabs to reorder them.
 - Escape cancels a drag.
 - A tab with several sessions shows their number.
-- Right click a tab for "Duplicate tab" and "Close tab". A tab with several sessions is not copied.
+- Right click a tab for "Duplicate tab", "Untile" and "Close tab". A tab with several sessions is not copied, but "Untile" gives each session its own tab.
 
 ## Several side by side
 
