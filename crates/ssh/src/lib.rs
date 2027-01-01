@@ -13,6 +13,7 @@ mod forward;
 mod knock;
 mod known_hosts;
 mod place;
+mod room;
 mod root;
 mod sftp;
 mod talk;

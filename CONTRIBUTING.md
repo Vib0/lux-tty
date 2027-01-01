@@ -66,7 +66,8 @@ Paths are under `crates/`.
   `root.rs` has root's files, and the look for root's containers beside them.
   `talk.rs` keeps a shell open there, so that not every folder or small file starts one. `place.rs` finds the folder of a
   terminal from outside. `forward.rs` has the forwarded ports. russh never closes a channel whose opening was given
-  up, so that runs as a task of its own.
+  up, so that runs as a task of its own. `room.rs` has what tabs share, as OpenSSH lets only 10 sessions run over a
+  connection, and what ends when one more is needed.
 - `vnc`: a desktop over a stream that is already safe: picture, keys, mouse, pace. `tests/fake.rs` has servers
   that lie, `tests/real.rs` needs `Xtigervnc`, `xterm`, `xsetroot` and `xrandr` and is skipped without the first.
 - `rdp`: remote desktops. `lib.rs` says how the two processes share the work. `link.rs` is Lux's side, `window.rs` and

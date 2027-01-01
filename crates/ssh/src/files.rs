@@ -417,13 +417,17 @@ impl Files {
         }
     }
 
-    pub(crate) fn new(connection: Arc<Connection>, way: Way, home: RemotePath) -> Files {
+    pub(crate) fn new(connection: Arc<Connection>, way: Arc<Way>, home: RemotePath) -> Files {
         Files {
-            way: Arc::new(way),
+            way,
             home,
             left: Arc::default(),
             connection: Some(connection),
         }
+    }
+
+    pub(crate) fn way(&self) -> &Arc<Way> {
+        &self.way
     }
 
     /// Where a file is for other programs, if it is on this computer.

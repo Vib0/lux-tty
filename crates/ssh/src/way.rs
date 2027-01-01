@@ -8,11 +8,11 @@ use tty_lang::{later, t, tf};
 use russh::ChannelMsg;
 use russh::{ChannelReadHalf, ChannelWriteHalf, client::Msg};
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
-use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use crate::auth::printable;
 use crate::disk::{self, Disk};
+use crate::room::{Desk, Yields};
 use crate::sftp::{Reader, Sftp, Writer};
 use crate::talk::{Answer, Talk, quote};
 use crate::{Connection, Error, Kind, RemotePath};
@@ -106,8 +106,7 @@ pub enum Way {
 pub struct ShellWay {
     connection: Arc<Connection>,
     before: String,
-    /// Open for the next question, once there was one.
-    talk: Mutex<Option<Talk>>,
+    desk: Arc<Desk>,
 }
 
 pub enum Source {
@@ -157,9 +156,9 @@ exit 0"#;
 impl ShellWay {
     pub fn new(connection: Arc<Connection>, before: &str) -> ShellWay {
         ShellWay {
+            desk: connection.room.desk(before),
             connection,
             before: before.to_owned(),
-            talk: Mutex::new(None),
         }
     }
 
@@ -176,7 +175,7 @@ impl ShellWay {
             command.push(b' ');
             quote(&path.0, &mut command);
         }
-        let channel = self.connection.channel().await?;
+        let channel = self.connection.channel(Yields::All).await?;
         channel.exec(true, command).await?;
         let (from, to) = channel.split();
         let output = Output {
@@ -208,7 +207,7 @@ impl ShellWay {
     /// Like [`ShellWay::run`], for scripts that only look, in the shell that stays open. If that
     /// has gone, or is busy for long, the script runs on its own.
     pub async fn ask(&self, script: &str, paths: &[&RemotePath]) -> Result<Vec<u8>, Error> {
-        if let Ok(mut open) = timeout(TURN, self.talk.lock()).await {
+        if let Ok(mut open) = timeout(TURN, self.desk.talk.lock()).await {
             match timeout(PATIENCE, self.talk(&mut open, script, paths)).await {
                 Ok(Ok(answer)) if !answer.late => return answer.good(),
                 Ok(_) => {}
@@ -221,7 +220,7 @@ impl ShellWay {
     /// The same for scripts that change something: one that may have run is not run again. `None`
     /// when the shell is busy, and nothing has happened.
     async fn tell(&self, script: &str, paths: &[&RemotePath]) -> Result<Option<Answer>, Error> {
-        let Ok(mut open) = timeout(TURN, self.talk.lock()).await else {
+        let Ok(mut open) = timeout(TURN, self.desk.talk.lock()).await else {
             return Ok(None);
         };
         timeout(PATIENCE, self.talk(&mut open, script, paths))
@@ -253,6 +252,7 @@ impl ShellWay {
         let answer = talk.ask(script, paths, MOST).await?;
         if !answer.late {
             *open = Some(talk);
+            self.desk.is_used();
         }
         Ok(answer)
     }
