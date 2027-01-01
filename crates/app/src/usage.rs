@@ -25,7 +25,7 @@ const DISKS: Duration = Duration::from_secs(30);
 /// After this long without a look, the figures start over.
 const PAUSE: Duration = Duration::from_secs(12);
 /// Until the next try where the server had no room for the question.
-const FULL_WAIT: Duration = Duration::from_secs(60);
+const FULL_WAIT: Duration = Duration::from_secs(15);
 const BAR: f32 = 26.0;
 
 /// What is known about the machine a pane is on.
@@ -170,6 +170,10 @@ impl Window {
                 Some(_) => PACE,
             };
             s.ask_usage(id, wait);
+            // Not asked again for now. The server lets only a few of these run.
+            if let Some(pane) = s.panes.get_mut(&id).filter(|p| !p.monitor.busy) {
+                pane.monitor.watch = None;
+            }
         });
     }
 
