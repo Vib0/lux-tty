@@ -2451,6 +2451,7 @@ mod tests {
         let source = run.state.panes[&old].source.clone();
         right_click(&mut run, &crate::view::tab_key(id));
         assert!(says(&run, "Duplicate tab"));
+        assert!(says(&run, "Duplicate tab in same folder"));
         assert!(!says(&run, "Untile"));
         click(&mut run, "duplicate-tab");
         let (tabs, shown) = order(&run.state);
