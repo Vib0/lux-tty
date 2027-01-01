@@ -419,6 +419,29 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
             let Some(at) = s.tab_at(id) else { return };
             let duplicate = s.can_duplicate(id);
             let untile = s.tabs[at].layout.panes().len() > 1;
+            let tile = s.tab().is_some_and(|tab| s.root_of(tab.id) != id);
+            if tile {
+                for (name, key, icon, across) in [
+                    (
+                        t("Split right with current tab"),
+                        "split-right-with-current",
+                        &icons::SPLIT_RIGHT,
+                        true,
+                    ),
+                    (
+                        t("Split down with current tab"),
+                        "split-down-with-current",
+                        &icons::SPLIT_DOWN,
+                        false,
+                    ),
+                ] {
+                    menu = menu.item(
+                        then(name, move |s, tx| s.tile_with_current(id, across, tx))
+                            .key(key)
+                            .icon(icon),
+                    );
+                }
+            }
             if duplicate {
                 menu = menu.item(
                     then(t("Duplicate tab"), move |s, tx| s.duplicate_tab(id, tx))
@@ -433,7 +456,7 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
                         .icon(&icons::GRID),
                 );
             }
-            if duplicate || untile {
+            if tile || duplicate || untile {
                 menu = menu.separator();
             }
             let close = move |s: &mut Window, tx: &mut Tx| {

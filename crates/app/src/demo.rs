@@ -2502,6 +2502,115 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_menu_tiles_another_tab_with_the_shown_one() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let settle = |run: &mut Runtime<Window>| (0..30).for_each(|_| _ = run.frame(0.016));
+        for (shown_at, other_at, words, key, across) in [
+            (
+                0,
+                1,
+                "Split right with current tab",
+                "split-right-with-current",
+                true,
+            ),
+            (
+                1,
+                0,
+                "Split down with current tab",
+                "split-down-with-current",
+                false,
+            ),
+        ] {
+            let mut run = with_tabs(&threads);
+            if shown_at != run.state.active {
+                run.update(|s, tx| s.show_tab(shown_at, tx));
+                settle(&mut run);
+            }
+            let (before, _) = order(&run.state);
+            let shown = run.state.tabs[shown_at].id;
+            let other = run.state.tabs[other_at].id;
+            let left = run.state.tabs[shown_at].layout.clone();
+            let right = run.state.tabs[other_at].layout.clone();
+            let focus = run.state.tabs[shown_at].focus;
+
+            // The tab in use is not offered to be tiled with itself.
+            right_click(&mut run, &crate::view::tab_key(shown));
+            assert!(!says(&run, words));
+            run.update(|s, _| s.menu = None);
+            settle(&mut run);
+
+            // Another tab goes beside or below the shown one, each taking half the tab.
+            right_click(&mut run, &crate::view::tab_key(other));
+            assert!(says(&run, words));
+            click(&mut run, key);
+            assert!(run.state.menu.is_none());
+            assert!(run.state.tab_at(other).is_none());
+            assert_eq!(run.state.tab().map(|t| t.id), Some(shown));
+            assert_eq!(run.state.tab().map(|t| t.focus), Some(focus));
+            assert_eq!(
+                order(&run.state),
+                (
+                    vec![
+                        [before[shown_at].as_slice(), before[other_at].as_slice()].concat(),
+                        before[2].clone(),
+                    ],
+                    0,
+                )
+            );
+            assert_eq!(
+                run.state.tabs[0].layout,
+                Layout::Split(Box::new(Split {
+                    across,
+                    ratio: 0.5,
+                    parts: [left, right],
+                }))
+            );
+        }
+
+        // A tab that would bring more than sixteen panes is left as it is.
+        let mut run = with_tabs(&threads);
+        let many: Vec<PaneId> = (0..crate::together::MOST)
+            .map(|n| run.state.add_pane(Source::File(format!("notes-{n}.txt"))))
+            .collect();
+        run.state.tabs[0].layout = Layout::grid(&many);
+        run.state.tabs[0].focus = many[0];
+        let last = run.state.tabs[1].id;
+        right_click(&mut run, &crate::view::tab_key(last));
+        click(&mut run, "split-right-with-current");
+        assert_eq!(
+            run.state.notice.as_deref(),
+            Some("Maximum 16 panes per tab")
+        );
+        assert!(run.state.tab_at(last).is_some());
+        assert_eq!(run.state.tabs.len(), 3);
+
+        // While an attached file is shown, tiling uses its server tab rather than the file.
+        let mut run = with_open_files(&threads);
+        let (web, db) = (run.state.roots()[0].id, run.state.roots()[1].id);
+        let (web_pane, db_pane) = (run.state.roots()[0].focus, run.state.roots()[1].focus);
+        let files = lines(&run.state).1;
+        let file_at = run.state.tab_at(run.state.attached(web)[0].id).unwrap();
+        run.update(|s, tx| s.show_tab(file_at, tx));
+        settle(&mut run);
+
+        right_click(&mut run, &crate::view::tab_key(web));
+        assert!(!says(&run, "Split right with current tab"));
+        run.update(|s, _| s.menu = None);
+        settle(&mut run);
+
+        right_click(&mut run, &crate::view::tab_key(db));
+        click(&mut run, "split-right-with-current");
+        assert_eq!(
+            lines(&run.state),
+            (vec!["web-01".into(), "nas".into()], files, "web-01".into())
+        );
+        assert_eq!(
+            run.state.tabs[run.state.active].layout.panes(),
+            vec![web_pane, db_pane]
+        );
+    }
+
+    #[test]
     fn every_tab_can_be_reached_in_a_narrow_window() {
         let threads = tokio::runtime::Runtime::new().unwrap();
         for (width, count, all) in [
