@@ -26,6 +26,7 @@ use crate::editor::{Editor, LARGEST};
 use crate::icons;
 use crate::layout::PaneId;
 use crate::look::{BODY, Look, SMALL, STRONG};
+use crate::settings::Line;
 use crate::state::{Link, Window};
 use crate::view::icon_button;
 
@@ -498,7 +499,7 @@ fn not_started(program: &str, e: &io::Error) -> String {
 }
 
 /// The line in the settings, with where to say what goes wrong.
-pub fn setting(s: &Window, l: &'static Look) -> El {
+pub fn setting(s: &Window, l: &'static Look) -> Line {
     let (label, about) = (
         t("External editor (preview)"),
         t("Opens files on double click"),
@@ -509,7 +510,8 @@ pub fn setting(s: &Window, l: &'static Look) -> El {
         .role("link")
         .on_press(|s: &mut Window, tx: &mut Tx| s.visit(PROBLEMS, tx));
     let line = crate::dialogs::setting(l, label, about, choice(s, l));
-    col().w_full().gap(2.0).child(line).child(report)
+    let line = col().w_full().gap(2.0).child(line).child(report);
+    Line::plain(format!("{label} {about}"), line)
 }
 
 fn choice(s: &Window, l: &'static Look) -> El {

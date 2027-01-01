@@ -14,9 +14,9 @@ use rune::{
 use rune_kit::{SegmentedControl, Slider};
 use tty_core::{Blur, ImageArea, ImageFit, is_elsewhere, luminance};
 
-use crate::dialogs::setting;
 use crate::icons;
 use crate::look::{BODY, Look, RADIUS};
+use crate::settings::Line;
 use crate::state::Window;
 use crate::view::icon_button;
 
@@ -198,7 +198,7 @@ fn view(s: &Window, l: &Look, beyond: [f32; 4]) -> Option<El> {
 }
 
 /// The lines in the settings. How the image looks is only asked once there is one.
-pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
+pub fn settings(s: &Window, l: &'static Look) -> Vec<Line> {
     let set = &s.settings;
     let name = Path::new(&set.background_image).file_name();
     let name = name.map(|name| name.to_string_lossy().into_owned());
@@ -227,7 +227,12 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
     });
     let file = row().gap(4.0).items_center().children(remove);
     let about = s.background.error.unwrap_or_default();
-    let mut rows = vec![setting(l, t("Background image"), about, file.child(choose))];
+    let mut rows = vec![Line::new(
+        l,
+        t("Background image"),
+        about,
+        file.child(choose),
+    )];
     if !chosen {
         return rows;
     }
@@ -281,10 +286,10 @@ pub fn settings(s: &Window, l: &'static Look) -> Vec<El> {
             s.save_settings();
         })
         .build(&l.kit);
-    rows.push(setting(l, t("Image area"), "", area));
-    rows.push(setting(l, t("Image opacity"), "", opacity));
-    rows.push(setting(l, t("Image blur"), "", blur));
-    rows.push(setting(l, t("Image fit"), "", fit));
+    rows.push(Line::new(l, t("Image area"), "", area));
+    rows.push(Line::new(l, t("Image opacity"), "", opacity));
+    rows.push(Line::new(l, t("Image blur"), "", blur));
+    rows.push(Line::new(l, t("Image fit"), "", fit));
     rows
 }
 

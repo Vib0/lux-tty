@@ -343,7 +343,7 @@ impl Window {
                 self.palette = Some(Palette::fonts());
                 tx.focus_when_shown(crate::palette::FIELD, false);
             }
-            Action::Settings => self.show(Dialog::Settings, tx),
+            Action::Settings => self.open_settings(tx),
             Action::Hotkeys => self.show_hotkeys(tx),
             Action::Updates => self.show_updates(tx),
             Action::Safe => self.show_safe(Vec::new(), tx),

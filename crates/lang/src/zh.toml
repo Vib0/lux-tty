@@ -1473,3 +1473,10 @@
 "{name} on {host} was not uploaded" = "{host} 上的 {name} 未上传"
 "{name} uploaded" = "{name} 已上传"
 "{program} did not open the file. {e}" = "{program} 未能打开文件。{e}"
+
+# The settings
+"Clipboard" = "剪贴板"
+"Editor" = "编辑器"
+"Hosts list" = "主机列表"
+"No matching setting" = "没有匹配的设置"
+"Search settings" = "搜索设置"

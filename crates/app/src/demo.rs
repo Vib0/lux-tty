@@ -462,6 +462,22 @@ pub const SCENES: &[Scene] = &[
         work(s);
         s.dialog = Some(Dialog::Settings);
     }),
+    ("settings-light", |s| {
+        s.dark = false;
+        s.settings.appearance = Appearance::Light;
+        work(s);
+        s.dialog = Some(Dialog::Settings);
+    }),
+    ("settings-small", |s| {
+        work(s);
+        s.dialog = Some(Dialog::Settings);
+        s.settings_room = 496.0;
+    }),
+    ("settings-search", |s| {
+        work(s);
+        s.dialog = Some(Dialog::Settings);
+        s.settings_find = crate::state::field("copy");
+    }),
     ("settings-terminal", |s| {
         work(s);
         s.dialog = Some(Dialog::Settings);
@@ -3390,6 +3406,74 @@ mod tests {
             !s.is_untouched(),
             "it comes in once, not with every last tab"
         );
+    }
+
+    #[test]
+    fn a_setting_is_found_on_any_page() {
+        use crate::settings::Page;
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        let mut run = window(&threads, |_| {});
+        run.update(|s, tx| s.open_settings(tx));
+        let settle = |run: &mut Runtime<Window>| (0..30).for_each(|_| _ = run.frame(0.016));
+        let press = |run: &mut Runtime<Window>, key: Key| {
+            let mods = Default::default();
+            run.key(rune::KeyEvent { key, mods });
+            settle(run);
+        };
+        settle(&mut run);
+        press(&mut run, Key::Down);
+        assert_eq!(run.state.settings_page, Page::Terminal);
+        press(&mut run, Key::Up);
+        press(&mut run, Key::Up);
+        assert_eq!(run.state.settings_page, Page::Look);
+
+        // The keyboard is in the search from the start.
+        press(&mut run, Key::Text("backup ex".into()));
+        assert!(run.presented("Export…").is_some());
+        assert!(run.presented("theme").is_none());
+        press(&mut run, Key::Text("x".into()));
+        assert!(run.presented("settings-none").is_some());
+
+        // Escape ends the search first.
+        press(&mut run, Key::Escape);
+        assert!(run.presented("theme").is_some());
+        press(&mut run, Key::Text("tags".into()));
+        run.click("settings-files");
+        settle(&mut run);
+        assert!(run.presented("settings-files-list").is_some());
+        press(&mut run, Key::Down);
+        assert_eq!(run.state.settings_page, Page::App);
+        press(&mut run, Key::Escape);
+        assert!(run.state.dialog.is_none());
+    }
+
+    #[test]
+    fn the_settings_fit_in_the_smallest_window() {
+        let threads = tokio::runtime::Runtime::new().unwrap();
+        for (size, zoom) in [((560.0, 360.0), 100), ((1180.0, 760.0), 150)] {
+            let app = App::new(AppSpec::without_init(NAME, size, crate::view::view));
+            let link = Link {
+                app: app.handle(),
+                runtime: threads.handle().clone(),
+            };
+            let mut s = Window::new(link, None);
+            s.settings.interface_size = zoom;
+            s.dialog = Some(Dialog::Settings);
+            let mut run = app.with_state(s).headless_runtime(size, Env::default());
+            for page in crate::settings::Page::ALL {
+                run.update(move |s, _| s.settings_page = page);
+                (0..60).for_each(|_| _ = run.frame(0.016));
+                let [x, y, w, h] = run.presented("settings-room").unwrap().0;
+                let scale = zoom as f32 / 100.0;
+                assert!(x >= 0.0 && x + w <= size.0 / scale, "{page:?}: {x} {w}");
+                assert!(y >= 0.0 && y + h <= size.1 / scale, "{page:?}: {y} {h}");
+                let last = run.presented("settings-app").unwrap().0;
+                assert!(
+                    last[1] + last[3] <= y + h + 1.0,
+                    "{page:?}: {last:?} in {y} {h}"
+                );
+            }
+        }
     }
 
     #[test]
