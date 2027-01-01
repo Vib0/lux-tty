@@ -177,6 +177,13 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
             s.remember_at_end();
         })
         .on_open_failed(|_, error, _| start::failed(error))
+        // Rune also closes a window that it can no longer draw, and says so only here.
+        .on_close(|s, _| {
+            if let Some(error) = s.link.app.window_error() {
+                s.remember_at_end();
+                start::failed(&error);
+            }
+        })
         .on_close_request(|s, tx| match s.may_close(tx) {
             true => CloseResponse::Close,
             false => CloseResponse::Defer,
