@@ -1,4 +1,5 @@
 # Tests on Windows and Linux.
+# Second run for timing.
 name: Tests
 
 on:
