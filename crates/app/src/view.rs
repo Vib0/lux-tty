@@ -41,6 +41,9 @@ const INSET: f32 = 2.0;
 const ADD_ROOM: f32 = 28.0 + 24.0 + 2.0 * TAB_GAP;
 
 pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    #[cfg(target_os = "linux")]
+    s.linux_capture_status(cx.shortcuts_inhibit_status());
+    s.sync_capture();
     cx.press_on_return();
     let size = s.settings.interface_scale();
     cx.zoom(size);
@@ -155,6 +158,7 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     // Only the outermost element hears of it.
     rune_kit::root(window, layer)
         .on_window_focus(|s: &mut Window, front, tx| {
+            s.note_window_focus(front);
             s.left |= !front;
             if front {
                 s.look_at_files(tx);

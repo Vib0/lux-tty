@@ -75,6 +75,7 @@ impl Window {
         let Some(question) = self.questions.pop_front() else {
             return;
         };
+        self.note_capture_change();
         if yes && let Some(pane) = self.panes.get_mut(&question.pane) {
             pane.unattended = false;
         }
@@ -129,6 +130,7 @@ impl Window {
             return;
         }
         self.questions.remove(at);
+        self.note_capture_change();
         if at == 0 && self.dialog.is_none() {
             self.next_question(tx);
         }

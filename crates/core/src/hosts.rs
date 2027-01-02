@@ -184,6 +184,9 @@ pub struct Host {
     /// Its remote desktop opens in Windows' own program, and not in a tab.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub own_window: bool,
+    /// Alt+Tab goes to its remote desktop instead of switching windows here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub capture_alt_tab: bool,
     /// Opened with every connection.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<Forward>,

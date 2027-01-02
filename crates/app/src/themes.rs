@@ -302,6 +302,7 @@ impl Window {
         let at = self.themes.all.iter().position(|t| t == chosen);
         let at = at.unwrap_or(0);
         self.palette = Some(Palette::themes(at));
+        self.note_capture_change();
         tx.focus_when_shown(crate::palette::FIELD, false);
         tx.scroll_into_view(format!("item-{at}"));
     }
@@ -316,6 +317,7 @@ impl Window {
         theme.accent = self.settings.accent.on(&theme);
         let mine = self.is_own_theme(&theme.name);
         self.themes.editor = Some(Box::new(Editor::new(theme, mine)));
+        self.note_capture_change();
         tx.focus_when_shown(NAME_FIELD, false);
     }
 
@@ -327,6 +329,7 @@ impl Window {
 
     fn cancel_theme(&mut self, tx: &mut Tx) {
         self.themes.editor = None;
+        self.note_capture_change();
         self.refocus(tx);
     }
 
@@ -363,6 +366,7 @@ impl Window {
         }
         self.read_themes();
         self.themes.editor = None;
+        self.note_capture_change();
         // An accent made in the editor is one to see.
         if self.settings.accent.on(&theme) != theme.accent {
             self.settings.accent = Accent::Theme;
@@ -385,6 +389,7 @@ impl Window {
             Ok(()) => self.themes.editor = None,
             Err(e) => self.say(tf!("The theme was not deleted. {e}", e)),
         }
+        self.note_capture_change();
         self.read_themes();
     }
 

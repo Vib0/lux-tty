@@ -630,6 +630,27 @@ fn the_clipboard_is_shared_unless_the_file_says_no() {
 }
 
 #[test]
+fn alt_tab_capture_is_off_unless_the_file_says_so() {
+    let read = |line: &str| {
+        let text = format!("[[host]]\nprotocol = \"vnc\"\naddress = \"desk\"\n{line}");
+        toml::from_str::<Library>(&text).unwrap().hosts()[0].clone()
+    };
+    assert!(!read("").capture_alt_tab);
+    assert!(!read("capture_alt_tab = false").capture_alt_tab);
+    assert!(read("capture_alt_tab = true").capture_alt_tab);
+    let mut l = Library::default();
+    l.put(read("capture_alt_tab = true"));
+    assert!(
+        toml::to_string(&l)
+            .unwrap()
+            .contains("capture_alt_tab = true")
+    );
+    let mut off = Library::default();
+    off.put(read(""));
+    assert!(!toml::to_string(&off).unwrap().contains("capture_alt_tab"));
+}
+
+#[test]
 fn a_host_is_looked_at_unless_the_file_says_no() {
     let read = |line: &str| {
         let text = format!("[[host]]\naddress = \"web\"\n{line}");

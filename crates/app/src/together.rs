@@ -138,6 +138,7 @@ impl Window {
         };
         if !sure && self.settings.confirm_multiline_paste && text.contains(['\r', '\n']) {
             self.dialog = Some(Dialog::risky_paste(panes.to_vec(), text.to_owned()));
+            self.note_capture_change();
             return;
         }
         let panes = self.still_typed_into(panes);

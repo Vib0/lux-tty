@@ -68,6 +68,7 @@ impl Window {
             number: self.menus,
             found: None,
         });
+        self.note_capture_change();
         self.find_menu_folder();
     }
 
@@ -79,6 +80,7 @@ impl Window {
             .is_some_and(|open| open.about == About::Tab(id));
         if of_tab {
             self.menu = None;
+            self.note_capture_change();
         }
     }
 }
@@ -174,6 +176,7 @@ fn beside() -> MenuItem {
 fn then(name: &str, f: impl Fn(&mut Window, &mut Tx) + 'static) -> MenuItem {
     MenuItem::new(name).on_select_tx(move |s: &mut Window, tx| {
         s.menu = None;
+        s.note_capture_change();
         f(s, tx);
     })
 }
@@ -560,6 +563,9 @@ pub fn view(s: &Window, layer: &mut Vec<El>) {
         }
         About::Files(id) => menu = crate::files::menu(s, *id, menu, then),
     }
-    menu.on_close(|s: &mut Window| s.menu = None)
-        .build_overlay(&s.look().kit, layer);
+    menu.on_close(|s: &mut Window| {
+        s.menu = None;
+        s.note_capture_change();
+    })
+    .build_overlay(&s.look().kit, layer);
 }

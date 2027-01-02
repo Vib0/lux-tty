@@ -194,6 +194,7 @@ fn items(s: &Window, palette: &Palette) -> Vec<Item> {
 impl Window {
     pub fn close_palette(&mut self, tx: &mut Tx) {
         self.palette = None;
+        self.note_capture_change();
         self.refocus(tx);
     }
 
@@ -202,6 +203,7 @@ impl Window {
         let batch = self.sidebar.picks.batch();
         if batch.len() > 0 {
             self.palette = Some(Palette::folders(batch));
+            self.note_capture_change();
             tx.focus_when_shown(FIELD, false);
         }
     }

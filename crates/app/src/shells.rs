@@ -52,6 +52,7 @@ pub fn to_open(s: &Window) -> Vec<MenuItem> {
         };
         item.on_select_tx(move |s: &mut Window, tx| {
             s.menu = None;
+            s.note_capture_change();
             s.open_shell(Some(shell.clone()), tx);
         })
     };
@@ -66,6 +67,7 @@ pub fn to_open(s: &Window) -> Vec<MenuItem> {
             .icon(&icons::SHIELD)
             .on_select_tx(move |s: &mut Window, _| {
                 s.menu = None;
+                s.note_capture_change();
                 s.open_admin(&name);
             })
     });

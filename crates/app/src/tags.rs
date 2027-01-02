@@ -97,6 +97,7 @@ impl Window {
             Some(Dialog::Settings) => Some(Waiting::Settings),
             _ => None,
         };
+        self.note_capture_change();
         let form = TagsForm::new(&self.library);
         self.show(Dialog::Tags(Box::new(form)), tx);
     }

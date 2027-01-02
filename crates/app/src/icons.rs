@@ -207,6 +207,10 @@ pub static KEYBOARD: Icon = icon(
     "keyboard",
     r#"<path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M10 8h.01" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M12 12h.01" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M14 8h.01" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M16 12h.01" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M18 8h.01" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M6 8h.01" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M7 16h10" /><path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="16" x="2" y="4" rx="2" />"#,
 );
+pub static CAPTURE: Icon = icon(
+    "picture-in-picture",
+    r#"<path stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="10" height="7" x="12" y="13" rx="2" />"#,
+);
 pub static GRID: Icon = icon(
     "layout-grid",
     r#"<rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="3" y="3" rx="1" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="14" y="3" rx="1" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="14" y="14" rx="1" /><rect stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="7" height="7" x="3" y="14" rx="1" />"#,

@@ -656,6 +656,17 @@ impl Desktop {
 }
 
 #[cfg(test)]
+impl Desktop {
+    /// Has a link that leads nowhere, for tests that need a connected pane.
+    pub fn detached_for_test() -> Desktop {
+        Desktop {
+            link: Some(tty_vnc::Desktop::detached_for_test()),
+            ..Desktop::default()
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -48,6 +48,7 @@ pub enum Action {
     Paste,
     SelectAll,
     SendDelete,
+    CaptureKeys,
     Bigger,
     Smaller,
     NormalSize,
@@ -151,6 +152,7 @@ impl Action {
             Action::Paste => later("Paste"),
             Action::SelectAll => later("Select all"),
             Action::SendDelete => later("Send Ctrl+Alt+Del"),
+            Action::CaptureKeys => later("Send Alt+Tab to the remote desktop"),
             Action::Bigger => later("Larger text"),
             Action::Smaller => later("Smaller text"),
             Action::NormalSize => later("Reset text size"),
@@ -188,6 +190,7 @@ impl Window {
     pub fn hotkeys_changed(&mut self, _tx: &mut Tx) {
         #[cfg(target_os = "macos")]
         crate::mac::set_menus(self);
+        self.sync_capture();
     }
 
     /// On a Mac these are also the keys of every field, list and window. So they are the terminal's
@@ -203,7 +206,9 @@ impl Window {
     }
 
     pub fn act(&mut self, action: Action, tx: &mut Tx) {
-        self.menu = None;
+        if self.menu.take().is_some() {
+            self.note_capture_change();
+        }
         let focused = self.focused();
         let session = |s: &Window| s.focused_pane().and_then(|p| p.session.as_ref()).is_some();
         let desktop = |s: &Window| s.focused_pane().is_some_and(Pane::is_desktop);
@@ -214,6 +219,7 @@ impl Window {
                     Some(_) => None,
                     None => Some(Palette::default()),
                 };
+                self.note_capture_change();
                 if self.palette.is_some() {
                     tx.focus_when_shown(crate::palette::FIELD, false);
                 } else {
@@ -238,6 +244,7 @@ impl Window {
             Action::Commands => {
                 self.dialog = None;
                 self.palette = Some(Palette::commands());
+                self.note_capture_change();
                 tx.focus_when_shown(crate::palette::FIELD, false);
             }
             Action::Log if session(self) => {
@@ -332,6 +339,7 @@ impl Window {
             }
             Action::Copy | Action::Paste | Action::SelectAll => {}
             Action::SendDelete => self.send_delete(),
+            Action::CaptureKeys => self.toggle_capture_focused(tx),
             Action::Bigger => self.set_font_size(self.settings.font_size + 1.0),
             Action::Smaller => self.set_font_size(self.settings.font_size - 1.0),
             Action::NormalSize => {
@@ -341,6 +349,7 @@ impl Window {
                 self.dialog = None;
                 self.find_fonts();
                 self.palette = Some(Palette::fonts());
+                self.note_capture_change();
                 tx.focus_when_shown(crate::palette::FIELD, false);
             }
             Action::Settings => self.open_settings(tx),

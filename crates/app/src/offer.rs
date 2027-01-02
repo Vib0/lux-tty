@@ -151,6 +151,7 @@ impl Window {
     pub fn sign_in_again(&mut self, pane: PaneId, tx: &mut Tx) {
         let all = std::mem::take(&mut self.safe.typed);
         self.questions.retain(|q| q.pane != pane);
+        self.note_capture_change();
         self.start(pane, tx);
         self.safe.typed = all;
         for given in self.safe.typed.iter_mut().filter(|g| g.pane == pane) {
@@ -361,7 +362,9 @@ impl Window {
             offer.error = Some(t("Name required").into());
             return;
         }
-        if let Some(Dialog::Offer(offer)) = self.dialog.take() {
+        let taken = self.dialog.take();
+        self.note_capture_change();
+        if let Some(Dialog::Offer(offer)) = taken {
             match self.safe.is_open() {
                 true => self.keep_offer(*offer, tx),
                 false => self.open_safe_to(Then::Keep(offer), tx),
@@ -372,6 +375,7 @@ impl Window {
     /// Saves it in the open safe, or asks again if the safe knows better.
     pub fn keep_offer(&mut self, mut offer: Offer, tx: &mut Tx) {
         self.dialog = None;
+        self.note_capture_change();
         if self.has_moved(&offer.whose.host) {
             self.say(tf!(
                 "Not saved: address of {host} changed",
@@ -388,12 +392,14 @@ impl Window {
             offer.kind = kind;
             offer.error = None;
             self.dialog = Some(Dialog::Offer(Box::new(offer)));
+            self.note_capture_change();
             return self.focus_dialog(tx);
         }
         let name = offer.name.text.trim().to_owned();
         if offer.kind == Kind::New && self.is_taken(&name, None) {
             offer.error = Some(t(TAKEN).into());
             self.dialog = Some(Dialog::Offer(Box::new(offer)));
+            self.note_capture_change();
             return self.focus_dialog(tx);
         }
         let (user, password) = (offer.whose.user.clone(), &offer.password);

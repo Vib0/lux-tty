@@ -281,6 +281,7 @@ impl Window {
             preview.look(self);
         }
         self.dialog = Some(Dialog::Setup(form));
+        self.note_capture_change();
     }
 
     /// Lets the safe have the dialog, to unlock it or to make one.
@@ -292,6 +293,7 @@ impl Window {
             }
             other => self.dialog = other,
         }
+        self.note_capture_change();
     }
 
     // Export

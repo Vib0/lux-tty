@@ -177,14 +177,15 @@ async fn asks_again_only_while_somebody_looks() {
     assert_eq!(read(&mut server, 10).await, [3, 1, 0, 0, 0, 0, 0, 3, 0, 2]);
 }
 
+fn key(key: u32, down: bool) -> Vec<u8> {
+    let mut out = vec![4, down.into(), 0, 0];
+    out.extend(key.to_be_bytes());
+    out
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn presses_keys_and_buttons() {
     let (mut server, desktop, _seen) = desktop(300, 200).await;
-    let key = |key: u32, down: bool| {
-        let mut out = vec![4, down.into(), 0, 0];
-        out.extend(key.to_be_bytes());
-        out
-    };
     let point = |x: u16, y: u16, buttons: u8| {
         let mut out = vec![5, buttons];
         out.extend(x.to_be_bytes());
@@ -230,6 +231,123 @@ async fn presses_keys_and_buttons() {
     for expected in pressed {
         assert_eq!(read_input(&mut server).await, expected);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn alt_tab_keeps_alt_down_for_three_steps_and_releases_it_once() {
+    let (mut server, desktop, _seen) = desktop(300, 200).await;
+    let (alt, shift) = (0xffe9, 0xffe1);
+    desktop.alt_tab_step(false);
+    desktop.alt_tab_step(false);
+    desktop.alt_tab_step(true);
+    for expected in [
+        key(alt, true),
+        key(keys::TAB, true),
+        key(keys::TAB, false),
+        key(keys::TAB, true),
+        key(keys::TAB, false),
+        key(shift, true),
+        key(keys::TAB, true),
+        key(keys::TAB, false),
+        key(shift, false),
+    ] {
+        assert_eq!(read_input(&mut server).await, expected);
+    }
+    // No Alt-up is sent before the explicit session end.
+    assert!(
+        timeout(Duration::from_millis(60), read_input(&mut server))
+            .await
+            .is_err()
+    );
+    desktop.alt_tab_end();
+    desktop.alt_tab_end();
+    desktop.press(Mods::NONE, keys::ENTER);
+    for expected in [
+        key(alt, false),
+        key(keys::ENTER, true),
+        key(keys::ENTER, false),
+    ] {
+        assert_eq!(read_input(&mut server).await, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn alt_tab_releases_alt_before_other_typing_or_hiding_the_desktop() {
+    let (mut server, desktop, _seen) = desktop(300, 200).await;
+    let alt = 0xffe9;
+    desktop.alt_tab_step(false);
+    desktop.press(Mods::NONE, keys::ENTER);
+    for expected in [
+        key(alt, true),
+        key(keys::TAB, true),
+        key(keys::TAB, false),
+        key(alt, false),
+        key(keys::ENTER, true),
+        key(keys::ENTER, false),
+    ] {
+        assert_eq!(read_input(&mut server).await, expected);
+    }
+    desktop.alt_tab_step(false);
+    desktop.show(false);
+    for expected in [
+        key(alt, true),
+        key(keys::TAB, true),
+        key(keys::TAB, false),
+        key(alt, false),
+    ] {
+        assert_eq!(read_input(&mut server).await, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_waits_for_a_paced_switchers_alt_release() {
+    let (mut server, desktop, _seen) = desktop(300, 200).await;
+    // More than the QEMU initial key budget: the last Tab and Alt-up are still queued.
+    for _ in 0..180 {
+        desktop.alt_tab_step(false);
+    }
+    desktop.alt_tab_end();
+    desktop.point(5, 6, buttons::LEFT, Mods::NONE);
+    desktop.point(5, 6, 0, Mods::NONE);
+    assert_eq!(read_input(&mut server).await, key(0xffe9, true));
+    for _ in 0..180 {
+        assert_eq!(read_input(&mut server).await, key(keys::TAB, true));
+        assert_eq!(read_input(&mut server).await, key(keys::TAB, false));
+    }
+    assert_eq!(read_input(&mut server).await, key(0xffe9, false));
+    assert_eq!(
+        read_input(&mut server).await,
+        [5, buttons::LEFT, 0, 5, 0, 6]
+    );
+    assert_eq!(read_input(&mut server).await, [5, 0, 0, 5, 0, 6]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn escape_does_not_discard_mouse_releases_queued_behind_a_switcher() {
+    let (mut server, desktop, _seen) = desktop(300, 200).await;
+    for _ in 0..180 {
+        desktop.alt_tab_step(false);
+    }
+    desktop.alt_tab_end();
+    desktop.point(5, 6, buttons::LEFT, Mods::NONE);
+    desktop.point(5, 6, 0, Mods::NONE);
+    desktop.press(Mods::NONE, keys::ESCAPE);
+    let mut seen = Vec::new();
+    let mut alt_down = false;
+    while let Ok(message) = timeout(Duration::from_millis(400), read_input(&mut server)).await {
+        if message[0] == 4 && message[4..] == 0xffe9u32.to_be_bytes() {
+            alt_down = message[1] != 0;
+        }
+        if message[0] == 5 {
+            assert!(!alt_down, "pointer overtook Alt-up");
+            seen.push(message[1]);
+        }
+        if message[0] == 4 && message[1] == 0 && message[4..] == keys::ESCAPE.to_be_bytes() {
+            break;
+        }
+    }
+    assert_eq!(seen, [buttons::LEFT, 0]);
+    assert!(!alt_down);
 }
 
 #[tokio::test(flavor = "multi_thread")]

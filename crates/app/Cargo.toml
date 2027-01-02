@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 tty-lang = { path = "../lang" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+tty-capture = { path = "../capture" }
 tty-core = { path = "../core" }
 tty-ghostty = { path = "../ghostty" }
 tty-rdp = { path = "../rdp" }
@@ -57,6 +58,7 @@ features = ["macos-backdrop", "metal-backend", "metal-wgsl-compiler"]
 
 [dev-dependencies]
 tempfile = "3"
+tty-vnc = { path = "../vnc", features = ["demo"] }
 
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }

@@ -120,11 +120,14 @@ impl Window {
             }
             other => self.dialog = other,
         }
+        self.note_capture_change();
     }
 
     /// Back to the dialog that waits, if one does. True when it did.
     pub fn take_dialog_back(&mut self, new: Option<AccountId>, tx: &mut Tx) -> bool {
-        let (mut form, want) = match self.waiting.take() {
+        let waiting = self.waiting.take();
+        self.note_capture_change();
+        let (mut form, want) = match waiting {
             Some(Waiting::Host(form, want)) => (form, want),
             Some(Waiting::Setup(form)) => {
                 self.show(Dialog::Setup(form), tx);

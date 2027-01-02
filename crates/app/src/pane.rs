@@ -266,6 +266,7 @@ fn header(s: &Window, l: &'static Look, id: PaneId, pane: &Pane, bright: bool) -
     let buttons = files
         .into_iter()
         .chain(crate::rdp::buttons(l, id, pane).into_iter().flatten())
+        .chain(crate::alt_tab::button(s, l, id, pane))
         .chain(keyboard)
         .chain([
             button("right", &icons::SPLIT_RIGHT, Action::SplitRight),
@@ -781,6 +782,7 @@ impl Window {
     }
 
     pub fn term_focus(&mut self, id: PaneId, on: bool) {
+        self.capture_epoch.bump();
         if on
             && let Some(tab) = self.tabs.get_mut(self.active)
             && tab.layout.panes().contains(&id)
@@ -802,6 +804,7 @@ impl Window {
         if let Some(session) = self.session(id) {
             session.focus(on);
         }
+        self.sync_capture();
     }
 
     pub fn term_key(&mut self, id: PaneId, event: &KeyEvent, tx: &mut Tx) -> bool {

@@ -38,6 +38,8 @@ const QUICK_KEY: Duration = Duration::from_millis(2);
 #[derive(Debug)]
 enum Input {
     Press(Mods, u32),
+    AltTabStep(bool),
+    AltTabEnd,
     Pointer(Point),
     Type(String),
     Shown(bool),
@@ -51,20 +53,37 @@ struct Point {
     mods: Mods,
 }
 
+/// A paced key or a pointer that must wait for preceding switcher keys.
+#[derive(Clone, Copy, Debug)]
+enum Pending {
+    Key(u32, bool),
+    Pointer(Point),
+    SwitchEnd,
+}
+
 /// An open desktop. Dropping it closes the connection.
 pub struct Desktop {
     input: UnboundedSender<Input>,
-    pump: AbortHandle,
+    pump: Option<AbortHandle>,
 }
 
 impl Drop for Desktop {
     fn drop(&mut self) {
         // Closing the channel is not enough: it may be waiting for a server that doesn't read.
-        self.pump.abort();
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+        }
     }
 }
 
 impl Desktop {
+    /// A desktop that leads nowhere, for tests that need a connected one.
+    #[cfg(any(test, feature = "demo"))]
+    pub fn detached_for_test() -> Desktop {
+        let (input, _) = mpsc::unbounded_channel();
+        Desktop { input, pump: None }
+    }
+
     fn send(&self, input: Input) {
         // Once it is over nobody listens, and [`News::Ended`] says so.
         let _ = self.input.send(input);
@@ -73,6 +92,16 @@ impl Desktop {
     /// Presses a key of [`crate::keys`] and lets go of it.
     pub fn press(&self, mods: Mods, key: u32) {
         self.send(Input::Press(mods, key));
+    }
+
+    /// Advances the task switcher, keeping Alt held until the session ends.
+    pub fn alt_tab_step(&self, backward: bool) {
+        self.send(Input::AltTabStep(backward));
+    }
+
+    /// Releases the Alt held by a task-switcher session.
+    pub fn alt_tab_end(&self) {
+        self.send(Input::AltTabEnd);
     }
 
     /// Types text key by key, up to [`MOST_TYPED`] characters. Escape stops it.
@@ -165,13 +194,18 @@ pub async fn open(
         asked: Instant::now(),
         point: Point::default(),
         held: Mods::NONE,
+        alt_tab: false,
+        ordered: 0,
         keys: VecDeque::new(),
         room: Room::new(pace),
         extras: Extras::default(),
         told: Instant::now(),
     };
     let pump = tokio::spawn(pump.run(inputs)).abort_handle();
-    Ok(Desktop { input, pump })
+    Ok(Desktop {
+        input,
+        pump: Some(pump),
+    })
 }
 
 fn explain(e: VncError, asked: bool) -> Error {
@@ -254,8 +288,13 @@ struct Pump<N> {
     point: Point,
     /// The modifiers that are down there.
     held: Mods,
-    /// Keys that wait for their turn, and whether they go down.
-    keys: VecDeque<(u32, bool)>,
+    /// Alt is held across task-switcher steps.
+    alt_tab: bool,
+    /// Switch-end barriers and deferred pointers still in the queue. Until these are sent,
+    /// another pointer must not overtake them.
+    ordered: usize,
+    /// Wire events that wait for preceding paced keys.
+    keys: VecDeque<Pending>,
     room: Room,
     extras: Extras,
     /// When extras were last told.
@@ -402,7 +441,9 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
                     // Only the newest place counts, unless a button changed on the way.
                     while let Ok(input) = more.try_recv() {
                         match input {
-                            Input::Pointer(newer) if newer.buttons == point.buttons => {
+                            Input::Pointer(newer)
+                                if newer.buttons == point.buttons && newer.mods == point.mods =>
+                            {
                                 point = newer;
                             }
                             other => {
@@ -411,15 +452,22 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
                             }
                         }
                     }
+                    if point.buttons != 0 || self.point.buttons != 0 {
+                        self.end_alt_tab();
+                    }
                     self.move_to(point).await?;
                 }
+                Input::AltTabStep(backward) => self.step_alt_tab(backward),
+                Input::AltTabEnd => self.end_alt_tab(),
                 Input::Press(mods, key) => {
+                    self.end_alt_tab();
                     if key == keys::ESCAPE {
                         self.drop_typing();
                     }
                     self.queue(mods, key);
                 }
                 Input::Type(text) => {
+                    self.end_alt_tab();
                     for c in text.chars().take(MOST_TYPED) {
                         let mods = Mods {
                             shift: keys::is_shifted(c),
@@ -431,6 +479,9 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
                     }
                 }
                 Input::Shown(on) => {
+                    if !on {
+                        self.end_alt_tab();
+                    }
                     self.shown = on;
                     // Now rather than in a while.
                     self.fresh = on;
@@ -443,39 +494,108 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
     async fn move_to(&mut self, mut to: Point) -> Result<(), VncError> {
         to.x = to.x.min(self.frame.width.saturating_sub(1));
         to.y = to.y.min(self.frame.height.saturating_sub(1));
-        let place = (to.x as u16, to.y as u16, to.buttons);
-        let event = X11Event::PointerEvent(place.into());
-        let pressed = to.buttons != 0;
-        self.point = to;
-        if pressed {
-            self.hold(to.mods);
+        if self.ordered != 0 {
+            self.queue_point(to);
+            return self.type_keys().await;
+        }
+        self.prepare_point(to);
+        if to.buttons != 0 {
             self.type_keys().await?;
         }
-        self.client.input(event).await?;
-        if !pressed {
+        self.client.input(Self::pointer_event(to)).await?;
+        self.release_point();
+        Ok(())
+    }
+
+    fn pointer_event(to: Point) -> X11Event {
+        X11Event::PointerEvent((to.x as u16, to.y as u16, to.buttons).into())
+    }
+
+    /// Queue a pointer after the switcher's release. Unlike an immediate pointer, its
+    /// modifiers must also be ordered with the keys before and after it.
+    fn queue_point(&mut self, to: Point) {
+        self.prepare_point(to);
+        // Collapse only adjacent positions with identical button and modifier state.
+        if let Some(Pending::Pointer(last)) = self.keys.back_mut()
+            && last.buttons == to.buttons
+            && last.mods == to.mods
+        {
+            *last = to;
+        } else {
+            self.keys.push_back(Pending::Pointer(to));
+            self.ordered += 1;
+        }
+        self.release_point();
+    }
+
+    fn prepare_point(&mut self, to: Point) {
+        self.point = to;
+        if to.buttons != 0 {
+            self.hold(to.mods);
+        }
+    }
+
+    fn release_point(&mut self) {
+        if self.point.buttons == 0 && !self.alt_tab {
             self.hold(Mods::NONE);
         }
-        Ok(())
+    }
+
+    fn drag_mods(&self) -> Mods {
+        if self.point.buttons == 0 {
+            Mods::NONE
+        } else {
+            self.point.mods
+        }
     }
 
     /// Has exactly these modifiers down once all waiting keys are typed.
     fn hold(&mut self, mods: Mods) {
         for ((key, on), (_, was)) in mods.keys().into_iter().zip(self.held.keys()) {
             if on != was {
-                self.keys.push_back((key, on));
+                self.keys.push_back(Pending::Key(key, on));
             }
         }
         self.held = mods;
     }
 
+    /// Alt stays held between Tab taps. Shift belongs only to a backward tap.
+    fn step_alt_tab(&mut self, backward: bool) {
+        self.alt_tab = true;
+        let alt = Mods {
+            alt: true,
+            ..Mods::NONE
+        };
+        self.tap(
+            Mods {
+                shift: backward,
+                ..alt
+            },
+            keys::TAB,
+            alt,
+        );
+    }
+
+    fn end_alt_tab(&mut self) {
+        if std::mem::take(&mut self.alt_tab) {
+            self.hold(self.drag_mods());
+            // A queued Alt-up is not an Alt-up the server has received yet.
+            self.keys.push_back(Pending::SwitchEnd);
+            self.ordered += 1;
+        }
+    }
+
     /// Lets go of everything after a key, so nothing stays down if the connection breaks.
     fn queue(&mut self, mods: Mods, key: u32) {
+        self.tap(mods, key, self.drag_mods());
+    }
+
+    /// Both ordinary key taps and switcher steps restore their caller's modifiers.
+    fn tap(&mut self, mods: Mods, key: u32, after: Mods) {
         self.hold(mods);
-        self.keys.extend([(key, true), (key, false)]);
-        self.hold(match self.point.buttons {
-            0 => Mods::NONE,
-            _ => self.point.mods,
-        });
+        self.keys
+            .extend([Pending::Key(key, true), Pending::Key(key, false)]);
+        self.hold(after);
     }
 
     /// Forgets the keys that wait, but lets go of those that may be down.
@@ -484,18 +604,46 @@ impl<N: FnMut(News<'_>) + Send> Pump<N> {
         if waiting.is_empty() {
             return;
         }
-        let half = waiting.front().filter(|(_, down)| !down).copied();
-        let mods = Mods::NONE.keys().map(|(key, _)| (key, false));
+        let half = waiting
+            .front()
+            .copied()
+            .filter(|event| matches!(event, Pending::Key(_, false)));
+        let mods = Mods::NONE.keys().map(|(key, _)| Pending::Key(key, false));
         self.keys.extend(half.into_iter().chain(mods));
         self.held = Mods::NONE;
+        let had_ordered = std::mem::take(&mut self.ordered) != 0;
+        // Escape cancels typing, not already queued mouse button transitions. Rebuild their
+        // modifier state after the forced releases instead of discarding a button-up.
+        if had_ordered {
+            self.keys.push_back(Pending::SwitchEnd);
+            self.ordered += 1;
+        }
+        for event in waiting {
+            if let Pending::Pointer(point) = event {
+                self.queue_point(point);
+            }
+        }
     }
 
     /// Sends the waiting keys there is room for.
     async fn type_keys(&mut self) -> Result<(), VncError> {
-        while !self.keys.is_empty() && self.room.take().is_ok() {
-            if let Some(key) = self.keys.pop_front() {
-                self.client.input(X11Event::KeyEvent(key.into())).await?;
+        while let Some(event) = self.keys.front().copied() {
+            match event {
+                Pending::Key(key, down) => {
+                    if self.room.take().is_err() {
+                        break;
+                    }
+                    self.client
+                        .input(X11Event::KeyEvent((key, down).into()))
+                        .await?;
+                }
+                Pending::Pointer(point) => {
+                    self.client.input(Self::pointer_event(point)).await?;
+                    self.ordered -= 1;
+                }
+                Pending::SwitchEnd => self.ordered -= 1,
             }
+            self.keys.pop_front();
         }
         Ok(())
     }
