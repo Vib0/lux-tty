@@ -1,7 +1,5 @@
 # Linux
 
-The Linux build is a preview.
-
 Paste this into a terminal ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-linux.sh) first if you like):
 
 ```sh

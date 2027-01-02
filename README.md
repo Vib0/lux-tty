@@ -12,13 +12,13 @@ Fast and flexible. A session manager for all your servers.
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux-Setup.exe"><img src="docs/art/download-windows.svg" height="52" alt="Download for Windows"></a>
 <a href="https://github.com/Vib0/lux-tty/releases/latest/download/Lux.exe"><img src="docs/art/download-windows-portable.svg" height="52" alt="Download for Windows, portable"></a>
 <a href="#mac"><img src="docs/art/download-mac.svg" height="52" alt="Download for macOS"></a>
-<a href="#linux"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, preview"></a>
+<a href="#linux"><img src="docs/art/download-linux.svg" height="52" alt="Download for Linux, x86-64"></a>
 
 [Website](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki](docs/wiki/index.md) &nbsp;·&nbsp; [Releases](https://github.com/Vib0/lux-tty/releases) &nbsp;·&nbsp; [Security](SECURITY.md)
 
 [![Tests](https://github.com/Vib0/lux-tty/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Vib0/lux-tty/actions/workflows/check.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-7fd1bd?labelColor=16191b)](LICENSE)
-![Platforms: Windows, macOS, Linux (preview)](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%28preview%29-7fd1bd?labelColor=16191b)
+![Platforms: Windows, macOS, Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-7fd1bd?labelColor=16191b)
 [![Terminal: Ghostty engine](https://img.shields.io/badge/terminal-Ghostty%20engine-7fd1bd?labelColor=16191b&logo=ghostty&logoColor=white)](https://ghostty.org)
 
 <picture>
@@ -125,7 +125,7 @@ curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-m
 Or download the `.dmg` for [Apple silicon](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-apple-silicon.dmg) or [Intel](https://github.com/Vib0/lux-tty/releases/latest/download/Lux-mac-intel.dmg), and press ["Open Anyway"](docs/wiki/mac.md) in Privacy & Security at the first start.
 
 <a name="linux"></a>
-### Linux (preview)
+### Linux
 
 Paste into a terminal ([read the script](https://github.com/Vib0/lux-tty/blob/main/scripts/install-linux.sh)). Run it again to update:
 

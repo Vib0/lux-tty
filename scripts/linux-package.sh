@@ -33,7 +33,6 @@ Section: net
 Priority: optional
 Description: Terminals, files and remote desktops in one window
  SSH terminals in tabs and splits, with the server's files beside them.
- A preview: Lux is made for Windows first, and tried far less on Linux.
 END
 dpkg-deb --root-owner-group -Zxz --build "$root" "$folder/lux-tty_${version}_amd64.deb"
 rm -r "$root/DEBIAN"

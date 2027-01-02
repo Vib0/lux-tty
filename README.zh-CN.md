@@ -49,7 +49,7 @@ scoop install lux-tty
 curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-mac.sh | bash
 ```
 
-**Linux（预览版，仅 x86-64）**：在终端中粘贴（[查看脚本](https://github.com/Vib0/lux-tty/blob/main/scripts/install-linux.sh)）：
+**Linux（仅 x86-64）**：在终端中粘贴（[查看脚本](https://github.com/Vib0/lux-tty/blob/main/scripts/install-linux.sh)）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Vib0/lux-tty/main/scripts/install-linux.sh | bash
