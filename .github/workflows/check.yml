@@ -55,8 +55,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
-          restore-keys: windows-
+          key: cold-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: cold-windows-
       - run: cargo test --workspace --locked --no-run
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build -p tty-app --locked
@@ -97,8 +97,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
-          restore-keys: linux-
+          key: cold-linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: cold-linux-
       - name: Prepare an SSH server and an account to sign in with
         run: |
           sudo apt-get update -q
