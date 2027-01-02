@@ -181,9 +181,9 @@ pub fn view(s: &Window, l: &'static Look, sheet: &Sheet, layer: &mut Vec<El>) {
             .gap(1.0)
             .child(text(t(title)).font(STRONG).color(l.accent).px(8.0).pb(4.0))
             .children(shown);
-        // The two short ones share a column.
+        // The short ones share a column.
         match *title {
-            "Hosts and files" | "General" => {
+            "Hosts and files" | "Remote desktops" | "General" => {
                 short = short.child(group);
                 any_short = true;
             }

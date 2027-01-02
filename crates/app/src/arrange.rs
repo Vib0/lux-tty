@@ -219,6 +219,7 @@ impl Window {
             rests_on: None,
             rests: 0,
         });
+        self.note_capture_change();
     }
 
     /// As if a tab was held at a point of the panes' space.
@@ -299,6 +300,7 @@ impl Window {
         let Some(carry) = self.carry.take() else {
             return;
         };
+        self.note_capture_change();
         // Given up: back to the tab it began in.
         if outcome != PayloadDragOutcome::Dropped
             && let Some(at) = carry.from.and_then(|id| self.tab_at(id))

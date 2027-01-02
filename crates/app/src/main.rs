@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod alt_tab;
 mod arguments;
 mod arrange;
 mod attached;
@@ -117,9 +118,16 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         app: app.handle(),
         runtime,
     };
+    let caught = link.app.clone();
+    let listening = tty_capture::listen(move |event| {
+        caught.update(move |s, _| s.caught_key(event));
+    });
     let ran_before = news::ran_before(paths.as_ref());
     // Read before the window opens, so it opens in the right colours.
     let mut window = Window::new(link, paths);
+    if tty_capture::is_here() && !listening {
+        window.say(tty_lang::t("Alt+Tab capture could not start"));
+    }
     window.size = size::Size::opened_with(saved);
     window.watch_updates();
     window.check_news(ran_before);
@@ -148,11 +156,16 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     // The name of the desktop entry, where Linux finds the icon.
     #[cfg(target_os = "linux")]
     let app = app.app_id("lux-tty");
+    #[cfg(target_os = "linux")]
+    let app = app
+        .on_modifiers(|s, mods, _| s.linux_capture_modifiers(mods))
+        .on_key_up_capture(|s, event, _| s.linux_capture_key_up(event));
     app.titlebar(Titlebar::new(look::BAR).own_frame(true))
         .color_scheme(themes::scheme(appearance))
         .transparent(transparent)
         .window_backdrop(backdrop)
         .on_ime(|s, ime, _| s.ime(ime))
+        .on_focus(|s, front, _| s.note_window_focus(front))
         .on_key_capture(|s, event, tx| {
             s.safe.touch();
             let busy = s.dialog.is_some() || !s.questions.is_empty();
@@ -160,7 +173,21 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
                 s.press_hotkey(event, tx);
                 return true;
             }
+            #[cfg(target_os = "linux")]
+            if s.linux_capture_key(event, tx.key_repeat(), tx.key_modifier_state().alt_graph()) {
+                return true;
+            }
             match hotkeys::action(&s.settings.hotkeys, event, keys::MAC) {
+                // A compositor may reserve this chord; when delivered, toggle only once.
+                #[cfg(target_os = "linux")]
+                Some(Action::CaptureKeys) if !busy && !tx.key_modifier_state().alt_graph() => {
+                    if !tx.key_repeat() {
+                        s.act(Action::CaptureKeys, tx);
+                    }
+                    true
+                }
+                #[cfg(target_os = "linux")]
+                Some(Action::CaptureKeys) => false,
                 Some(Action::Bigger | Action::Smaller | Action::NormalSize | Action::Settings)
                     if !busy && s.is_for_desktop(event) =>
                 {

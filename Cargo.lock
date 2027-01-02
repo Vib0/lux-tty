@@ -3930,6 +3930,7 @@ dependencies = [
  "rune-kit",
  "tempfile",
  "tokio",
+ "tty-capture",
  "tty-core",
  "tty-ghostty",
  "tty-lang",
@@ -3941,6 +3942,13 @@ dependencies = [
  "tty-vnc",
  "tty-x11",
  "winresource",
+]
+
+[[package]]
+name = "tty-capture"
+version = "0.1.6"
+dependencies = [
+ "windows",
 ]
 
 [[package]]

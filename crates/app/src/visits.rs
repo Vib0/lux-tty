@@ -224,6 +224,7 @@ impl Window {
             let had_keys = first.is_some_and(|q| q.pane == id);
             s.visits.held.clear();
             s.questions.retain(|q| q.pane != id);
+            s.note_capture_change();
             s.settle_typed(id, result.is_ok(), tx);
             s.heard_from(&host, result.as_ref().map(|_| ()));
             match result {
@@ -305,6 +306,7 @@ impl Window {
         };
         self.visits.held.clear();
         self.questions.retain(|q| q.pane != visit.asks);
+        self.note_capture_change();
         self.safe.forget_typed(visit.asks);
         self.look_loud.take_if(|loud| *loud == id.into());
         self.next_visit();
@@ -342,6 +344,7 @@ impl Window {
         }
         if let Some(question) = self.visits.held.pop_front() {
             self.questions.push_back(question);
+            self.note_capture_change();
             self.focus_dialog(tx);
         } else if let Some(offer) = self.visits.offers.pop_front() {
             self.show(Dialog::Offer(offer), tx);

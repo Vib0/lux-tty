@@ -189,6 +189,14 @@ impl Chord {
         if self.key == Name::Named("escape") {
             return Some(t("Esc is reserved"));
         }
+        if action == Action::CaptureKeys {
+            if !self.ctrl || self.cmd {
+                return Some(t("Requires Ctrl"));
+            }
+            if capture_key(self.key).is_none() {
+                return Some(t("Use letters, digits, function keys or named keys"));
+            }
+        }
         match mac {
             true => self.refusal_on_mac(),
             false => self.refusal_elsewhere(),
@@ -347,7 +355,55 @@ pub const GROUPS: &[(&str, &[Line])] = &[
             (Action::LockSafe, "lock-password-safe", "", ""),
         ],
     ),
+    #[cfg(any(windows, target_os = "linux"))]
+    (
+        later("Remote desktops"),
+        &[(Action::CaptureKeys, "capture-keys", "ctrl+alt+t", "")],
+    ),
 ];
+
+/// The key as the low-level hook understands it, for the ones a Windows layout can map without
+/// ambiguity.
+fn capture_key(key: Name) -> Option<tty_capture::Key> {
+    Some(match key {
+        Name::Char(c) if c.is_ascii_alphanumeric() => {
+            tty_capture::Key::Char(c.to_ascii_lowercase())
+        }
+        Name::Function(n) if (1..=24).contains(&n) => tty_capture::Key::Function(n),
+        Name::Named(name) => tty_capture::Key::Named(match name {
+            "tab" => tty_capture::Named::Tab,
+            "left" => tty_capture::Named::Left,
+            "right" => tty_capture::Named::Right,
+            "up" => tty_capture::Named::Up,
+            "down" => tty_capture::Named::Down,
+            "home" => tty_capture::Named::Home,
+            "end" => tty_capture::Named::End,
+            "pageup" => tty_capture::Named::PageUp,
+            "pagedown" => tty_capture::Named::PageDown,
+            "insert" => tty_capture::Named::Insert,
+            "delete" => tty_capture::Named::Delete,
+            "backspace" => tty_capture::Named::Backspace,
+            "enter" => tty_capture::Named::Enter,
+            "escape" => tty_capture::Named::Escape,
+            "space" => tty_capture::Named::Space,
+            _ => return None,
+        }),
+        _ => return None,
+    })
+}
+
+/// The hotkey as the low-level hook understands it.
+pub fn capture(chord: Chord) -> Option<tty_capture::Hotkey> {
+    if !chord.ctrl || chord.cmd {
+        return None;
+    }
+    Some(tty_capture::Hotkey {
+        ctrl: chord.ctrl,
+        alt: chord.alt,
+        shift: chord.shift,
+        key: capture_key(chord.key)?,
+    })
+}
 
 fn table() -> impl Iterator<Item = &'static Line> {
     GROUPS.iter().flat_map(|(_, lines)| lines.iter())
@@ -591,5 +647,66 @@ mod tests {
     fn what_altgr_types_is_not_a_hotkey() {
         let at = key(Key::Text("@".into()), ctrl() | Mods::ALT);
         assert_eq!(Chord::of(&at, false), None);
+    }
+
+    #[test]
+    fn capture_keys_are_on_windows_and_linux_with_the_usual_key_and_only_clear_ones() {
+        let own = Own::new();
+        let usual = Chord::parse("ctrl+alt+t");
+        if cfg!(any(windows, target_os = "linux")) {
+            assert_eq!(super::usual(Action::CaptureKeys, false), usual);
+            assert_eq!(chord(&own, Action::CaptureKeys, false), usual);
+        } else {
+            assert_eq!(super::usual(Action::CaptureKeys, false), None);
+            assert_eq!(chord(&own, Action::CaptureKeys, false), None);
+        }
+        assert_eq!(super::usual(Action::CaptureKeys, true), None);
+
+        let t = usual.unwrap();
+        assert_eq!(
+            capture(t),
+            Some(tty_capture::Hotkey {
+                ctrl: true,
+                alt: true,
+                shift: false,
+                key: tty_capture::Key::Char('t'),
+            })
+        );
+        for allowed in [
+            "ctrl+alt+1",
+            "ctrl+f12",
+            "ctrl+alt+home",
+            "ctrl+shift+space",
+            "ctrl+alt+pageup",
+        ] {
+            let chord = Chord::parse(allowed).expect(allowed);
+            assert!(
+                chord.refusal(Action::CaptureKeys, false).is_none(),
+                "{allowed}"
+            );
+            assert!(capture(chord).is_some(), "{allowed}");
+        }
+        for refused in [
+            "ctrl+alt+-",
+            "ctrl+alt+[",
+            "ctrl+alt+plus",
+            "alt+t",
+            "t",
+            "cmd+ctrl+t",
+        ] {
+            let chord = Chord::parse(refused).expect(refused);
+            assert!(
+                chord.refusal(Action::CaptureKeys, false).is_some(),
+                "{refused}"
+            );
+            assert!(capture(chord).is_none(), "{refused}");
+        }
+        for reserved in ["ctrl+escape", "ctrl+alt+tab"] {
+            let chord = Chord::parse(reserved).expect(reserved);
+            assert!(
+                chord.refusal(Action::CaptureKeys, false).is_some(),
+                "{reserved}"
+            );
+        }
     }
 }
